@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>為什麼需要 CXL</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="00">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">CXL · Rev 3.2 · 00</div>
+  <h1><span class="zh">為什麼需要 CXL</span><span class="en">Why CXL exists</span></h1>
+  <div class="sub"><span class="zh">記憶體牆、快取一致性、加速器與記憶體擴充；CXL 如何建立在 PCIe 實體層之上（Flex Bus）。</span><span class="en">The memory wall, cache coherency, accelerators and memory expansion; how CXL rides on the PCIe PHY (Flex Bus).</span></div>
+  <aside class="notes"><p class="zh">這一章來看為什麼需要 CXL。記憶體牆、快取一致性、加速器與記憶體擴充；CXL 如何建立在 PCIe 實體層之上（Flex Bus）。</p><p class="en">This chapter looks at why CXL exists. The memory wall, cache coherency, accelerators and memory expansion; how CXL rides on the PCIe PHY (Flex Bus).</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">主機想把一塊外接記憶體加入系統實體位址空間。CPU 應該把它當成裝置 BAR 暫存器，還是映射成記憶體？</p><p class="en">A host wants to add external capacity to its system physical address space. Should its CPU treat that capacity as device registers or map it as memory?</p></div>
+  <aside class="notes"><p class="zh">主機想把一塊外接記憶體加入系統實體位址空間。CPU 應該把它當成裝置 BAR 暫存器，還是映射成記憶體？</p><p class="en">A host wants to add external capacity to its system physical address space. Should its CPU treat that capacity as device registers or map it as memory?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">外接記憶體可以擴充位址空間</span><span class="en">External memory can expand address space</span></h2>
+  <div class="card tl"><p class="zh">主機將可用 CXL 記憶體容量映射到系統位址空間之後，CPU 可使用一般記憶體載入與存放。平台也需要把主機位址導向正確連結和裝置。</p><p class="en">Once the host maps available CXL memory capacity into system address space, the CPU can use ordinary loads and stores. The platform must steer those addresses to the correct link and device.</p></div>
+  <aside class="notes"><p class="zh">主機將可用 CXL 記憶體容量映射到系統位址空間之後，CPU 可使用一般記憶體載入與存放。平台也需要把主機位址導向正確連結和裝置。</p><p class="en">Once the host maps available CXL memory capacity into system address space, the CPU can use ordinary loads and stores. The platform must steer those addresses to the correct link and device.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">同一連結有不同協定</span><span class="en">Different protocols share the link</span></h2>
+  <div class="card dll"><p class="zh">CXL.io 負責組態和 I/O。CXL.cache 讓加速器和 host memory 的快取副本保持一致。CXL.mem 支援主機存取裝置所附的記憶體。</p><p class="en">CXL.io handles configuration and I/O. CXL.cache lets an accelerator keep coherent copies of host memory. CXL.mem lets the host access device-attached memory.</p></div>
+  <aside class="notes"><p class="zh">CXL.io 負責組態和 I/O。CXL.cache 讓加速器和 host memory 的快取副本保持一致。CXL.mem 支援主機存取裝置所附的記憶體。</p><p class="en">CXL.io handles configuration and I/O. CXL.cache lets an accelerator keep coherent copies of host memory. CXL.mem lets the host access device-attached memory.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先問誰擁有記憶體</span><span class="en">Start with who owns the memory</span></h2>
+  <div class="card phy"><p class="zh">畫圖時先標出資料實際存放在主機端或裝置端，再標出誰發出請求、誰管理一致性。這能避免把 CXL.cache 與 CXL.mem 的常見方向混在一起。</p><p class="en">Mark where the data lives and who issues the request or manages coherence. This separates the common directions of CXL.cache and CXL.mem.</p></div>
+  <aside class="notes"><p class="zh">畫圖時先標出資料實際存放在主機端或裝置端，再標出誰發出請求、誰管理一致性。這能避免把 CXL.cache 與 CXL.mem 的常見方向混在一起。</p><p class="en">Mark where the data lives and who issues the request or manages coherence. This separates the common directions of CXL.cache and CXL.mem.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">通報能力與映射容量分成兩步</span><span class="en">Discover capabilities before mapping capacity</span></h2>
+  <div class="card sw"><p class="zh">PCIe 風格的列舉可讓主機找到 CXL 裝置和控制暫存器。若要使用記憶體，後續還要驗證拓樸與容量並配置位址解碼。</p><p class="en">PCIe-style enumeration locates CXL devices and control registers. Using device capacity also requires topology and capacity checks and configuration of address decoders.</p></div>
+  <aside class="notes"><p class="zh">PCIe 風格的列舉可讓主機找到 CXL 裝置和控制暫存器。若要使用記憶體，後續還要驗證拓樸與容量並配置位址解碼。</p><p class="en">PCIe-style enumeration locates CXL devices and control registers. Using device capacity also requires topology and capacity checks and configuration of address decoders.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">典型 CXL Type 3 裝置的控制介面由 CXL.io 探索，支援的記憶體容量則由系統配置後透過 CXL.mem 存取。配置視窗與記憶體解碼路徑各有用途。</p><p class="en">The host discovers a typical CXL Type 3 device through CXL.io. Once configured, its memory capacity is accessed with CXL.mem. Configuration accesses and the memory decode path serve different roles.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">CPU Load</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">CPU load</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">主機位址</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Host address</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">HDM 解碼器</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">HDM decoders</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">CXL.mem</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">CXL.mem</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">Type 3 記憶體</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Type 3 memory</text></svg></div>
+  <aside class="notes"><p class="zh">典型 CXL Type 3 裝置的控制介面由 CXL.io 探索，支援的記憶體容量則由系統配置後透過 CXL.mem 存取。配置視窗與記憶體解碼路徑各有用途。</p><p class="en">The host discovers a typical CXL Type 3 device through CXL.io. Once configured, its memory capacity is accessed with CXL.mem. Configuration accesses and the memory decode path serve different roles.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">加速器要維護 host memory 的一致快取副本，用哪個協定？</p><p class="en">Which protocol lets an accelerator maintain coherent cached copies of host memory?</p></div>
+  <p class="zh">快取一致性關心同一位址的資料副本及其可見性。效能還取決於延遲、頻寬、拓樸及工作負載。</p><p class="en">Coherence governs copies of data at the same address and their visibility. Performance also depends on latency, bandwidth, topology, and workload.</p>
+  <aside class="notes"><p class="zh">加速器要維護 host memory 的一致快取副本，用哪個協定？快取一致性關心同一位址的資料副本及其可見性。效能還取決於延遲、頻寬、拓樸及工作負載。這一題的答案是CXL.cache。</p><p class="en">Which protocol lets an accelerator maintain coherent cached copies of host memory? Coherence governs copies of data at the same address and their visibility. Performance also depends on latency, bandwidth, topology, and workload. The answer is CXL.cache.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+  <ul><li><span class="mono">§1.4–1.6</span> <span class="zh">先讀 CXL 的動機、Flex Bus Link 與分層。</span><span class="en">Read the motivation, Flex Bus link features, and layering first.</span></li><li><span class="mono">第 2、3 章 / Ch 2–3</span> <span class="zh">沿裝置類型接到交易層協定。</span><span class="en">Follow device types into the transaction protocols.</span></li></ul>
+  <p class="zh">接著閱讀第 01 章。</p><p class="en">Continue with Chapter 1.</p>
+  <aside class="notes"><p class="zh">先讀 CXL 的動機、Flex Bus Link 與分層。沿裝置類型接到交易層協定。接著閱讀第 01 章。</p><p class="en">Read the motivation, Flex Bus link features, and layering first. Follow device types into the transaction protocols. Continue with Chapter 1.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

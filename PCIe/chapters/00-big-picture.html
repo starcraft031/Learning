@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>00 全貌</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-root="../" data-page="chapter" data-ch="00">
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+
+<header class="ch-head">
+  <span class="kicker">CHAPTER 00</span>
+  <h1><span class="zh">全貌：一次 MMIO 讀取的旅程</span><span class="en">The big picture: the journey of one MMIO read</span></h1>
+  <div class="ch-meta">
+    <span class="pill spec">PCIe Base 6.4 · §1.1–1.5</span>
+    <span class="pill">⏱ 30 min</span>
+    <span class="pill"><span class="zh">先備：基本計算機組織（CPU、記憶體、匯流排）</span><span class="en">Prereq: basic computer architecture (CPU, memory, buses)</span></span>
+  </div>
+</header>
+
+<div class="box goals">
+  <div class="box-title">🎯 <span class="zh">學完本章，你能夠…</span><span class="en">After this chapter you can…</span></div>
+  <ul class="zh">
+    <li>說出 PCIe 取代並列 PCI 匯流排的三個原因。</li>
+    <li>畫出 Transaction / Data Link / Physical 三層，並說明每一層替封包加了什麼。</li>
+    <li>分辨 <span class="g">TLP</span>、<span class="g">DLLP</span>、<span class="g" data-term="Ordered Set">Ordered Set</span> 各自走多遠。</li>
+    <li>逐步追蹤 CPU 讀取一個裝置暫存器時，Link 上出現的所有封包。</li>
+    <li>在規格第 1 章找到 Link 屬性表（Table 1-1）與分層圖。</li>
+  </ul>
+  <ul class="en">
+    <li>Give three reasons PCIe replaced the parallel PCI bus.</li>
+    <li>Draw the Transaction / Data Link / Physical layers and say what each adds to a packet.</li>
+    <li>Tell how far a <span class="g">TLP</span>, a <span class="g">DLLP</span> and an <span class="g" data-term="Ordered Set">Ordered Set</span> each travel.</li>
+    <li>Trace every packet that appears on the links when a CPU reads one device register.</li>
+    <li>Find the link-attribute table (Table 1-1) and the layering figure in spec Chapter 1.</li>
+  </ul>
+</div>
+
+<div class="box tldr">
+  <div class="box-title">💡 <span class="zh">一句話總結</span><span class="en">In one sentence</span></div>
+  <p class="zh">PCIe 是「軟體看起來像 PCI、硬體卻是點對點序列封包網路」的互連：軟體依然用 Configuration Space 與記憶體位址操作裝置，底下則由三層協定把每次存取包成封包、可靠地送過一條條 Link。</p>
+  <p class="en">PCIe looks like PCI to software but is a point-to-point, packet-switched serial network underneath: software still uses configuration space and memory addresses, while three protocol layers turn each access into packets and deliver them reliably across links.</p>
+</div>
+
+<div class="box predict">
+  <div class="box-title">🤔 <span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">CPU 執行一道指令，從網卡的暫存器（位址 <code>0xF7C0_0010</code>）讀 4 個位元組。中間隔著一個 PCIe Switch。<b>你猜 Link 上總共會出現幾個封包？誰負責回應資料？</b>先寫下你的答案，讀到第 5 節的互動模型時對照。</p>
+  <p class="en">A CPU instruction reads 4 bytes from a NIC register at <code>0xF7C0_0010</code>. There is one PCIe switch in between. <b>How many packets will appear on the links in total, and who sends the data back?</b> Write your guess down and compare it with the interactive model in section 5.</p>
+</div>
+
+<h2 id="why"><span class="zh">1. 為什麼從 PCI 走向 PCIe</span><span class="en">1. Why PCI became PCIe</span></h2>
+<p class="zh">傳統 PCI 是<b>共享的並列匯流排</b>：32 或 64 條資料線加上時脈，所有裝置掛在同一組線上，一次只能有一個裝置說話。時脈越快，各條線之間的時間差（skew）、訊號反射與負載越難控制，因此 PCI/PCI-X 很難再加速。</p>
+<p class="en">Conventional PCI was a <b>shared parallel bus</b>: 32 or 64 data wires plus a clock, all devices on the same wires, only one talking at a time. As the clock rose, skew between wires, reflections and electrical loading became unmanageable, so PCI/PCI-X could not scale further.</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 270" role="img" aria-label="PCI shared bus vs PCIe point-to-point tree">
+  <text x="185" y="22" text-anchor="middle" class="txt" font-weight="700" font-size="15">PCI (shared parallel bus)</text>
+  <rect x="40" y="40" width="290" height="40" rx="8" class="acc" stroke-width="2"/>
+  <text x="185" y="65" text-anchor="middle" class="txt" font-size="13">Host Bridge</text>
+  <line x1="30" y1="120" x2="340" y2="120" class="s-muted" stroke-width="8" stroke-linecap="round"/>
+  <line x1="185" y1="80" x2="185" y2="120" class="s-muted" stroke-width="3"/>
+  <text x="185" y="142" text-anchor="middle" class="txt-muted" font-size="11">32/64-bit data + clock, shared by everyone</text>
+  <g font-size="12" text-anchor="middle">
+    <line x1="70" y1="120" x2="70" y2="175" class="s-muted" stroke-width="3"/><rect x="35" y="175" width="70" height="40" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="70" y="200" class="txt">Dev A</text>
+    <line x1="150" y1="120" x2="150" y2="175" class="s-muted" stroke-width="3"/><rect x="115" y="175" width="70" height="40" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="150" y="200" class="txt">Dev B</text>
+    <line x1="230" y1="120" x2="230" y2="175" class="s-muted" stroke-width="3"/><rect x="195" y="175" width="70" height="40" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="230" y="200" class="txt">Dev C</text>
+    <line x1="310" y1="120" x2="310" y2="175" class="s-muted" stroke-width="3"/><rect x="275" y="175" width="70" height="40" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="310" y="200" class="txt">Dev D</text>
+  </g>
+  <text x="185" y="245" text-anchor="middle" class="txt-muted" font-size="12">⚠ one talker at a time · skew limits clock</text>
+
+  <line x1="390" y1="20" x2="390" y2="255" class="stroke-line" stroke-width="1.5" stroke-dasharray="4 4"/>
+
+  <text x="590" y="22" text-anchor="middle" class="txt" font-weight="700" font-size="15">PCIe (point-to-point serial links)</text>
+  <rect x="510" y="40" width="160" height="40" rx="8" class="acc" stroke-width="2"/>
+  <text x="590" y="65" text-anchor="middle" class="txt" font-size="13">Root Complex</text>
+  <g class="s-tl" stroke-width="3">
+    <line x1="550" y1="80" x2="480" y2="125"/><line x1="630" y1="80" x2="690" y2="125"/>
+    <line x1="460" y1="165" x2="430" y2="190"/><line x1="500" y1="165" x2="530" y2="190"/>
+  </g>
+  <rect x="430" y="125" width="100" height="40" rx="6" class="sw" stroke-width="2"/><text x="480" y="150" text-anchor="middle" class="txt" font-size="12">Switch</text>
+  <rect x="650" y="125" width="90" height="40" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="695" y="150" text-anchor="middle" class="txt" font-size="12">Endpoint</text>
+  <rect x="390" y="190" width="80" height="36" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="430" y="213" text-anchor="middle" class="txt" font-size="12">Endpoint</text>
+  <rect x="495" y="190" width="80" height="36" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="535" y="213" text-anchor="middle" class="txt" font-size="12">Endpoint</text>
+  <text x="590" y="250" text-anchor="middle" class="txt-muted" font-size="12">✓ every link is private · add lanes to scale</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 0-1　左：PCI 所有裝置共用一組並列線路；右：PCIe 每條 Link 只連接兩個元件，用 Switch 擴充成樹狀。</span><span class="en">Figure 0-1. Left: every PCI device shares one set of parallel wires. Right: each PCIe link joins exactly two components; switches fan it out into a tree.</span></figcaption>
+</figure>
+
+<p class="zh">PCIe 的三個關鍵改變：</p>
+<p class="en">PCIe made three key changes:</p>
+<ol class="zh">
+  <li><b>序列差動訊號、時脈內嵌</b>：每個方向只用一對差動線，時脈藉編碼嵌在資料中，沒有並列線之間的 skew 問題，所以可以跑到 64 GT/s 甚至更高。</li>
+  <li><b>點對點</b>：每條 <span class="g">Link</span> 只連兩端，頻寬不共享。要接更多裝置就用 <span class="g">Switch</span>。</li>
+  <li><b>封包化協定</b>：所有存取（讀、寫、設定、中斷、錯誤回報）都變成封包，因此可以加上序號、CRC、重送、流量控制等機制。</li>
+</ol>
+<ol class="en">
+  <li><b>Serial differential signalling with an embedded clock</b>: one differential pair per direction, the clock recovered from the data encoding. No inter-wire skew, so rates reach 64 GT/s and beyond.</li>
+  <li><b>Point-to-point</b>: each <span class="g">Link</span> joins two ends and its bandwidth is not shared. More devices means adding a <span class="g">Switch</span>.</li>
+  <li><b>Packetized protocol</b>: every access (read, write, configuration, interrupt, error report) becomes a packet, which makes sequence numbers, CRCs, replay and flow control possible.</li>
+</ol>
+<p class="zh">但有一件事<b>刻意沒變</b>：軟體模型。規格 §1.1 明列「能用既有的 PCI 設定軟體列舉 PCIe 硬體、不修改就能開機與使用既有驅動程式」。這就是為什麼 Linux 的 <code>lspci</code> 依然顯示 bus 與 device 編號，即使實體上已經沒有「匯流排」。</p>
+<p class="en">One thing was <b>deliberately kept</b>: the software model. Spec §1.1 requires that PCIe hardware be enumerable by existing PCI configuration software, and that existing operating systems and drivers work unmodified. That is why Linux <code>lspci</code> still shows bus and device numbers even though no physical "bus" exists.</p>
+
+<h2 id="link"><span class="zh">2. Link 與 Lane</span><span class="en">2. Links and lanes</span></h2>
+<p class="zh">一條 <span class="g">Lane</span> = 一對發送差動線 + 一對接收差動線，因此兩個方向可以<b>同時</b>傳輸（規格稱為 dual-simplex）。多條 Lane 並在一起組成一條 Link，寫作 x1、x2、x4、x8、x16。資料會被分散（striping）到各條 Lane 上，所以 Lane 越多頻寬越大，但<b>單一封包的延遲不會因此變成 1/16</b>。</p>
+<p class="en">A <span class="g">Lane</span> is one transmit differential pair plus one receive pair, so both directions run <b>at the same time</b> (the spec calls this dual-simplex). Lanes are grouped into a link written x1, x2, x4, x8 or x16. Bytes are striped across lanes, so more lanes means more bandwidth, but <b>the latency of one packet does not shrink 16×</b>.</p>
+<p class="zh">速率單位是 <span class="g">GT/s</span>（每秒傳輸次數），它<b>不等於</b>有效資料速率，因為要扣掉編碼負擔。例如 Gen1 的 2.5 GT/s 使用 8b/10b 編碼，有效只有 2 Gb/s。各世代細節在第 11 章。</p>
+<p class="en">Speed is quoted in <span class="g">GT/s</span> (transfers per second), which is <b>not</b> the usable data rate, because encoding overhead must be removed. Gen1's 2.5 GT/s uses 8b/10b, leaving 2 Gb/s. Chapter 11 covers every generation.</p>
+<div class="box note">
+  <div class="box-title">📌 <span class="zh">鏈路的寬度、速度是誰決定的？</span><span class="en">Who decides link width and speed?</span></div>
+  <p class="zh">完全由兩端硬體在上電後自動協商（Link Training），<b>韌體與作業系統都不參與</b>（§1.2 "Initialization"）。這就是第 5 章的 <span class="g">LTSSM</span>。</p>
+  <p class="en">The two ends negotiate it in hardware after power-up (link training), <b>with no firmware or OS involvement</b> (§1.2 "Initialization"). That is the <span class="g">LTSSM</span> of Chapter 5.</p>
+</div>
+
+<h2 id="topo"><span class="zh">3. 拓樸速覽</span><span class="en">3. Topology at a glance</span></h2>
+<p class="zh">PCIe 系統是一棵樹，根部是 <span class="g">Root Complex</span>（RC，通常整合在 CPU 內），它的每個 <span class="g">Root Port</span> 往下帶出一個階層；中間可以有 Switch；末端是 <span class="g">Endpoint</span>（網卡、NVMe SSD、GPU）。朝向 RC 的方向叫 <span class="g">Upstream</span>，反方向叫 <span class="g">Downstream</span>。下一章會詳細說明這棵樹如何被軟體「發現」。</p>
+<p class="en">A PCIe system is a tree. The root is the <span class="g">Root Complex</span> (RC, usually inside the CPU); each <span class="g">Root Port</span> leads to one hierarchy; switches may sit in between; <span class="g">Endpoint</span>s (NICs, NVMe SSDs, GPUs) are the leaves. Toward the RC is <span class="g">Upstream</span>; away from it is <span class="g">Downstream</span>. The next chapter shows how software discovers this tree.</p>
+
+<h2 id="layers"><span class="zh">4. 三層架構：每一層加了什麼</span><span class="en">4. The three layers: what each one adds</span></h2>
+<p class="zh">PCIe 把工作分成三層（§1.5）。發送時封包由上往下「越包越大」，接收時由下往上逐層拆開檢查：</p>
+<p class="en">PCIe splits the work into three layers (§1.5). On transmit, a packet grows as it moves down; on receive, each layer checks and strips its part on the way up:</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 330" role="img" aria-label="PCIe layering and packet assembly">
+  <!-- left stack -->
+  <text x="110" y="22" text-anchor="middle" class="txt" font-weight="700" font-size="14">Component A</text>
+  <rect x="30" y="35" width="160" height="50" rx="8" class="tl" stroke-width="2"/><text x="110" y="65" text-anchor="middle" class="txt" font-size="13">Transaction</text>
+  <rect x="30" y="95" width="160" height="50" rx="8" class="dll" stroke-width="2"/><text x="110" y="125" text-anchor="middle" class="txt" font-size="13">Data Link</text>
+  <rect x="30" y="155" width="160" height="50" rx="8" class="phy" stroke-width="2"/><text x="110" y="185" text-anchor="middle" class="txt" font-size="13">Physical</text>
+  <!-- right stack -->
+  <text x="670" y="22" text-anchor="middle" class="txt" font-weight="700" font-size="14">Component B</text>
+  <rect x="590" y="35" width="160" height="50" rx="8" class="tl" stroke-width="2"/><text x="670" y="65" text-anchor="middle" class="txt" font-size="13">Transaction</text>
+  <rect x="590" y="95" width="160" height="50" rx="8" class="dll" stroke-width="2"/><text x="670" y="125" text-anchor="middle" class="txt" font-size="13">Data Link</text>
+  <rect x="590" y="155" width="160" height="50" rx="8" class="phy" stroke-width="2"/><text x="670" y="185" text-anchor="middle" class="txt" font-size="13">Physical</text>
+  <!-- peer arrows -->
+  <g stroke-width="2" fill="none" stroke-dasharray="6 4">
+    <line x1="195" y1="60" x2="585" y2="60" class="s-tl"/>
+    <line x1="195" y1="120" x2="585" y2="120" class="s-dll"/>
+  </g>
+  <text x="390" y="53" text-anchor="middle" class="txt" font-size="12">TLP — end to end (crosses switches)</text>
+  <text x="390" y="113" text-anchor="middle" class="txt" font-size="12">DLLP — this link only (ACK/NAK, credits)</text>
+  <line x1="195" y1="180" x2="585" y2="180" class="s-phy" stroke-width="5"/>
+  <text x="390" y="172" text-anchor="middle" class="txt" font-size="12">Link: lanes, Ordered Sets, training</text>
+  <!-- packet assembly -->
+  <text x="390" y="235" text-anchor="middle" class="txt" font-weight="700" font-size="13">Non-Flit Mode packet on the wire</text>
+  <g font-size="11" text-anchor="middle">
+    <rect x="95" y="248" width="60" height="34" class="phy" stroke-width="1.5"/><text x="125" y="270" class="txt">Framing</text>
+    <rect x="155" y="248" width="70" height="34" class="dll" stroke-width="1.5"/><text x="190" y="270" class="txt">Seq #</text>
+    <rect x="225" y="248" width="130" height="34" class="tl" stroke-width="1.5"/><text x="290" y="270" class="txt">Header (3–4 DW)</text>
+    <rect x="355" y="248" width="150" height="34" class="tl" stroke-width="1.5"/><text x="430" y="270" class="txt">Data payload (0–4 KB)</text>
+    <rect x="505" y="248" width="60" height="34" class="tl" stroke-width="1.5" stroke-dasharray="4 3"/><text x="535" y="270" class="txt">ECRC</text>
+    <rect x="565" y="248" width="60" height="34" class="dll" stroke-width="1.5"/><text x="595" y="270" class="txt">LCRC</text>
+    <rect x="625" y="248" width="60" height="34" class="phy" stroke-width="1.5"/><text x="655" y="270" class="txt">(END)</text>
+  </g>
+  <text x="390" y="306" text-anchor="middle" class="txt-muted" font-size="11">ECRC is optional · END exists only with 8b/10b · in Flit Mode, Seq#/LCRC move into the 256-byte flit (CRC + FEC per flit)</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 0-2　三層對等通訊，以及 Non-Flit Mode 下一個 TLP 在線路上的組成（顏色＝負責的那一層）。</span><span class="en">Figure 0-2. Peer-to-peer communication per layer, and how one TLP is built on the wire in Non-Flit Mode (colour = owning layer).</span></figcaption>
+</figure>
+
+<div class="table-wrap"><table>
+<tr><th></th><th><span class="zh">主要工作</span><span class="en">Main job</span></th><th><span class="zh">加上的東西</span><span class="en">What it adds</span></th><th><span class="zh">本站章節</span><span class="en">Chapter</span></th></tr>
+<tr><td><span class="lt tl">Transaction</span></td>
+  <td><span class="zh">把軟體的讀寫轉成 TLP；管理 Request/Completion 配對、流量控制 Credit、排序規則。</span><span class="en">Turns reads/writes into TLPs; matches requests with completions; manages flow-control credits and ordering.</span></td>
+  <td>Header, Data, (ECRC)</td><td>02, 03</td></tr>
+<tr><td><span class="lt dll">Data Link</span></td>
+  <td><span class="zh">確保 TLP 在<b>這一條 Link</b> 上無誤送達：序號、LCRC、ACK/NAK、重送。</span><span class="en">Guarantees TLPs cross <b>this one link</b> intact: sequence numbers, LCRC, ACK/NAK, replay.</span></td>
+  <td>Seq #, LCRC</td><td>04</td></tr>
+<tr><td><span class="lt phy">Physical</span></td>
+  <td><span class="zh">編碼、擾碼、分配到各 Lane、序列化；Link Training 與電源狀態。</span><span class="en">Encoding, scrambling, lane striping, serialization; link training and power states.</span></td>
+  <td>Framing, Ordered Sets</td><td>05</td></tr>
+</table></div>
+
+<p class="zh">線上其實有三種「封包」，最重要的區別是<b>它們走多遠</b>：</p>
+<p class="en">There are three kinds of "packets" on the wire. The key difference is <b>how far each travels</b>:</p>
+<ul class="zh">
+  <li><span class="g">TLP</span>：從 Requester 到 Completer，<b>端到端</b>，可穿越 Switch。</li>
+  <li><span class="g">DLLP</span>：只在一條 Link 的兩端之間（例如 <span class="g">ACK</span>、Flow Control 更新），<b>Switch 不會轉送</b>。</li>
+  <li><span class="g" data-term="Ordered Set">Ordered Set</span>：Physical Layer 自己用的，在每條 Lane 上傳送，用於訓練、時脈補償、進出省電狀態。</li>
+</ul>
+<ul class="en">
+  <li><span class="g">TLP</span>: requester to completer, <b>end to end</b>, crossing switches.</li>
+  <li><span class="g">DLLP</span>: between the two ends of one link only (e.g. <span class="g">ACK</span>, flow-control updates). <b>Switches never forward them.</b></li>
+  <li><span class="g" data-term="Ordered Set">Ordered Set</span>: used by the physical layer itself on every lane, for training, clock compensation and power-state entry/exit.</li>
+</ul>
+
+<h2 id="journey"><span class="zh">5. 互動：一次 MMIO 讀取的旅程</span><span class="en">5. Interactive: the journey of one MMIO read</span></h2>
+<p class="zh">情境：CPU 讀取網卡 BAR0 中位址 <code>0xF7C0_0010</code> 的 4 bytes。路徑是 Root Port → Switch → Endpoint。按「下一步」逐步觀察每一層在做什麼；勾選「顯示 DLLP」可看到 Link 層的 ACK。</p>
+<p class="en">Scenario: the CPU reads 4 bytes at <code>0xF7C0_0010</code> inside the NIC's BAR0. The path is Root Port → Switch → Endpoint. Press "Next" to watch what each layer does; tick "Show DLLPs" to see link-level ACKs.</p>
+
+<div class="widget" id="journey-widget">
+  <div class="w-head">🧭 <span class="zh">MMIO 讀取追蹤器</span><span class="en">MMIO read tracer</span><span class="hint" id="jw-step"></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <button class="btn" id="jw-prev">◀ <span class="zh">上一步</span><span class="en">Prev</span></button>
+      <button class="btn primary" id="jw-next"><span class="zh">下一步</span><span class="en">Next</span> ▶</button>
+      <button class="btn" id="jw-play">⏯ <span class="zh">自動播放</span><span class="en">Auto-play</span></button>
+      <button class="btn" id="jw-reset">↺</button>
+      <label style="margin-left:auto"><input type="checkbox" id="jw-dllp" checked> <span class="zh">顯示 DLLP</span><span class="en">Show DLLPs</span></label>
+    </div>
+    <svg viewBox="0 0 760 230" id="jw-svg" role="img" aria-label="MMIO read path">
+      <rect x="20" y="15" width="150" height="46" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/>
+      <text x="95" y="43" text-anchor="middle" class="txt" font-size="13">CPU core</text>
+      <line x1="95" y1="61" x2="95" y2="95" class="s-muted" stroke-width="2"/>
+      <rect x="20" y="95" width="150" height="90" rx="8" class="acc" stroke-width="2"/>
+      <text x="95" y="115" text-anchor="middle" class="txt" font-size="13" font-weight="700">Root Complex</text>
+      <text x="95" y="163" text-anchor="middle" class="txt-muted t-mono" font-size="10.5">RID 00:00.0</text>
+      <text x="95" y="178" text-anchor="middle" class="txt-muted" font-size="10.5">Root Port 00:1C.0</text>
+      <rect x="275" y="95" width="210" height="90" rx="8" class="sw" stroke-width="2"/>
+      <text x="380" y="115" text-anchor="middle" class="txt" font-size="13" font-weight="700">Switch</text>
+      <text x="380" y="163" text-anchor="middle" class="txt-muted" font-size="10.5">USP 01:00.0 · DSP 02:00.0</text>
+      <text x="380" y="178" text-anchor="middle" class="txt-muted t-mono" font-size="10">window F7C0_0000–F7CF_FFFF</text>
+      <rect x="590" y="95" width="150" height="90" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/>
+      <text x="665" y="115" text-anchor="middle" class="txt" font-size="13" font-weight="700">Endpoint (NIC)</text>
+      <text x="665" y="163" text-anchor="middle" class="txt-muted t-mono" font-size="10.5">03:00.0</text>
+      <text x="665" y="178" text-anchor="middle" class="txt-muted t-mono" font-size="10">BAR0 F7C0_0000 16KB</text>
+      <line x1="170" y1="140" x2="275" y2="140" class="s-phy" stroke-width="5"/>
+      <line x1="485" y1="140" x2="590" y2="140" class="s-phy" stroke-width="5"/>
+      <text x="222" y="208" text-anchor="middle" class="txt-muted" font-size="11">Link A (x16)</text>
+      <text x="537" y="208" text-anchor="middle" class="txt-muted" font-size="11">Link B (x4)</text>
+      <g id="jw-ack" style="transition: transform .6s; opacity:0">
+        <rect x="-26" y="-11" width="52" height="22" rx="11" class="c-dll"/>
+        <text x="0" y="4" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">ACK</text>
+      </g>
+      <g id="jw-pkt" style="transition: transform .6s">
+        <rect x="-34" y="-13" width="68" height="26" rx="13" class="c-tl"/>
+        <text id="jw-pkt-label" x="0" y="5" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">MRd</text>
+      </g>
+    </svg>
+    <div style="display:grid; grid-template-columns: 1.3fr 1fr; gap:12px; margin-top:8px" class="jw-grid">
+      <div>
+        <div id="jw-layers" style="display:flex; gap:6px; margin-bottom:6px"></div>
+        <div id="jw-text" style="min-height:120px"></div>
+      </div>
+      <div class="w-log" id="jw-fields" style="max-height:none"></div>
+    </div>
+  </div>
+</div>
+
+<div class="box ok">
+  <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
+  <p class="zh">本例的 <b>MRd</b>（Memory Read Request）與 <b>CplD</b>（Completion with Data）各經兩條 Link，因此有 4 次 TLP 傳輸。這個 Non-Flit Mode 示範逐次顯示 ACK DLLP，實際連結可用同一個 ACK 累積確認同方向的多筆 TLP。Credit 更新則有自己的 UpdateFC DLLP。<b>Endpoint</b> 負責回傳資料，Switch 負責轉送。</p>
+  <p class="en">The <b>MRd</b> (memory read request) and <b>CplD</b> (completion with data) each cross two links, giving four TLP transmissions. This non-Flit Mode example draws an ACK DLLP for each transfer. On a real link, an ACK can cumulatively acknowledge several TLPs sent in the same direction. UpdateFC DLLPs advertise credit updates. The <b>endpoint</b> returns the data and the switch forwards it.</p>
+</div>
+
+<h2 id="views"><span class="zh">6. 兩個視角：軟體看到的 vs. 硬體做的</span><span class="en">6. Two views: what software sees vs. what hardware does</span></h2>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">軟體視角</span><span class="en">Software view</span></th><th><span class="zh">硬體視角</span><span class="en">Hardware view</span></th></tr>
+<tr><td><span class="zh">一棵 PCI 階層：Bus / Device / Function（<span class="g">BDF</span>）</span><span class="en">A PCI hierarchy of Bus / Device / Function (<span class="g">BDF</span>)</span></td><td><span class="zh">Root Port、Switch 內的虛擬 PCI-PCI Bridge、點對點 Link</span><span class="en">Root ports, virtual PCI-PCI bridges inside switches, point-to-point links</span></td></tr>
+<tr><td><span class="zh">讀寫 Configuration Space 暫存器</span><span class="en">Reads/writes configuration registers</span></td><td><span class="zh">CfgRd / CfgWr TLP，以 ID 路由</span><span class="en">CfgRd / CfgWr TLPs, routed by ID</span></td></tr>
+<tr><td><span class="zh">對 <span class="g">BAR</span> 範圍內的位址做 Load/Store（<span class="g">MMIO</span>）</span><span class="en">Loads/stores to addresses inside a <span class="g">BAR</span> (<span class="g">MMIO</span>)</span></td><td><span class="zh">MRd / MWr TLP，以位址路由；讀取還要等 Completion</span><span class="en">MRd / MWr TLPs routed by address; reads wait for a completion</span></td></tr>
+<tr><td><span class="zh">裝置發出中斷</span><span class="en">The device raises an interrupt</span></td><td><span class="zh">對特定位址的 Memory Write（<span class="g">MSI</span>）</span><span class="en">A memory write to a special address (<span class="g">MSI</span>)</span></td></tr>
+<tr><td><span class="zh">（看不到）</span><span class="en">(invisible)</span></td><td><span class="zh">ACK/NAK、重送、Credit、Link Training、等化</span><span class="en">ACK/NAK, replay, credits, link training, equalization</span></td></tr>
+</table></div>
+<p class="zh">讀規格時常常要先問自己：「這段規則是給軟體看的（第 7 章暫存器），還是給硬體設計者看的（第 2–4 章協定）？」</p>
+<p class="en">When reading the spec, keep asking: "Is this rule for software (Chapter 7 registers) or for hardware designers (Chapters 2–4 protocol)?"</p>
+
+<h2 id="pitfalls"><span class="zh">7. 常見誤解</span><span class="en">7. Common misconceptions</span></h2>
+<div class="box warn">
+<ul class="zh">
+  <li><b>「x16 比 x1 快 16 倍，所以延遲也短 16 倍」</b>：Lane 數增加的是頻寬，單一小封包的延遲幾乎一樣。</li>
+  <li><b>「收到 ACK 代表讀取完成了」</b>：ACK 只代表 TLP 安全通過<b>那一條 Link</b>；讀取的結果靠端到端的 Completion。</li>
+  <li><b>「Switch 會把 DLLP 轉送下去」</b>：不會。DLLP 在每條 Link 上獨立產生與消耗，序號與 LCRC 也是每條 Link 各算各的。</li>
+  <li><b>「32 GT/s 就是 32 Gb/s 的資料」</b>：GT/s 是編碼後的符號速率，還要扣除編碼與封包負擔。</li>
+  <li><b>「Gen3 = 8 GT/s」</b>：規格 §1.2 的註腳特別提醒「Gen3」一詞有歧義，應明確說「Base 3.0 規格」或「8.0 GT/s 速率」。</li>
+</ul>
+<ul class="en">
+  <li><b>"x16 is 16× faster than x1, so latency is 16× lower."</b> More lanes add bandwidth; latency for a small packet barely changes.</li>
+  <li><b>"An ACK means the read is done."</b> An ACK only means the TLP safely crossed <b>that one link</b>. The read result arrives as an end-to-end completion.</li>
+  <li><b>"Switches forward DLLPs."</b> They don't. DLLPs are created and consumed per link; sequence numbers and LCRCs are also per link.</li>
+  <li><b>"32 GT/s means 32 Gb/s of data."</b> GT/s is the encoded symbol rate; encoding and packet overheads come off the top.</li>
+  <li><b>"Gen3 = 8 GT/s."</b> A footnote in spec §1.2 warns that "Gen3" is ambiguous. Say "Base 3.0 spec" or "8.0 GT/s data rate" instead.</li>
+</ul>
+</div>
+
+<h2 id="spec"><span class="zh">8. 規格導讀</span><span class="en">8. Reading the spec</span></h2>
+<p class="zh">對應 <i>PCI Express Base Specification Rev 6.4</i>。<span class="read-1">必讀</span>＝第一次就讀；<span class="read-2">略讀</span>＝知道有這回事；<span class="read-3">先跳過</span>＝之後需要再查。</p>
+<p class="en">Refers to <i>PCI Express Base Specification Rev 6.4</i>. <span class="read-1">Read</span> = first pass; <span class="read-2">Skim</span> = know it exists; <span class="read-3">Skip</span> = look up later.</p>
+<div class="table-wrap"><table class="specmap">
+<tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr>
+<tr><td>Documentation Conventions</td><td><span class="zh">must/should/may 的意義、位元與數字表示法。讀任何章節前都該先看。</span><span class="en">Meaning of must/should/may, bit and number notation. Read before anything else.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§1.1</td><td><span class="zh">設計目標清單，特別是「PCI 相容軟體模型」。</span><span class="en">Design goals, especially the "PCI-compatible software model".</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§1.2</td><td><span class="zh">Link 屬性與 <b>Table 1-1</b>（各速率的調變與編碼）。</span><span class="en">Link attributes and <b>Table 1-1</b> (modulation and encoding per rate).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§1.3–1.3.3</td><td><span class="zh">Root Complex、Endpoint、Switch 的規則（Figure 1-2 範例拓樸）。</span><span class="en">Rules for root complexes, endpoints and switches (Figure 1-2 example topology).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§1.3.2.1, §1.3.4, §1.3.5</td><td><span class="zh">Legacy Endpoint、RCEC、PCIe-to-PCI Bridge。</span><span class="en">Legacy endpoints, RCEC, PCIe-to-PCI bridges.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+<tr><td>§1.4</td><td><span class="zh">軟硬體模型：列舉、設定與運作。</span><span class="en">Hardware/software model for discovery and configuration.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§1.5–1.5.4</td><td><span class="zh">分層總覽與各層服務。這是整本規格的目錄地圖。</span><span class="en">Layering overview and layer services: a map of the whole spec.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>Terms and Acronyms</td><td><span class="zh">術語表，遇到不懂的詞再查。</span><span class="en">Glossary; look terms up as needed.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>Revision History, Errata</td><td><span class="zh">版本差異。學完全部章節後再看較有意義。</span><span class="en">Version changes; meaningful after the whole course.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+</table></div>
+
+<h2 id="quiz"><span class="zh">9. 自我檢測</span><span class="en">9. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">1. 哪一種封包會被 Switch 轉送到下一條 Link？</span><span class="en">1. Which kind of packet does a switch forward onto the next link?</span></div>
+    <label><input type="radio" value="a"><span class="zh">DLLP</span><span class="en">DLLP</span></label>
+    <label><input type="radio" value="b">TLP</label>
+    <label><input type="radio" value="c">Ordered Set</label>
+    <label><input type="radio" value="d"><span class="zh">三者都會</span><span class="en">All three</span></label>
+    <div class="explain"><span class="zh">只有 TLP 是端到端的。DLLP 與 Ordered Set 都只存在於單一 Link。</span><span class="en">Only TLPs are end to end. DLLPs and ordered sets live on a single link.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. Switch 收到 Endpoint 送來的 ACK DLLP，代表什麼？</span><span class="en">2. The switch receives an ACK DLLP from the endpoint. What does it mean?</span></div>
+    <label><input type="radio" value="a"><span class="zh">CPU 的讀取已經完成</span><span class="en">The CPU's read has finished</span></label>
+    <label><input type="radio" value="b"><span class="zh">Switch 先前送出的 TLP 已完整通過 Link B</span><span class="en">The TLP the switch sent has crossed link B intact</span></label>
+    <label><input type="radio" value="c"><span class="zh">Endpoint 已把資料寫入記憶體</span><span class="en">The endpoint has written data to memory</span></label>
+    <div class="explain"><span class="zh">ACK 是 Data Link Layer 的逐 Link 確認，與交易是否完成無關。</span><span class="en">An ACK is a per-link Data Link Layer receipt; it says nothing about the transaction completing.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span><span class="zh">3. 根據 §1.2 Table 1-1，哪個資料速率首次使用 PAM4？它的編碼方式是？</span><span class="en">3. According to §1.2 Table 1-1, which data rate first uses PAM4, and with what encoding?</span></div>
+    <label><input type="radio" value="a">32.0 GT/s, 128b/130b</label>
+    <label><input type="radio" value="b">32.0 GT/s, 1b/1b</label>
+    <label><input type="radio" value="c">64.0 GT/s, 1b/1b</label>
+    <label><input type="radio" value="d">64.0 GT/s, 242b/256b</label>
+    <div class="explain"><span class="zh">64.0 GT/s 使用 PAM4 與 1b/1b 編碼（不再有 128b/130b 的同步標頭），錯誤保護改由 Flit 的 CRC + FEC 提供。</span><span class="en">64.0 GT/s uses PAM4 with 1b/1b encoding (no 128b/130b sync header); protection moves to the flit's CRC + FEC.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">4. 下列哪一個 Request 需要 Completion？</span><span class="en">4. Which of these requests requires a completion?</span></div>
+    <label><input type="radio" value="a">Memory Write</label>
+    <label><input type="radio" value="b">Memory Read</label>
+    <label><input type="radio" value="c">Message</label>
+    <div class="explain"><span class="zh">Memory Read 是 <span class="g">Non-Posted</span>，一定要拿回 Completion（帶資料或錯誤狀態）；Memory Write 與 Message 是 <span class="g">Posted</span>。</span><span class="en">Memory Read is <span class="g">Non-Posted</span> and always gets a completion (data or error status); Memory Write and Message are <span class="g">Posted</span>.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">5. 一條 x8、2.5 GT/s（8b/10b）的 Link，單一方向扣除編碼後的頻寬是？</span><span class="en">5. An x8 link at 2.5 GT/s (8b/10b). What is the per-direction bandwidth after encoding overhead?</span></div>
+    <label><input type="radio" value="a">20 Gb/s</label>
+    <label><input type="radio" value="b">16 Gb/s (= 2 GB/s)</label>
+    <label><input type="radio" value="c">40 Gb/s</label>
+    <div class="explain"><span class="zh">原始 8 × 2.5 = 20 Gb/s（§1.2 的例子），8b/10b 只有 80% 是資料，所以 16 Gb/s。</span><span class="en">Raw 8 × 2.5 = 20 Gb/s (the example in §1.2); 8b/10b is 80% efficient, so 16 Gb/s.</span></div>
+  </div>
+</div>
+
+<h2 id="media"><span class="zh">10. 投影片與教學影片</span><span class="en">10. Slides &amp; video</span></h2>
+<div class="media" data-slug="00-big-picture"></div>
+
+</main>
+<nav class="toc"></nav>
+</div>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+<script>
+/* ---------- MMIO read tracer ---------- */
+(function () {
+  const P = { cpu: [95, 38], rc: [95, 140], la: [222, 140], sw: [380, 140], lb: [537, 140], ep: [665, 140] };
+  const MRD = 'MRd', CPL = 'CplD';
+  const steps = [
+    { at: 'cpu', pkt: null, layers: [],
+      zh: 'CPU 執行 load 指令讀取 <code>0xF7C0_0010</code>。這個位址落在韌體/OS 先前分配給 PCIe 的 MMIO 範圍，所以記憶體控制器不會處理它，而是交給 Root Complex。',
+      en: 'The CPU executes a load from <code>0xF7C0_0010</code>. The address lies in the MMIO range firmware/OS assigned to PCIe, so the memory controller ignores it and the Root Complex takes it.',
+      f: 'CPU load  [0xF7C0_0010], 4 bytes' },
+    { at: 'rc', pkt: MRD, layers: ['tl'],
+      zh: '<b>Transaction Layer</b> 建立一個 Memory Read Request TLP（MRd）。因為讀取是 <b>Non-Posted</b>，RC 記下 Tag 5 並預留空間等待 Completion。送出前要先確認對方有足夠的 NPH Credit（第 3 章）。',
+      en: 'The <b>Transaction Layer</b> builds a Memory Read Request TLP (MRd). A read is <b>non-posted</b>, so the RC records Tag 5 and reserves room for the completion. It must first have enough NPH credit from the other side (Chapter 3).',
+      f: 'TLP  MRd (3DW header)\nRequester ID = 00:00.0\nTag          = 5\nAddress      = F7C0_0010\nLength       = 1 DW' },
+    { at: 'la', pkt: MRD, layers: ['dll', 'phy'],
+      zh: '<b>Data Link Layer</b> 加上 Sequence Number 與 32-bit LCRC，並把副本存進 Replay Buffer。<b>Physical Layer</b> 加上 Framing、擾碼、編碼，分散到 x16 的各條 Lane 送出。',
+      en: 'The <b>Data Link Layer</b> adds a sequence number and a 32-bit LCRC and keeps a copy in its replay buffer. The <b>Physical Layer</b> adds framing, scrambles, encodes and stripes it across the 16 lanes.',
+      f: 'Link A\nSeq#  = 0x01A   (Link A counter)\nLCRC  = 32-bit\nReplay buffer: [01A MRd]' },
+    { at: 'sw', pkt: MRD, layers: ['phy', 'dll', 'tl'], ack: ['sw', 'rc'],
+      zh: 'Switch 的 Upstream Port 收到：PHY 解碼 → DLL 檢查 LCRC 與序號正確 → 回送 <b>ACK DLLP</b> 給 RC（RC 可釋放 Replay Buffer）。TL 解析位址：<code>F7C0_0010</code> 落在 Downstream Port 02:00.0 的 memory window 內，於是往那個 Port 轉送。',
+      en: 'The switch upstream port receives it: PHY decodes → DLL checks LCRC and sequence → sends an <b>ACK DLLP</b> back to the RC (which frees its replay buffer). The TL decodes the address: <code>F7C0_0010</code> is inside downstream port 02:00.0\'s memory window, so it forwards there.',
+      f: 'Address routing\nF7C0_0010 ∈ DSP 02:00.0 window\n  [F7C0_0000 – F7CF_FFFF]\n→ forward downstream\nDLLP ACK(0x01A) → RC' },
+    { at: 'lb', pkt: MRD, layers: ['dll', 'phy'],
+      zh: '同一個 TLP（Header 不變）在 Link B 上重新加上<b>新的</b> Sequence Number 與 LCRC。重點：Data Link Layer 是<b>逐 Link</b> 的，每條 Link 各自計算序號與 CRC。',
+      en: 'The same TLP (header unchanged) gets a <b>new</b> sequence number and LCRC on link B. Key point: the Data Link Layer works <b>per link</b>; each link keeps its own sequence numbers and CRCs.',
+      f: 'Link B\nSeq#  = 0x3F0   (Link B counter)\nLCRC  = recomputed\nTLP header: unchanged' },
+    { at: 'ep', pkt: MRD, layers: ['phy', 'dll', 'tl'], ack: ['ep', 'sw'],
+      zh: 'Endpoint 收到，LCRC 正確，回送 ACK 給 Switch。TL 檢查位址命中 BAR0（<code>F7C0_0000</code> + offset <code>0x10</code>），讀出暫存器內容。',
+      en: 'The endpoint receives it, the LCRC checks out and it ACKs the switch. The TL sees the address hits BAR0 (<code>F7C0_0000</code> + offset <code>0x10</code>) and reads the register.',
+      f: 'BAR0 hit, offset 0x10\nregister value = 0x8000_0042\nDLLP ACK(0x3F0) → Switch' },
+    { at: 'ep', pkt: CPL, layers: ['tl'],
+      zh: 'Endpoint 建立 <b>Completion with Data（CplD）</b>：帶上自己的 Completer ID、原請求的 Requester ID 與 Tag，狀態 SC（Successful Completion），以及 4 bytes 資料。',
+      en: 'The endpoint builds a <b>Completion with Data (CplD)</b> carrying its Completer ID, the original Requester ID and Tag, status SC (Successful Completion) and the 4 data bytes.',
+      f: 'TLP  CplD\nCompleter ID = 03:00.0\nRequester ID = 00:00.0\nTag          = 5\nStatus       = SC\nData         = 0x8000_0042' },
+    { at: 'sw', pkt: CPL, layers: ['phy', 'dll', 'tl'], ack: ['sw', 'ep'],
+      zh: 'Completion 是用 <b>ID 路由</b>：Requester 的 Bus 0 不在任何 Downstream Port 的 bus 範圍內，所以 Switch 把它往 Upstream 送。Switch 同樣對 Endpoint 回 ACK。',
+      en: 'Completions are <b>ID-routed</b>: requester bus 0 is outside every downstream port\'s bus range, so the switch sends it upstream. It also ACKs the endpoint.',
+      f: 'ID routing\nRequester bus 00 ∉ DSP bus range [03–03]\n→ forward upstream\nDLLP ACK → Endpoint' },
+    { at: 'rc', pkt: CPL, layers: ['phy', 'dll', 'tl'], ack: ['rc', 'sw'],
+      zh: 'RC 收到 CplD 並 ACK。TL 用 Requester ID + <b>Tag 5</b> 找到等待中的請求，配對成功，釋放 Tag。',
+      en: 'The RC receives the CplD and ACKs it. The TL matches Requester ID + <b>Tag 5</b> to the outstanding request and frees the tag.',
+      f: 'Match outstanding request\n  RID 00:00.0 / Tag 5  ✓\nDLLP ACK → Switch' },
+    { at: 'cpu', pkt: CPL, layers: [],
+      zh: '資料交回 CPU，load 指令完成。總計：2 個 TLP × 2 條 Link = 4 次 TLP 傳輸、4 個 ACK DLLP，以及歸還 Credit 的 UpdateFC DLLP。整個過程軟體只看到「一次讀取」。',
+      en: 'The data returns to the CPU and the load retires. Total: 2 TLPs × 2 links = 4 TLP transmissions, 4 ACK DLLPs, plus UpdateFC DLLPs returning credits. Software saw just "one read".',
+      f: 'eax = 0x8000_0042\n\nOn the wires:\n  TLPs  : MRd ×2 links, CplD ×2 links\n  DLLPs : ACK ×4, UpdateFC …' }
+  ];
+  const LN = { tl: ['Transaction', 'tl'], dll: ['Data Link', 'dll'], phy: ['Physical', 'phy'] };
+  let k = 0, timer = null;
+  const $ = (id) => document.getElementById(id);
+  const pkt = $('jw-pkt'), ack = $('jw-ack');
+  const place = (el, at) => { const p = P[at]; el.style.transform = `translate(${p[0]}px,${p[1]}px)`; };
+  function render() {
+    const s = steps[k];
+    $('jw-step').textContent = `${k + 1} / ${steps.length}`;
+    $('jw-text').innerHTML = s[Site.lang];
+    $('jw-fields').textContent = s.f;
+    $('jw-layers').innerHTML = ['tl', 'dll', 'phy'].map(l => `<span class="lt ${LN[l][1]}" style="opacity:${s.layers.includes(l) ? 1 : .25}">${LN[l][0]}</span>`).join('');
+    pkt.style.opacity = s.pkt ? 1 : 0;
+    $('jw-pkt-label').textContent = s.pkt || '';
+    pkt.querySelector('rect').setAttribute('class', s.pkt === CPL ? 'c-sw' : 'c-tl');
+    place(pkt, s.at);
+    if (s.ack && $('jw-dllp').checked) {
+      ack.style.transition = 'none'; place(ack, s.ack[0]); ack.style.opacity = 1;
+      requestAnimationFrame(() => requestAnimationFrame(() => { ack.style.transition = 'transform .9s, opacity .9s'; place(ack, s.ack[1]); }));
+      setTimeout(() => { ack.style.opacity = 0; }, 1300);
+    } else { ack.style.opacity = 0; }
+  }
+  $('jw-next').onclick = () => { k = Math.min(steps.length - 1, k + 1); render(); };
+  $('jw-prev').onclick = () => { k = Math.max(0, k - 1); render(); };
+  $('jw-reset').onclick = () => { k = 0; stop(); render(); };
+  const stop = () => { clearInterval(timer); timer = null; };
+  $('jw-play').onclick = () => {
+    if (timer) return stop();
+    timer = setInterval(() => { if (k >= steps.length - 1) return stop(); k++; render(); }, 2600);
+  };
+  place(ack, 'rc');
+  Site.onLang(render);
+})();
+</script>
+<style>@media (max-width: 700px) { .jw-grid { grid-template-columns: 1fr !important; } }</style>
+</body>
+</html>

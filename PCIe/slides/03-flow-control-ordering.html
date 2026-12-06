@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flow Control 與 Ordering</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="03">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">PCIe · Base 6.4 · 03</div>
+  <h1><span class="zh">Flow Control 與 Ordering</span><span class="en">Flow control &amp; ordering</span></h1>
+  <div class="sub"><span class="zh">Credit 機制（PH/PD/NPH/NPD/CplH/CplD）、交易排序規則、Relaxed Ordering 與 Virtual Channel。</span><span class="en">Credits (PH/PD/NPH/NPD/CplH/CplD), ordering rules, Relaxed Ordering and Virtual Channels.</span></div>
+  <aside class="notes"><p class="zh">這一章來看Flow Control 與 Ordering。Credit 機制（PH/PD/NPH/NPD/CplH/CplD）、交易排序規則、Relaxed Ordering 與 Virtual Channel。</p><p class="en">This chapter looks at flow control &amp; ordering. Credits (PH/PD/NPH/NPD/CplH/CplD), ordering rules, Relaxed Ordering and Virtual Channels.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">接收端只能再接受一筆 Posted Header，卻沒有 Posted Data Credit。可以送出有資料的 Memory Write 嗎？</p><p class="en">The receiver has room for one more posted header but advertises zero posted data credits. Can a memory write with a payload go out?</p></div>
+  <aside class="notes"><p class="zh">接收端只能再接受一筆 Posted Header，卻沒有 Posted Data Credit。可以送出有資料的 Memory Write 嗎？</p><p class="en">The receiver has room for one more posted header but advertises zero posted data credits. Can a memory write with a payload go out?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">每一跳有自己的 Credit</span><span class="en">Each hop tracks its own credits</span></h2>
+  <div class="card tl"><p class="zh">接收端用 Credit 宣告自己的緩衝能力。Posted、Non-Posted 與 Completion 分開計數，Header 與 Data 也分開，因此一種 Credit 用完時，其他類別可能仍有空間。</p><p class="en">A receiver advertises its own capacity. Posted, non-posted, and completion traffic have separate header and data counts, so another class may have room when one credit pool runs out.</p></div>
+  <aside class="notes"><p class="zh">接收端用 Credit 宣告自己的緩衝能力。Posted、Non-Posted 與 Completion 分開計數，Header 與 Data 也分開，因此一種 Credit 用完時，其他類別可能仍有空間。</p><p class="en">A receiver advertises its own capacity. Posted, non-posted, and completion traffic have separate header and data counts, so another class may have room when one credit pool runs out.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">累積計數會回繞</span><span class="en">Cumulative counters wrap</span></h2>
+  <div class="card dll"><p class="zh">初始化期建立起始額度。接收端後續送出的 UpdateFC 帶累積值，傳送端用欄位寬度所對應的模數比較。看到較小的數字時，先檢查是否跨過回繞點。</p><p class="en">Initialization establishes the starting limits. Later UpdateFC messages carry cumulative values and the sender compares them modulo the field width. A smaller displayed value can indicate wraparound.</p></div>
+  <aside class="notes"><p class="zh">初始化期建立起始額度。接收端後續送出的 UpdateFC 帶累積值，傳送端用欄位寬度所對應的模數比較。看到較小的數字時，先檢查是否跨過回繞點。</p><p class="en">Initialization establishes the starting limits. Later UpdateFC messages carry cumulative values and the sender compares them modulo the field width. A smaller displayed value can indicate wraparound.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">排序依賴交易組合</span><span class="en">Ordering depends on the transaction pair</span></h2>
+  <div class="card phy"><p class="zh">讀排序表時，用一筆封包作為先到項目，另一筆作為準備超越的項目，再檢查 TC、方向和屬性。Relaxed Ordering 只有在規格允許的情況下改變結果。</p><p class="en">Read the ordering table with an earlier packet and a second packet that might pass it. Check traffic class, direction, and attributes. Relaxed Ordering changes the answer only where the rules allow it.</p></div>
+  <aside class="notes"><p class="zh">讀排序表時，用一筆封包作為先到項目，另一筆作為準備超越的項目，再檢查 TC、方向和屬性。Relaxed Ordering 只有在規格允許的情況下改變結果。</p><p class="en">Read the ordering table with an earlier packet and a second packet that might pass it. Check traffic class, direction, and attributes. Relaxed Ordering changes the answer only where the rules allow it.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">VC 管理共享連結</span><span class="en">Virtual channels share one link</span></h2>
+  <div class="card sw"><p class="zh">Traffic Class 會依配置映射到 Virtual Channel。不同 VC 可以獨立管理排程與資源，最後仍共用實體 Link。Flit Mode 另有可用的 Credit 模式，分析前先確認版本和配置。</p><p class="en">Traffic classes map to virtual channels according to configuration. VCs can manage scheduling and resources independently while sharing a physical link. Check the revision and configured credit mode when analyzing Flit Mode.</p></div>
+  <aside class="notes"><p class="zh">Traffic Class 會依配置映射到 Virtual Channel。不同 VC 可以獨立管理排程與資源，最後仍共用實體 Link。Flit Mode 另有可用的 Credit 模式，分析前先確認版本和配置。</p><p class="en">Traffic classes map to virtual channels according to configuration. VCs can manage scheduling and resources independently while sharing a physical link. Check the revision and configured credit mode when analyzing Flit Mode.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">該筆寫入需要同時滿足 Posted Header 與 Posted Data 的信用額度。接收端釋出緩衝後，以 UpdateFC 廣告新的累積狀態，傳送端重新判斷。</p><p class="en">The write needs enough posted header and posted data credits at the same time. After freeing receive capacity, the receiver advertises its new cumulative state in UpdateFC and the transmitter reevaluates.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">傳送端</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Transmitter</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">Memory Write</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Memory write</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">PH／PD 檢查</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">PH / PD check</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">足額才送</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Send with credits</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">接收緩衝</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Receive buffer</text></svg></div>
+  <aside class="notes"><p class="zh">該筆寫入需要同時滿足 Posted Header 與 Posted Data 的信用額度。接收端釋出緩衝後，以 UpdateFC 廣告新的累積狀態，傳送端重新判斷。</p><p class="en">The write needs enough posted header and posted data credits at the same time. After freeing receive capacity, the receiver advertises its new cumulative state in UpdateFC and the transmitter reevaluates.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">哪一項屬於排序判斷？</p><p class="en">Which decision belongs to ordering?</p></div>
+  <p class="zh">Credit 管的是接收容量。Ordering 規則管理 TLP 之間可以超越或必須保持的次序，兩項檢查都會影響何時能送。</p><p class="en">Credits track receive capacity. Ordering rules decide which packets can pass each other. Both checks affect when transmission can proceed.</p>
+  <aside class="notes"><p class="zh">哪一項屬於排序判斷？Credit 管的是接收容量。Ordering 規則管理 TLP 之間可以超越或必須保持的次序，兩項檢查都會影響何時能送。這一題的答案是一筆 TLP 是否能超越另一筆。</p><p class="en">Which decision belongs to ordering? Credits track receive capacity. Ordering rules decide which packets can pass each other. Both checks affect when transmission can proceed. The answer is Whether one TLP can pass another.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
+  <ul><li><span class="mono">§2.4–2.6</span> <span class="zh">先讀排序表、流量類別與 Credit 規則。</span><span class="en">Read the ordering table, traffic classes, and flow-control rules first.</span></li><li><span class="mono">§3.4</span> <span class="zh">查 Data Link 層的流量控制支援。</span><span class="en">Look up data-link support for flow control.</span></li></ul>
+  <p class="zh">接著閱讀第 04 章。</p><p class="en">Continue with Chapter 4.</p>
+  <aside class="notes"><p class="zh">先讀排序表、流量類別與 Credit 規則。查 Data Link 層的流量控制支援。接著閱讀第 04 章。</p><p class="en">Read the ordering table, traffic classes, and flow-control rules first. Look up data-link support for flow control. Continue with Chapter 4.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

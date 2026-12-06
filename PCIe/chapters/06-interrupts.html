@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>06 中斷</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-root="../" data-page="chapter" data-ch="06">
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+
+<header class="ch-head">
+  <span class="kicker">CHAPTER 06</span>
+  <h1><span class="zh">中斷：INTx、MSI、MSI-X</span><span class="en">Interrupts: INTx, MSI, MSI-X</span></h1>
+  <div class="ch-meta">
+    <span class="pill spec">PCIe Base 6.4 · §6.1, §2.2.8.1, §7.7.1–7.7.2</span>
+    <span class="pill">⏱ 35 min</span>
+    <span class="pill"><span class="zh">先備：第 01 章（BAR、Configuration Space）、第 03 章（Ordering）</span><span class="en">Prereq: Ch 01 (BARs, config space), Ch 03 (ordering)</span></span>
+  </div>
+</header>
+
+<div class="box goals">
+  <div class="box-title">🎯 <span class="zh">學完本章，你能夠…</span><span class="en">After this chapter you can…</span></div>
+  <ul class="zh">
+    <li>說明為什麼 MSI 只是一個 Posted Memory Write，以及為什麼驅動程式的 ISR 不必先讀裝置暫存器就能看到 DMA 寫入的資料。</li>
+    <li>用 Table 2-22 追蹤一個 INTA 經過 Switch 之後變成哪一條 virtual wire。</li>
+    <li>解讀 MSI Message Control 暫存器，並算出多向量 MSI 會送出的每個 Data 值。</li>
+    <li>從 BAR、Table BIR/Offset 算出任一 MSI-X Table entry 與 PBA bit 的記憶體位址。</li>
+    <li>在規格 §6.1.4 與 §7.7.1、§7.7.2 中找到上述規則與暫存器定義。</li>
+  </ul>
+  <ul class="en">
+    <li>Explain why an MSI is just a posted memory write, and why a driver's ISR sees DMA data without first reading a device register.</li>
+    <li>Use Table 2-22 to trace which virtual wire an INTA becomes after crossing a switch.</li>
+    <li>Decode the MSI Message Control register and compute every Data value a multi-vector MSI function sends.</li>
+    <li>Compute the memory address of any MSI-X Table entry and PBA bit from the BAR, Table BIR and Offset.</li>
+    <li>Find these rules and register definitions in spec §6.1.4, §7.7.1 and §7.7.2.</li>
+  </ul>
+</div>
+
+<div class="box tldr">
+  <div class="box-title">💡 <span class="zh">一句話總結</span><span class="en">In one sentence</span></div>
+  <p class="zh">PCIe 沒有中斷腳位：舊式 INTx 用 Assert/Deassert Message 模擬「虛擬導線」，而首選的 MSI/MSI-X 則是裝置把系統指定的 Data 以一筆 DWORD Memory Write 寫到系統指定的 Address。因為它就是一筆 Posted Write，所以會排在裝置先前的 DMA 寫入之後送達。</p>
+  <p class="en">PCIe has no interrupt pins: legacy INTx emulates "virtual wires" with Assert/Deassert messages, while the preferred MSI/MSI-X has the device write a system-chosen Data value to a system-chosen Address with one DWORD memory write. Because it is just a posted write, it arrives behind the device's earlier DMA writes.</p>
+</div>
+
+<div class="box predict">
+  <div class="box-title">🤔 <span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">網卡用 DMA 把收到的封包寫進主記憶體，再把描述子（descriptor）的狀態改成「完成」，最後送出一個 MSI。CPU 的中斷處理程式（ISR）一被叫起來就去讀描述子。<b>驅動程式需不需要先讀一次網卡的暫存器，確保資料真的已經寫進記憶體？如果中斷改走一條獨立的實體導線呢？</b>寫下答案，到第 4 節的互動模型對照。</p>
+  <p class="en">A NIC DMA-writes a received frame into host memory, updates the descriptor status to "done", then sends an MSI. The CPU's interrupt service routine (ISR) reads the descriptor as soon as it runs. <b>Must the driver first read a NIC register to be sure the data has really landed in memory? What if the interrupt travelled on a separate physical wire instead?</b> Write your answer down and check it with the model in section 4.</p>
+</div>
+
+<h2 id="why"><span class="zh">1. 為什麼需要中斷，PCIe 又為什麼要換方法</span><span class="en">1. Why interrupts, and why PCIe needed a new way</span></h2>
+<p class="zh">裝置完成工作（收到封包、SSD 讀完一個區塊）時，需要通知 CPU。最笨的做法是<b>輪詢（polling）</b>：CPU 不斷讀裝置暫存器問「好了沒？」，浪費 CPU 時間，而且每次讀取都是一個要等 Completion 的 Non-Posted 請求。<b>中斷</b>則反過來：裝置在有事時主動「拍 CPU 的肩膀」，CPU 才去處理。</p>
+<p class="en">When a device finishes work (a frame arrives, an SSD finishes a block), it must tell the CPU. The naive way is <b>polling</b>: the CPU keeps reading a device register asking "done yet?", wasting CPU time, and every read is a non-posted request that waits for a completion. An <b>interrupt</b> reverses this: the device taps the CPU on the shoulder only when something happened.</p>
+<p class="zh">傳統 PCI 用四條<b>實體中斷腳位</b> INTA#–INTD#，是 level-triggered（只要條件存在就一直拉低），多個裝置可以共用同一條線。PCIe 的 <span class="g">Link</span> 只有差動資料線，<b>沒有任何中斷腳位</b>，所以中斷也必須變成封包。規格 §6.1.1 定義了兩種機制：</p>
+<p class="en">Conventional PCI used four <b>physical interrupt pins</b>, INTA#–INTD#, level-triggered (held active as long as the condition exists) and shareable among devices. A PCIe <span class="g">Link</span> has only differential data pairs and <b>no interrupt pins at all</b>, so interrupts must become packets too. Spec §6.1.1 defines two mechanisms:</p>
+<ul class="zh">
+  <li><b><span class="g">INTx</span> emulation</b>：為了相容舊軟體，用 Message 模擬 PCI 的四條腳位。對 Endpoint 而言是<b>選配</b>，但 Switch 必須支援轉送。規格也提醒它「未來版本可能被淘汰（deprecated）」。</li>
+  <li><b><span class="g">MSI</span> / <span class="g">MSI-X</span></b>：裝置對特定位址做 Memory Write。§6.1.1 規定：<b>會產生中斷的 Endpoint Function 必須支援 MSI 或 MSI-X（或兩者）</b>。</li>
+</ul>
+<ul class="en">
+  <li><b><span class="g">INTx</span> emulation</b>: for legacy software compatibility, messages emulate PCI's four pins. <b>Optional</b> for endpoints, but switches must forward it. The spec notes it "may be deprecated in a future version".</li>
+  <li><b><span class="g">MSI</span> / <span class="g">MSI-X</span></b>: the device performs a memory write to a special address. §6.1.1: <b>an Endpoint Function that generates interrupts must support MSI or MSI-X (or both)</b>.</li>
+</ul>
+<p class="zh">三者互斥：MSI Enable 或 MSI-X Enable 一旦被設定，Function 就<b>不得</b>再用 INTx（§6.1.4.3）；而軟體同時打開 MSI 與 MSI-X 的行為是 undefined。SR-IOV 的 <span class="g">VF</span> 不得實作 INTx（§6.1.1）。</p>
+<p class="en">The three are mutually exclusive: once MSI Enable or MSI-X Enable is Set, the Function is <b>prohibited</b> from using INTx (§6.1.4.3), and enabling MSI and MSI-X at the same time is undefined. SR-IOV <span class="g">VF</span>s must not implement INTx (§6.1.1).</p>
+
+<h2 id="intx"><span class="zh">2. INTx emulation：虛擬導線</span><span class="en">2. INTx emulation: virtual wires</span></h2>
+<p class="zh">§2.2.8.1 定義了 8 個 Message（Table 2-21）：<code>Assert_INTA</code>…<code>Assert_INTD</code> 與 <code>Deassert_INTA</code>…<code>Deassert_INTD</code>。每一對代表一條「虛擬導線」的上升與下降：</p>
+<p class="en">§2.2.8.1 defines eight messages (Table 2-21): <code>Assert_INTA</code>…<code>Assert_INTD</code> and <code>Deassert_INTA</code>…<code>Deassert_INTD</code>. Each pair represents the active and inactive transitions of one "virtual wire":</p>
+<div class="table-wrap"><table>
+<tr><th>Message</th><th>Code[7:0]</th><th><span class="zh">路由 r[2:0]</span><span class="en">Routing r[2:0]</span></th><th><span class="zh">重點</span><span class="en">Notes</span></th></tr>
+<tr><td>Assert_INTA / B / C / D</td><td class="mono">0010 0000 – 0010 0011</td><td class="mono">100</td><td rowspan="2"><span class="zh">Msg（無資料）；<b>Local — Terminate at Receiver</b>：只走一條 Link；必須用 <b>TC0</b>；只能由 <span class="g">Upstream</span> Port 發出；Requester ID 的 Function Number 必須為 0。</span><span class="en">Msg (no data); <b>Local — Terminate at Receiver</b>: one link only; must use <b>TC0</b>; issued only by <span class="g">Upstream</span> Ports; Function Number in the Requester ID must be 0.</span></td></tr>
+<tr><td>Deassert_INTA / B / C / D</td><td class="mono">0010 0100 – 0010 0111</td><td class="mono">100</td></tr>
+</table></div>
+<p class="zh">規則重點（§2.2.8.1）：</p>
+<p class="en">Key rules (§2.2.8.1):</p>
+<ul class="zh">
+  <li>Link 兩端都要<b>記住四條虛擬導線的狀態</b>。重複的 Assert 不算錯，也沒有效果。</li>
+  <li>因為 Message 只走一條 Link，<b>每一級都會「消耗」再「重新產生」</b>：Switch 對每個 Downstream Port 各自追蹤四條導線，在 Upstream Port 上呈現「合併後（collapsed）」的狀態（相當於 wired-OR）。所以 Root Port 收到的 Assert_INTx，其 Requester ID 是<b>上一跳的發送者</b>，不一定是真正發出中斷的裝置（Table 2-22 註腳 31）。</li>
+  <li>Downstream Port 的 Link 掉到 DL_Down 時，該 Port 對應的虛擬導線必須被視為 Deassert。</li>
+  <li>Root Complex 把每個 Root Port 的四條虛擬導線對應到系統中斷資源；<b>怎麼對應是系統實作相關的</b>。</li>
+</ul>
+<ul class="en">
+  <li>Both ends of a link must <b>track the state of the four virtual wires</b>. Duplicate Asserts are not errors and have no effect.</li>
+  <li>Because the message travels one link only, <b>it is consumed and regenerated at every hop</b>: a switch tracks the four wires per downstream port and presents a "collapsed" set (effectively a wired-OR) on its upstream port. So the Requester ID of an Assert_INTx arriving at a Root Port is the <b>previous hop's transmitter</b>, not necessarily the device that interrupted (Table 2-22 footnote 31).</li>
+  <li>When a downstream port's link goes DL_Down, the virtual wires for that port must be deasserted.</li>
+  <li>The Root Complex maps each root port's four virtual wires onto system interrupt resources; <b>the mapping is implementation specific</b>.</li>
+</ul>
+<p class="zh">INTx 模擬的是 <b>level-triggered</b> 行為：裝置有待處理的中斷條件時送 Assert，條件被驅動程式清除後送 Deassert，必須成對使用（§6.1.2）。設定空間裡有四個相關欄位：</p>
+<p class="en">INTx emulates <b>level-triggered</b> behaviour: the device sends Assert while an interrupt condition is pending, and Deassert once the driver clears it; they must be used in pairs (§6.1.2). Four configuration fields are involved:</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">欄位</span><span class="en">Field</span></th><th><span class="zh">位置</span><span class="en">Location</span></th><th><span class="zh">意義</span><span class="en">Meaning</span></th></tr>
+<tr><td>Interrupt Pin</td><td class="mono">3Dh, RO</td><td><span class="zh">01h–04h = 使用 INTA–INTD；00h = 不用 INTx。Single-Function Device 只能用 INTA；一個 Function 永遠只用一條（§7.5.1.1.13）。</span><span class="en">01h–04h = uses INTA–INTD; 00h = no INTx. A single-function device may only use INTA; one Function never uses more than one wire (§7.5.1.1.13).</span></td></tr>
+<tr><td>Interrupt Line</td><td class="mono">3Ch, RW</td><td><span class="zh">由系統軟體寫入的「路由資訊」，<b>裝置本身完全不使用</b>，只給 OS/驅動看（§7.5.1.1.12）。</span><span class="en">Routing information written by system software. <b>The Function itself never uses it</b>; it is for the OS/driver (§7.5.1.1.12).</span></td></tr>
+<tr><td>Interrupt Disable</td><td class="mono">Command[10]</td><td><span class="zh">設 1 時禁止發 INTx；若當時已 Assert，必須送出對應的 Deassert_INTx（§7.5.1.1.3）。</span><span class="en">When Set, INTx is blocked; any asserted wire must be deasserted by sending Deassert_INTx (§7.5.1.1.3).</span></td></tr>
+<tr><td>Interrupt Status</td><td class="mono">Status[3]</td><td><span class="zh">RO：Function 內部有 INTx 中斷待處理。<b>不受 Interrupt Disable 影響</b>，所以共用中斷線的 ISR 可以靠它判斷「是不是我」（§7.5.1.1.4）。</span><span class="en">RO: an INTx interrupt is pending inside the Function. <b>Not affected by Interrupt Disable</b>, so an ISR on a shared line can use it to ask "was it me?" (§7.5.1.1.4).</span></td></tr>
+</table></div>
+
+<h2 id="swizzle"><span class="zh">3. 穿過 Switch 與 Bridge：INTx swizzling</span><span class="en">3. Through switches and bridges: INTx swizzling</span></h2>
+<p class="zh">如果每個單功能裝置都只能用 INTA，那所有裝置都會擠在同一條線上。PCI 的解法沿用到 PCIe：<b>每個 PCI-PCI Bridge（包括 Switch 內的虛擬 Bridge 與 Root Port）依照「次級端那個裝置的 Device Number」把虛擬導線旋轉</b>（Table 2-22）。規則可濃縮成一個公式：</p>
+<p class="en">If every single-function device could only use INTA, they would all pile onto one wire. PCIe keeps PCI's fix: <b>every PCI-PCI bridge (including the virtual bridges inside a switch, and root ports) rotates the virtual wires according to the Device Number of the device on its secondary side</b> (Table 2-22). The rule boils down to one formula:</p>
+<p style="text-align:center"><code>primary wire = (secondary wire + Device Number) mod 4</code>　<span class="txt-muted" style="color:var(--muted)">(A=0, B=1, C=2, D=3)</span></p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">次級端 Device Number（Requester ID[7:3]）</span><span class="en">Secondary-side Device Number (Requester ID[7:3])</span></th><th>INTA →</th><th>INTB →</th><th>INTC →</th><th>INTD →</th></tr>
+<tr><td class="mono">0, 4, 8, 12, 16, 20, 24, 28</td><td>INTA</td><td>INTB</td><td>INTC</td><td>INTD</td></tr>
+<tr><td class="mono">1, 5, 9, 13, 17, 21, 25, 29</td><td>INTB</td><td>INTC</td><td>INTD</td><td>INTA</td></tr>
+<tr><td class="mono">2, 6, 10, 14, 18, 22, 26, 30</td><td>INTC</td><td>INTD</td><td>INTA</td><td>INTB</td></tr>
+<tr><td class="mono">3, 7, 11, 15, 19, 23, 27, 31</td><td>INTD</td><td>INTA</td><td>INTB</td><td>INTC</td></tr>
+</table></div>
+<p class="zh">注意兩個陷阱：(1) PCIe Link 下方的裝置幾乎都是 Device 0，所以 <b>Downstream Port 這一級的旋轉通常是「不變」</b>；真正會旋轉的是 Switch <b>Upstream Port</b> 那一級，因為內部匯流排上的各個 Downstream Port 有不同的 Device Number。(2) 若 Downstream Port 開了 <span class="g">ARI</span> Forwarding，一律以 Device Number 0 計算（Table 2-22 說明）。</p>
+<p class="en">Two traps: (1) a device below a PCIe link is almost always Device 0, so <b>the rotation at a downstream port is usually the identity</b>; the real rotation happens at the switch's <b>upstream port</b>, because the downstream ports on the internal bus have different device numbers. (2) If ARI Forwarding is enabled in the downstream port, Device Number 0 is used instead (note in Table 2-22).</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 300" role="img" aria-label="INTx swizzle through a switch">
+  <rect x="300" y="12" width="180" height="40" rx="8" class="acc" stroke-width="2"/>
+  <text x="390" y="31" text-anchor="middle" class="txt" font-size="13" font-weight="700">Root Complex</text>
+  <text x="390" y="46" text-anchor="middle" class="txt-muted" font-size="10.5">INTC of this Root Port → system IRQ (impl. specific)</text>
+  <rect x="330" y="62" width="120" height="30" rx="6" class="acc" stroke-width="1.5"/>
+  <text x="390" y="82" text-anchor="middle" class="txt" font-size="12">Root Port</text>
+  <line x1="390" y1="92" x2="390" y2="128" class="s-tl" stroke-width="3"/>
+  <rect x="404" y="98" width="150" height="22" rx="11" class="c-tl"/>
+  <text x="479" y="113" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700">Assert_INTC</text>
+  <text x="560" y="113" class="txt-muted" font-size="10.5">RID = USP 01:00.0</text>
+  <rect x="190" y="128" width="400" height="110" rx="10" class="sw" stroke-width="2"/>
+  <text x="200" y="146" class="txt" font-size="12" font-weight="700">Switch</text>
+  <rect x="330" y="134" width="120" height="28" rx="6" class="fill-panel stroke-line" stroke-width="1.5"/>
+  <text x="390" y="153" text-anchor="middle" class="txt" font-size="11.5">USP (bus 1, dev 0)</text>
+  <text x="460" y="153" class="txt" font-size="11" font-weight="700">② dev 2: A → C</text>
+  <line x1="215" y1="178" x2="565" y2="178" class="s-muted" stroke-width="3"/>
+  <text x="572" y="182" class="txt-muted" font-size="10">bus 2</text>
+  <line x1="390" y1="162" x2="390" y2="178" class="s-muted" stroke-width="2"/>
+  <g font-size="11" text-anchor="middle">
+    <line x1="250" y1="178" x2="250" y2="194" class="s-muted" stroke-width="2"/><rect x="205" y="194" width="90" height="30" rx="6" class="fill-panel stroke-line" stroke-width="1.5"/><text x="250" y="213" class="txt">DSP dev 0</text>
+    <line x1="390" y1="178" x2="390" y2="194" class="s-muted" stroke-width="2"/><rect x="345" y="194" width="90" height="30" rx="6" class="fill-panel stroke-line" stroke-width="1.5"/><text x="390" y="213" class="txt">DSP dev 1</text>
+    <line x1="530" y1="178" x2="530" y2="194" class="s-muted" stroke-width="2"/><rect x="485" y="194" width="90" height="30" rx="6" class="fill-panel s-tl" stroke-width="2.5"/><text x="530" y="213" class="txt" font-weight="700">DSP dev 2</text>
+  </g>
+  <text x="600" y="213" class="txt" font-size="11" font-weight="700">① dev 0: A → A</text>
+  <line x1="530" y1="224" x2="530" y2="258" class="s-tl" stroke-width="3"/>
+  <rect x="540" y="234" width="150" height="22" rx="11" class="c-tl"/>
+  <text x="615" y="249" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700">Assert_INTA</text>
+  <rect x="460" y="258" width="140" height="34" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/>
+  <text x="530" y="279" text-anchor="middle" class="txt" font-size="11.5">Endpoint 05:00.0, Pin=01h</text>
+  <text x="20" y="262" class="txt-muted" font-size="11">① DSP bridge: secondary device = Endpoint (dev 0) → no change</text>
+  <text x="20" y="280" class="txt-muted" font-size="11">② USP bridge: secondary device = DSP (dev 2) → rotate by 2</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 6-1　Endpoint 的 INTA 進入 Device 2 的 Downstream Port：DSP 這一級不變（次級端是 Device 0），USP 這一級轉 2 格變成 INTC；Root Port 收到的 Assert_INTC 其 Requester ID 是 USP。</span><span class="en">Figure 6-1. An endpoint's INTA enters the downstream port at Device 2: no change at the DSP (secondary device is Device 0), rotated by two at the USP to become INTC. The Assert_INTC at the root port carries the USP's Requester ID.</span></figcaption>
+</figure>
+<details class="reveal"><summary><span class="zh">練習：同一個 Endpoint 若改用 INTB（它是多功能裝置的 Function 1），Root Port 看到哪條？</span><span class="en">Exercise: if the same endpoint used INTB (Function 1 of a multi-function device), which wire does the root port see?</span></summary>
+<p class="zh">DSP 級：Device 0 → INTB 不變。USP 級：Device 2 → (1+2) mod 4 = 3 → <b>INTD</b>。Root Port 級：USP 是 Device 0 → 仍是 INTD。</p>
+<p class="en">DSP stage: Device 0 → INTB unchanged. USP stage: Device 2 → (1+2) mod 4 = 3 → <b>INTD</b>. Root port stage: the USP is Device 0 → still INTD.</p>
+</details>
+<p class="zh">系統軟體（BIOS 與 OS）必須理解整棵樹每一級的旋轉，才能把「某裝置的 INTx」對應到中斷控制器的哪一根輸入（§2.2.8.1 Implementation Note）。在 x86 平台上，這份對應通常由 ACPI 的 <code>_PRT</code> 表提供——這是平台規範，不屬於 PCIe 規格。</p>
+<p class="en">System software (BIOS and OS) must understand the rotation at every level of the tree to map "this device's INTx" to an interrupt-controller input (§2.2.8.1 implementation note). On x86 platforms this mapping usually comes from the ACPI <code>_PRT</code> table — a platform convention, not part of the PCIe spec.</p>
+
+<h2 id="msi"><span class="zh">4. MSI：中斷就是一筆 Memory Write</span><span class="en">4. MSI: an interrupt is just a memory write</span></h2>
+<p class="zh">§6.1.4 的定義非常樸素：Function 要求服務時，<b>以一筆 DWORD Memory Write，把系統指定的 Data 寫到系統指定的 Address</b>。系統軟體在設定裝置時把 Address/Data（規格稱為一個 vector）寫進 Capability；之後裝置只要照寫即可。Root Complex 認得這段位址範圍，把這筆寫入轉成送給 CPU 的中斷，而不是寫進 DRAM。</p>
+<p class="en">§6.1.4's definition is plain: to request service, a Function <b>does a DWORD memory write of a system-specified Data value to a system-specified Address</b>. System software writes the Address/Data pair (the spec calls it a vector) into the capability during configuration; afterwards the device simply performs that write. The Root Complex recognises the address range and turns the write into a CPU interrupt instead of a DRAM write.</p>
+<ul class="zh">
+  <li>MSI/MSI-X 是 <b>edge-triggered</b>：沒有 Deassert，一筆寫入就是一次事件（§6.1.4）。</li>
+  <li>發出 MSI 的 Requester 必須把 <b>No Snoop 與 Relaxed Ordering 屬性設為 0</b>（§6.1.4）；IDO 若已啟用可以設。</li>
+  <li>不同於 INTx（只能 TC0），MSI 可以用任何 TC，通常與資料用同一個 TC（§6.1.4.1 Implementation Note）。</li>
+  <li>對 MSI 位址做讀取，結果 undefined（§7.7.1）。</li>
+</ul>
+<ul class="en">
+  <li>MSI/MSI-X are <b>edge-triggered</b>: there is no deassert; one write is one event (§6.1.4).</li>
+  <li>The requester of an MSI must set the <b>No Snoop and Relaxed Ordering attributes to 0</b> (§6.1.4); IDO may be set if enabled.</li>
+  <li>Unlike INTx (TC0 only), MSI may use any TC, usually the same TC as the data (§6.1.4.1 implementation note).</li>
+  <li>Reading the MSI address gives undefined results (§7.7.1).</li>
+</ul>
+<h3><span class="zh">為什麼「它是 Posted Write」這麼重要</span><span class="en">Why "it is a posted write" matters so much</span></h3>
+<p class="zh">第 03 章的排序規則 A2a：<b>Posted Request 不得超越先前的 Posted Request</b>（除非帶 RO，或 IDO 且 Requester ID 不同）。MSI 本身就是 Posted Request 而且 RO=0，所以它<b>不可能超越同一個 Function 在同一個 TC 上先前送出的 DMA 寫入</b>。§6.1.4.7 直接把結論寫出來：「系統必須保證由某個 message 觸發的 ISR 能看到在該 message 之前抵達的 Posted Request 的更新；因此 ISR 不需要為了資料一致性去讀裝置暫存器。」</p>
+<p class="en">Ordering rule A2a from Chapter 03: <b>a posted request must not pass an earlier posted request</b> (unless it has RO set, or IDO with a different Requester ID). An MSI is itself a posted request with RO=0, so it <b>cannot overtake the DMA writes the same Function sent earlier on the same TC</b>. §6.1.4.7 states the conclusion outright: the system must guarantee that an ISR invoked by a message observes updates from posted requests that arrived before it, so the ISR does not need to read a device register for data consistency.</p>
+
+<div class="widget" id="ord-widget">
+  <div class="w-head">🚦 <span class="zh">「先 DMA、再中斷」排序模擬</span><span class="en">"DMA, then interrupt" ordering model</span><span class="hint" id="ow-step"></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <select id="ow-mode"></select>
+      <span id="ow-predict-wrap"></span>
+    </div>
+    <div class="w-controls">
+      <button class="btn" id="ow-prev">◀ <span class="zh">上一步</span><span class="en">Prev</span></button>
+      <button class="btn primary" id="ow-next"><span class="zh">下一步</span><span class="en">Next</span> ▶</button>
+      <button class="btn" id="ow-reset">↺</button>
+    </div>
+    <svg viewBox="0 0 760 270" id="ow-svg" role="img" aria-label="DMA writes followed by an interrupt">
+      <rect x="15" y="105" width="150" height="80" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/>
+      <text x="90" y="123" text-anchor="middle" class="txt" font-size="13" font-weight="700">NIC (Endpoint)</text>
+      <rect x="250" y="95" width="250" height="100" rx="8" class="sw" stroke-width="2"/>
+      <text x="375" y="112" text-anchor="middle" class="txt" font-size="13" font-weight="700">Switch</text>
+      <text x="262" y="132" class="txt-muted" font-size="10" id="ow-q1">posted queue (TC0)</text>
+      <text x="262" y="172" class="txt-muted" font-size="10" id="ow-q2"></text>
+      <rect x="585" y="105" width="160" height="80" rx="8" class="acc" stroke-width="2"/>
+      <text x="665" y="123" text-anchor="middle" class="txt" font-size="13" font-weight="700">Root Complex</text>
+      <rect x="585" y="205" width="160" height="58" rx="8" class="fill-panel stroke-line" stroke-width="1.5"/>
+      <text x="665" y="221" text-anchor="middle" class="txt" font-size="12" font-weight="700">Host memory</text>
+      <text x="665" y="239" text-anchor="middle" class="txt t-mono" font-size="11" id="ow-mem1">buf: old</text>
+      <text x="665" y="255" text-anchor="middle" class="txt t-mono" font-size="11" id="ow-mem2">desc: not done</text>
+      <rect x="585" y="12" width="160" height="62" rx="8" class="fill-panel stroke-line" stroke-width="1.5"/>
+      <text x="665" y="30" text-anchor="middle" class="txt" font-size="12" font-weight="700">CPU / ISR</text>
+      <text x="665" y="50" text-anchor="middle" class="txt" font-size="11" id="ow-cpu1">idle</text>
+      <text x="665" y="66" text-anchor="middle" class="txt" font-size="11" id="ow-cpu2"></text>
+      <line x1="165" y1="145" x2="250" y2="145" class="s-phy" stroke-width="5"/>
+      <line x1="500" y1="145" x2="585" y2="145" class="s-phy" stroke-width="5"/>
+      <text x="207" y="205" text-anchor="middle" class="txt-muted" font-size="10.5">Link B</text>
+      <text x="542" y="205" text-anchor="middle" class="txt-muted" font-size="10.5" id="ow-linka">Link A (busy)</text>
+      <path id="ow-wire" d="M90 105 L90 40 L585 40" fill="none" class="s-sw" stroke-width="3" stroke-dasharray="7 5" style="opacity:0"/>
+      <text id="ow-wire-t" x="330" y="34" text-anchor="middle" class="txt" font-size="11" style="opacity:0">sideband interrupt wire (no ordering with data)</text>
+      <g id="ow-tokens"></g>
+    </svg>
+    <div id="ow-text" style="min-height:96px"></div>
+  </div>
+</div>
+
+<div class="box ok">
+  <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
+  <p class="zh">用 MSI（與資料同一個 TC）時<b>不需要</b>先讀裝置暫存器：MSI 是 RO=0 的 Posted Write，不能超越先前的資料寫入，§6.1.4.7 明文保證 ISR 看得到資料。若中斷走一條和資料路徑無關的實體導線，中斷可能比資料先到，驅動就必須先做一次「flush read」：讀取的 Completion 依規則 D2a 不能超越先前的 Posted Write，所以 Completion 回來時資料必定已經到了——代價是一次完整的往返延遲。</p>
+  <p class="en">With MSI on the same TC as the data, <b>no</b> register read is needed: the MSI is a posted write with RO=0 and cannot pass the earlier data writes; §6.1.4.7 guarantees the ISR sees the data. If the interrupt travelled on a physical wire unrelated to the data path, it could beat the data, so the driver would need a "flush read": by rule D2a the read's completion cannot pass the earlier posted writes, so when it returns the data has landed — at the cost of a full round trip.</p>
+</div>
+
+<h2 id="msicap"><span class="zh">5. MSI Capability 結構</span><span class="en">5. The MSI capability structure</span></h2>
+<p class="zh">MSI 由 Configuration Space 中 Capability ID <b>05h</b> 的結構控制（§7.7.1）。依「是否 64-bit 位址」與「是否支援 <span class="g" data-term="PVM">Per-Vector Masking</span>」共有四種排版（Figure 7-44～7-47）。<b>PCIe Endpoint 必須實作 64-bit 版本</b>（64-bit Address Capable 必須為 1）。</p>
+<p class="en">MSI is controlled by the structure with Capability ID <b>05h</b> in configuration space (§7.7.1). There are four layouts depending on 64-bit addressing and <span class="g" data-term="PVM">Per-Vector Masking</span> support (Figures 7-44 to 7-47). <b>A PCI Express Endpoint must implement the 64-bit version</b> (64-bit Address Capable must be 1).</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 300" role="img" aria-label="MSI capability, 64-bit with per-vector masking">
+  <text x="20" y="20" class="txt" font-size="13" font-weight="700">MSI Capability (64-bit + PVM, Figure 7-47)</text>
+  <g font-size="11" text-anchor="middle">
+    <text x="60" y="44" class="txt-muted">31</text><text x="440" y="44" class="txt-muted">0</text>
+    <rect x="40" y="50" width="200" height="28" class="tl" stroke-width="1.5"/><text x="140" y="68" class="txt" font-weight="700">Message Control</text>
+    <rect x="240" y="50" width="100" height="28" class="fill-soft stroke-line" stroke-width="1.5"/><text x="290" y="68" class="txt">Next Ptr</text>
+    <rect x="340" y="50" width="100" height="28" class="fill-soft stroke-line" stroke-width="1.5"/><text x="390" y="68" class="txt">Cap ID = 05h</text>
+    <rect x="40" y="78" width="400" height="28" class="fill-panel stroke-line" stroke-width="1.5"/><text x="240" y="96" class="txt">Message Address [31:2] (bits 1:0 = 00b)</text>
+    <rect x="40" y="106" width="400" height="28" class="fill-panel stroke-line" stroke-width="1.5"/><text x="240" y="124" class="txt">Message Upper Address [63:32]</text>
+    <rect x="40" y="134" width="200" height="28" class="fill-soft stroke-line" stroke-width="1.5"/><text x="140" y="152" class="txt">Ext. Message Data (or RsvdP)</text>
+    <rect x="240" y="134" width="200" height="28" class="fill-panel stroke-line" stroke-width="1.5"/><text x="340" y="152" class="txt" font-weight="700">Message Data</text>
+    <rect x="40" y="162" width="400" height="28" class="sw" stroke-width="1.5"/><text x="240" y="180" class="txt">Mask Bits (1 per vector)</text>
+    <rect x="40" y="190" width="400" height="28" class="sw" stroke-width="1.5"/><text x="240" y="208" class="txt">Pending Bits (RO)</text>
+  </g>
+  <g font-size="11" class="txt-muted" text-anchor="start">
+    <text x="448" y="68" class="txt-muted t-mono">+00h</text><text x="448" y="96" class="txt-muted t-mono">+04h</text>
+    <text x="448" y="124" class="txt-muted t-mono">+08h</text><text x="448" y="152" class="txt-muted t-mono">+0Ch</text>
+    <text x="448" y="180" class="txt-muted t-mono">+10h</text><text x="448" y="208" class="txt-muted t-mono">+14h</text>
+  </g>
+  <text x="500" y="70" class="txt" font-size="12" font-weight="700">Message Control (+02h)</text>
+  <g font-size="11">
+    <text x="500" y="90" class="txt t-mono">bit 0     MSI Enable (RW)</text>
+    <text x="500" y="107" class="txt t-mono">bits 3:1  Multiple Msg Capable</text>
+    <text x="500" y="124" class="txt t-mono">bits 6:4  Multiple Msg Enable</text>
+    <text x="500" y="141" class="txt t-mono">bit 7     64-bit Address Capable</text>
+    <text x="500" y="158" class="txt t-mono">bit 8     Per-Vector Masking Cap.</text>
+    <text x="500" y="175" class="txt t-mono">bit 9     Ext. Msg Data Capable</text>
+    <text x="500" y="192" class="txt t-mono">bit 10    Ext. Msg Data Enable</text>
+    <text x="500" y="209" class="txt t-mono">bits 15:11 RsvdP</text>
+  </g>
+  <text x="40" y="245" class="txt-muted" font-size="11">32-bit layout: Data moves up to +08h, Mask to +0Ch, Pending to +10h.</text>
+  <text x="40" y="263" class="txt-muted" font-size="11">Without PVM: no Mask/Pending registers. Ext. Message Data exists only if Ext. Msg Data Capable = 1.</text>
+  <text x="40" y="281" class="txt-muted" font-size="11">Written DWORD = { Ext. Message Data or 0000h , Message Data } — all 4 byte enables set.</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 6-2　64-bit + PVM 的 MSI Capability 排版與 Message Control 位元（§7.7.1.2, Table 7-41）。</span><span class="en">Figure 6-2. MSI capability layout (64-bit + PVM) and the Message Control bits (§7.7.1.2, Table 7-41).</span></figcaption>
+</figure>
+
+<h3><span class="zh">多個向量：修改 Data 的低位元</span><span class="en">Multiple vectors: modifying the low Data bits</span></h3>
+<p class="zh">MSI 只有<b>一組</b> Address/Data，卻最多支援 32 個向量。做法是：Function 在 <b>Multiple Message Capable</b>（bits 3:1）宣告想要幾個（1/2/4/8/16/32，一定是 2 的冪次；要 3 個就得要 4 個），軟體在 <b>Multiple Message Enable</b>（bits 6:4）寫入實際給幾個（可以少給）。給了 2<sup>n</sup> 個，Function 就可以改寫 Message Data 的<b>最低 n 個位元</b>來產生不同向量（§6.1.4.4）。因此軟體寫入的 Data 低 n 位元必須是 0，否則行為 undefined（§7.7.1.5）。</p>
+<p class="en">MSI has only <b>one</b> Address/Data pair yet supports up to 32 vectors. The Function requests a count in <b>Multiple Message Capable</b> (bits 3:1: 1/2/4/8/16/32, always a power of two — three vectors means asking for four); software writes the granted count into <b>Multiple Message Enable</b> (bits 6:4), possibly fewer. With 2<sup>n</sup> vectors granted, the Function may modify the <b>lowest n bits</b> of Message Data to form each vector (§6.1.4.4). So the low n bits software writes must be zero, otherwise behaviour is undefined (§7.7.1.5).</p>
+
+<div class="widget" id="msi-widget">
+  <div class="w-head">🧮 <span class="zh">MSI Message Control 與向量計算器</span><span class="en">MSI Message Control &amp; vector calculator</span><span class="hint" id="mw-hint"></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <label>MMC <select id="mw-mmc"></select></label>
+      <label>MME <select id="mw-mme"></select></label>
+      <label>Message Data <input id="mw-data" value="4920" size="6" class="mono"></label>
+    </div>
+    <div class="w-controls">
+      <label><input type="checkbox" id="mw-en" checked> MSI Enable</label>
+      <label><input type="checkbox" id="mw-64" checked> 64-bit Address Capable</label>
+      <label><input type="checkbox" id="mw-pvm" checked> Per-Vector Masking Capable</label>
+    </div>
+    <div class="w-log" id="mw-out" style="max-height:none"></div>
+  </div>
+</div>
+
+<h2 id="msix"><span class="zh">6. MSI-X：放在 BAR 裡的一張表</span><span class="en">6. MSI-X: a table inside a BAR</span></h2>
+<p class="zh">MSI 的限制很明顯：最多 32 個、必須連續、全部共用一個位址。現代裝置（多佇列網卡、NVMe）每個佇列都想要自己的中斷，而且最好能送到不同的 CPU。<b>MSI-X</b>（Capability ID <b>11h</b>，§7.7.2）把向量資訊移到記憶體空間中的一張表：</p>
+<p class="en">MSI's limits are obvious: at most 32 vectors, contiguous, all sharing one address. Modern devices (multi-queue NICs, NVMe) want one interrupt per queue, ideally steered to different CPUs. <b>MSI-X</b> (Capability ID <b>11h</b>, §7.7.2) moves the vector information into a table in memory space:</p>
+<ul class="zh">
+  <li><b>Message Control</b>（+02h）：bits 10:0 <b>Table Size</b>（編碼為 N−1，最多 2048）、bit 14 <b>Function Mask</b>、bit 15 <b>MSI-X Enable</b>。</li>
+  <li><b>Table Offset / Table BIR</b>（+04h）：bits 2:0 是 <span class="g" data-term="BIR">BIR</span>（0–5 → BAR 10h、14h…24h；6、7 保留），bits 31:3 是偏移。軟體把低 3 bits 遮掉就得到 QWORD 對齊的 offset。64-bit BAR 時，BIR 指向它的低 DWORD。</li>
+  <li><b>PBA Offset / PBA BIR</b>（+08h）：同樣方式指向 <span class="g" data-term="PBA">Pending Bit Array</span>，可與 Table 同一個或不同的 BAR。</li>
+  <li><b>Table entry = 16 bytes</b>：+0 Message Address、+4 Message Upper Address、+8 Message Data（完整 32 bits，<b>Function 不得修改低位元</b>）、+C Vector Control（bit 0 = <b>Mask Bit，預設 1</b>；bits 23:16/31:24 可放 TPH Steering Tag）。</li>
+  <li><b>PBA</b>：每個 entry 一個 Pending bit，以 QWORD 排列（Equation 7-1、7-2）。</li>
+</ul>
+<ul class="en">
+  <li><b>Message Control</b> (+02h): bits 10:0 <b>Table Size</b> (encoded as N−1, up to 2048), bit 14 <b>Function Mask</b>, bit 15 <b>MSI-X Enable</b>.</li>
+  <li><b>Table Offset / Table BIR</b> (+04h): bits 2:0 are the <span class="g" data-term="BIR">BIR</span> (0–5 → BAR at 10h, 14h…24h; 6 and 7 reserved), bits 31:3 the offset. Software masks off the low 3 bits to get a QWORD-aligned offset. For a 64-bit BAR, the BIR names its lower DWORD.</li>
+  <li><b>PBA Offset / PBA BIR</b> (+08h): points the same way to the <span class="g" data-term="PBA">Pending Bit Array</span>, in the same BAR as the table or a different one.</li>
+  <li><b>Table entry = 16 bytes</b>: +0 Message Address, +4 Message Upper Address, +8 Message Data (full 32 bits, <b>never modified by the Function</b>), +C Vector Control (bit 0 = <b>Mask Bit, default 1</b>; bits 23:16/31:24 may hold a TPH Steering Tag).</li>
+  <li><b>PBA</b>: one pending bit per entry, packed into QWORDs (Equations 7-1, 7-2).</li>
+</ul>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 290" role="img" aria-label="MSI-X capability pointing into a BAR">
+  <text x="20" y="20" class="txt" font-size="13" font-weight="700">Configuration Space</text>
+  <g font-size="11" text-anchor="middle">
+    <rect x="20" y="32" width="250" height="26" class="fill-soft stroke-line" stroke-width="1.5"/><text x="145" y="49" class="txt">BAR2 (14h…) = F7D0_0000h</text>
+    <rect x="20" y="78" width="160" height="26" class="tl" stroke-width="1.5"/><text x="100" y="95" class="txt">Msg Control: Size=N−1</text>
+    <rect x="180" y="78" width="90" height="26" class="fill-soft stroke-line" stroke-width="1.5"/><text x="225" y="95" class="txt">Next | 11h</text>
+    <rect x="20" y="104" width="200" height="26" class="fill-panel stroke-line" stroke-width="1.5"/><text x="120" y="121" class="txt">Table Offset = 0000_2000h</text>
+    <rect x="220" y="104" width="50" height="26" class="sw" stroke-width="1.5"/><text x="245" y="121" class="txt">BIR=2</text>
+    <rect x="20" y="130" width="200" height="26" class="fill-panel stroke-line" stroke-width="1.5"/><text x="120" y="147" class="txt">PBA Offset = 0000_3000h</text>
+    <rect x="220" y="130" width="50" height="26" class="sw" stroke-width="1.5"/><text x="245" y="147" class="txt">BIR=2</text>
+  </g>
+  <text x="20" y="74" class="txt-muted t-mono" font-size="10">cap +00h / +04h / +08h</text>
+  <text x="480" y="20" class="txt" font-size="13" font-weight="700">Memory Space (BAR2)</text>
+  <rect x="400" y="30" width="360" height="250" rx="6" class="fill-panel stroke-line" stroke-width="1.5"/>
+  <text x="410" y="48" class="txt-muted t-mono" font-size="10.5">F7D0_0000  device CSRs (other 4 KB page)</text>
+  <line x1="400" y1="58" x2="760" y2="58" class="stroke-line" stroke-width="1" stroke-dasharray="4 3"/>
+  <text x="410" y="76" class="txt-muted t-mono" font-size="10.5">F7D0_2000  MSI-X Table</text>
+  <g font-size="10.5" text-anchor="middle">
+    <rect x="410" y="82" width="85" height="24" class="tl" stroke-width="1"/><text x="452" y="98" class="txt">Msg Addr</text>
+    <rect x="495" y="82" width="85" height="24" class="tl" stroke-width="1"/><text x="537" y="98" class="txt">Upper Addr</text>
+    <rect x="580" y="82" width="85" height="24" class="tl" stroke-width="1"/><text x="622" y="98" class="txt">Msg Data</text>
+    <rect x="665" y="82" width="85" height="24" class="sw" stroke-width="1"/><text x="707" y="98" class="txt">Vector Ctrl</text>
+    <rect x="410" y="106" width="85" height="24" class="fill-soft stroke-line" stroke-width="1"/><text x="452" y="122" class="txt">…</text>
+    <rect x="495" y="106" width="85" height="24" class="fill-soft stroke-line" stroke-width="1"/><text x="537" y="122" class="txt">…</text>
+    <rect x="580" y="106" width="85" height="24" class="fill-soft stroke-line" stroke-width="1"/><text x="622" y="122" class="txt">…</text>
+    <rect x="665" y="106" width="85" height="24" class="fill-soft stroke-line" stroke-width="1"/><text x="707" y="122" class="txt">…</text>
+  </g>
+  <text x="410" y="146" class="txt-muted t-mono" font-size="10">entry k @ Table base + k×16 · fields +0 +4 +8 +C</text>
+  <text x="410" y="162" class="txt-muted t-mono" font-size="10">Vector Control bit 0 = Mask (default 1)</text>
+  <line x1="400" y1="174" x2="760" y2="174" class="stroke-line" stroke-width="1" stroke-dasharray="4 3"/>
+  <text x="410" y="192" class="txt-muted t-mono" font-size="10.5">F7D0_3000  PBA (QWORD 0 = entries 0–63)</text>
+  <g font-size="10" text-anchor="middle">
+    <rect x="410" y="200" width="340" height="24" class="sw" stroke-width="1"/>
+    <text x="580" y="216" class="txt t-mono">bit63 … bit k … bit0</text>
+  </g>
+  <text x="410" y="244" class="txt-muted t-mono" font-size="10">pending k @ PBA base + (k div 64)×8, bit k mod 64</text>
+  <text x="410" y="262" class="txt-muted" font-size="10">Table/PBA must not share a 4 KB page with other CSRs</text>
+  <path d="M270 117 C 330 117, 340 78, 400 78" fill="none" class="s-sw" stroke-width="2"/>
+  <path d="M270 143 C 330 143, 340 190, 400 190" fill="none" class="s-sw" stroke-width="2"/>
+  <path d="M270 45 C 320 45, 350 40, 400 40" fill="none" class="s-muted" stroke-width="1.5" stroke-dasharray="4 3"/>
+</svg>
+</div>
+<figcaption><span class="zh">圖 6-3　MSI-X Capability 只有 3 個 DWORD；真正的 Table 與 PBA 位於 BIR 指定的 BAR 中，以 Offset 定位。</span><span class="en">Figure 6-3. The MSI-X capability is only three DWORDs; the actual Table and PBA live in the BAR named by the BIR, located by an offset.</span></figcaption>
+</figure>
+
+<h3><span class="zh">Mask 與 Pending：不會遺失、也不會多送</span><span class="en">Mask and Pending: nothing lost, nothing extra</span></h3>
+<p class="zh">§6.1.4.5 的規則（MSI 的 PVM 與 MSI-X 都適用）：向量被遮罩時，Function <b>不得</b>送出該 message，而是<b>把對應的 Pending bit 設 1</b>；軟體解除遮罩時若 Pending=1，Function 必須送出 message 並清除 Pending。若遮罩期間中斷條件已被處理（例如驅動直接輪詢），Function 必須清掉 Pending，避免日後多送一個 spurious 中斷。MSI-X 的 <b>Function Mask</b> 會遮住全部 entry，但<b>不改變</b>各 entry 自己的 Mask bit；清除 Function Mask 可能一次觸發很多 message。另外，軟體在 entry <b>未遮罩</b>時修改其 Address/Data，結果 undefined。</p>
+<p class="en">§6.1.4.5 rules (for MSI with PVM and for MSI-X): while a vector is masked the Function is <b>prohibited</b> from sending its message and must <b>Set the associated Pending bit</b> instead; when software unmasks a vector whose Pending bit is Set, the Function must send the message and clear Pending. If the condition is serviced while masked (e.g. the driver polls), the Function must clear Pending so no spurious interrupt is sent later. The MSI-X <b>Function Mask</b> masks every entry but <b>does not change</b> the per-entry Mask bits; clearing it may release many messages at once. Changing an entry's Address/Data while it is <b>unmasked</b> is undefined.</p>
+
+<div class="widget" id="msix-widget">
+  <div class="w-head">📍 <span class="zh">MSI-X Table 定位器與 Mask/Pending 模擬</span><span class="en">MSI-X table locator &amp; mask/pending model</span><span class="hint" id="xw-hint"></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <label><span class="zh">BAR 基底</span><span class="en">BAR base</span> <input id="xw-bar" value="F7D0_0000" size="16" class="mono"></label>
+      <label>BIR <select id="xw-bir"></select></label>
+      <label>Table Offset <input id="xw-toff" value="2000" size="8" class="mono"></label>
+      <label>PBA Offset <input id="xw-poff" value="3000" size="8" class="mono"></label>
+    </div>
+    <div class="w-controls">
+      <label><span class="zh">Table 大小 N</span><span class="en">Table size N</span> <input id="xw-n" type="number" min="1" max="2048" value="8" style="width:80px"></label>
+      <label><span class="zh">向量（entry）k</span><span class="en">Vector (entry) k</span> <input id="xw-k" type="number" min="0" max="2047" value="5" style="width:80px"></label>
+    </div>
+    <div class="w-log" id="xw-addr" style="max-height:none"></div>
+    <hr>
+    <div class="w-controls">
+      <label><input type="checkbox" id="xw-en" checked> MSI-X Enable</label>
+      <label><input type="checkbox" id="xw-fm"> Function Mask</label>
+      <span style="margin-left:auto"></span>
+      <label><span class="zh">事件來自 entry</span><span class="en">Event on entry</span> <select id="xw-ev"></select></label>
+    </div>
+    <div class="w-controls" id="xw-predict"></div>
+    <div class="w-controls">
+      <button class="btn primary" id="xw-fire">⚡ <span class="zh">觸發事件</span><span class="en">Raise event</span></button>
+      <button class="btn" id="xw-poll">🧹 <span class="zh">驅動輪詢處理掉此 entry 的事件</span><span class="en">Driver services this entry by polling</span></button>
+      <button class="btn" id="xw-rst">↺</button>
+    </div>
+    <div class="table-wrap"><table id="xw-table"></table></div>
+    <div class="w-log" id="xw-log"></div>
+  </div>
+</div>
+
+<h2 id="compare"><span class="zh">7. 三種機制比較，以及 x86 的實際長相</span><span class="en">7. The three mechanisms compared, and what it looks like on x86</span></h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>INTx emulation</th><th>MSI</th><th>MSI-X</th></tr>
+<tr><td><span class="zh">線上形式</span><span class="en">On the wire</span></td><td><span class="zh">Assert/Deassert_INTx Message，逐 Link 終止並重新產生</span><span class="en">Assert/Deassert_INTx messages, terminated and regenerated per link</span></td><td><span class="zh">DWORD Memory Write（端到端）</span><span class="en">DWORD memory write (end to end)</span></td><td><span class="zh">DWORD Memory Write（端到端）</span><span class="en">DWORD memory write (end to end)</span></td></tr>
+<tr><td><span class="zh">觸發方式</span><span class="en">Trigger</span></td><td>level</td><td>edge</td><td>edge</td></tr>
+<tr><td><span class="zh">每個 Function 的數量</span><span class="en">Per Function</span></td><td><span class="zh">1 條（INTA–D 之一），可與他人共用</span><span class="en">1 wire (one of INTA–D), may be shared</span></td><td><span class="zh">1–32，2 的冪次，Data 低位元連續</span><span class="en">1–32, power of two, contiguous low data bits</span></td><td><span class="zh">1–2048，各自獨立</span><span class="en">1–2048, independent</span></td></tr>
+<tr><td><span class="zh">位址/資料</span><span class="en">Address / Data</span></td><td>—</td><td><span class="zh">一組；Function 改 Data 低位元</span><span class="en">One pair; Function alters low data bits</span></td><td><span class="zh">每個 entry 一組，不修改</span><span class="en">One pair per entry, never altered</span></td></tr>
+<tr><td><span class="zh">遮罩</span><span class="en">Masking</span></td><td>Command.Interrupt Disable</td><td><span class="zh">選配 PVM（Mask/Pending Bits）</span><span class="en">Optional PVM (Mask/Pending bits)</span></td><td><span class="zh">標準：每 entry Mask bit + Function Mask + PBA</span><span class="en">Standard: per-entry Mask + Function Mask + PBA</span></td></tr>
+<tr><td><span class="zh">設定位置</span><span class="en">Where configured</span></td><td>Interrupt Pin/Line (3Dh/3Ch)</td><td><span class="zh">Config Space（Cap ID 05h）</span><span class="en">Config space (Cap ID 05h)</span></td><td><span class="zh">Cap ID 11h + BAR 中的 Table/PBA</span><span class="en">Cap ID 11h + Table/PBA in a BAR</span></td></tr>
+<tr><td>Traffic Class</td><td><span class="zh">只能 TC0</span><span class="en">TC0 only</span></td><td><span class="zh">任意</span><span class="en">Any</span></td><td><span class="zh">任意</span><span class="en">Any</span></td></tr>
+<tr><td><span class="zh">與先前 DMA 寫入的排序</span><span class="en">Ordering vs earlier DMA writes</span></td><td><span class="zh">規格未提供此保證</span><span class="en">No such guarantee given</span></td><td><span class="zh">同 TC 時保證（§6.1.4.7）</span><span class="en">Guaranteed on the same TC (§6.1.4.7)</span></td><td><span class="zh">同 TC 時保證（§6.1.4.7）</span><span class="en">Guaranteed on the same TC (§6.1.4.7)</span></td></tr>
+<tr><td><span class="zh">Endpoint 要求</span><span class="en">Endpoint requirement</span></td><td><span class="zh">選配；VF 不得實作</span><span class="en">Optional; VFs must not</span></td><td colspan="2"><span class="zh">會產生中斷就必須至少支援其一</span><span class="en">At least one is required if the Function interrupts</span></td></tr>
+</table></div>
+
+<div class="box note">
+  <div class="box-title">🖥️ <span class="zh">x86 範例（平台規範，不是 PCIe 規格）</span><span class="en">x86 example (platform-specific, not the PCIe spec)</span></div>
+  <p class="zh">PCIe 規格只說 Address 與 Data 是「系統指定的」，<b>內容的意義由平台決定</b>。在 Intel/AMD x86 上（見 Intel SDM Vol. 3 的 MSI 章節），MSI 位址落在 <code>FEEx_xxxxh</code> 這段 1 MB 範圍：Address bits 19:12 是目標 Local APIC 的 Destination ID，Data bits 7:0 是 CPU 的中斷向量號碼。例如 Address <code>FEE0_1000h</code>、Data <code>0041h</code> 表示「送給 APIC ID 1，向量 41h」。Root Complex 攔下這段位址的寫入，不會寫進 DRAM。若平台啟用 IOMMU 的 interrupt remapping，格式還會不同。ARM 平台則是寫到 GIC ITS 的暫存器。</p>
+  <p class="en">The PCIe spec only says Address and Data are "system-specified"; <b>their meaning is defined by the platform</b>. On Intel/AMD x86 (see the MSI section of Intel SDM Vol. 3), MSI addresses fall in the 1 MB window <code>FEEx_xxxxh</code>: Address bits 19:12 hold the target Local APIC's Destination ID, and Data bits 7:0 hold the CPU interrupt vector. For example Address <code>FEE0_1000h</code>, Data <code>0041h</code> means "APIC ID 1, vector 41h". The Root Complex intercepts writes to this window; they never reach DRAM. With IOMMU interrupt remapping enabled the format changes again, and on Arm platforms the write targets a GIC ITS register instead.</p>
+</div>
+
+<h2 id="pitfalls"><span class="zh">8. 常見誤解</span><span class="en">8. Common misconceptions</span></h2>
+<div class="box warn">
+<ul class="zh">
+  <li><b>「MSI 是一種特殊的 Message TLP」</b>：不是。它是普通的 Memory Write（MWr），只是位址特殊。INTx 才是 Message。</li>
+  <li><b>「ISR 一定要先讀裝置暫存器來 flush」</b>：對 MSI/MSI-X（與資料同一 TC）不需要，§6.1.4.7 明文保證。但若裝置把資料放在別的 TC，就必須自己同步（§6.1.4.1 Implementation Note 建議先在該 TC 做 zero-length read）。</li>
+  <li><b>「Interrupt Line 決定裝置用哪條中斷」</b>：裝置用哪條由唯讀的 Interrupt Pin 決定；Interrupt Line 只是軟體寫給軟體看的紀錄。</li>
+  <li><b>「MSI-X Table 在 Configuration Space 裡」</b>：Table 與 PBA 在 BAR 映射的 Memory Space 中，Capability 裡只有 BIR 和 Offset。</li>
+  <li><b>「設了 Interrupt Disable，Interrupt Status 就會清掉」</b>：不會。Interrupt Status 反映 Function 內部的狀態，不受 Interrupt Disable 影響。</li>
+  <li><b>「同一個 MSI 向量連送兩次，CPU 就會處理兩次」</b>：§6.1.4.6 只保證其中一個會被服務；需要每次都處理就要有驅動交握或事件佇列。</li>
+</ul>
+<ul class="en">
+  <li><b>"An MSI is a special Message TLP."</b> No. It is an ordinary memory write (MWr) to a special address. INTx is the one that uses messages.</li>
+  <li><b>"The ISR must always read a device register to flush."</b> Not for MSI/MSI-X on the same TC as the data; §6.1.4.7 guarantees it. If the device puts data on another TC, it must synchronise itself (the §6.1.4.1 implementation note suggests a zero-length read on that TC first).</li>
+  <li><b>"Interrupt Line selects which interrupt the device uses."</b> The read-only Interrupt Pin decides that; Interrupt Line is just a note from software to software.</li>
+  <li><b>"The MSI-X table lives in configuration space."</b> The Table and PBA live in memory space mapped by a BAR; the capability holds only BIRs and offsets.</li>
+  <li><b>"Setting Interrupt Disable clears Interrupt Status."</b> It doesn't. Interrupt Status reflects the Function's internal state and is unaffected by Interrupt Disable.</li>
+  <li><b>"Sending the same MSI vector twice makes the CPU service it twice."</b> §6.1.4.6 guarantees only one will be serviced; if every event matters, use a driver handshake or an event queue.</li>
+</ul>
+</div>
+
+<h2 id="spec"><span class="zh">9. 規格導讀</span><span class="en">9. Reading the spec</span></h2>
+<p class="zh">對應 <i>PCI Express Base Specification Rev 6.4</i>。<span class="read-1">必讀</span>＝第一次就讀；<span class="read-2">略讀/查閱</span>＝知道有這回事；<span class="read-3">先跳過</span>＝之後需要再查。</p>
+<p class="en">Refers to <i>PCI Express Base Specification Rev 6.4</i>. <span class="read-1">Read</span> = first pass; <span class="read-2">Skim / Look up</span> = know it exists; <span class="read-3">Skip</span> = later.</p>
+<div class="table-wrap"><table class="specmap">
+<tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr>
+<tr><td>§6.1.1–6.1.3</td><td><span class="zh">中斷模型的理由、INTx 模擬與其軟體模型（兩頁，很好讀）。</span><span class="en">Rationale for the interrupt model, INTx emulation and its software model (two easy pages).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§2.2.8.1, Table 2-21, 2-22</td><td><span class="zh">INTx Message 編碼、虛擬導線規則、Bridge swizzle 對照表。</span><span class="en">INTx message encodings, virtual-wire rules, the bridge swizzle table.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§6.1.4–6.1.4.5</td><td><span class="zh">MSI/MSI-X 的設定、啟用、送出、Per-vector 與 Function Masking。</span><span class="en">MSI/MSI-X configuration, enabling, sending, per-vector and function masking.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§6.1.4.6</td><td><span class="zh">軟硬體同步；兩個 Implementation Note 講事件佇列與遮罩交握。</span><span class="en">HW/SW synchronisation; two implementation notes on event queues and mask handshakes.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§6.1.4.7</td><td><span class="zh">MSI 不能超越先前 Posted Request、接收端不得延後完成。</span><span class="en">MSIs cannot pass earlier posted requests; receivers must not delay completion.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§7.7.1 (7.7.1.1–7.7.1.8)</td><td><span class="zh">MSI Capability：四種排版、Message Control（Table 7-41）、Mask/Pending Bits。</span><span class="en">MSI capability: four layouts, Message Control (Table 7-41), Mask/Pending bits.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§7.7.2 (7.7.2.1–7.7.2.9)</td><td><span class="zh">MSI-X Capability、Table、PBA；Equation 7-1～7-3 位址公式；4 KB 隔離規則。</span><span class="en">MSI-X capability, Table, PBA; address Equations 7-1 to 7-3; the 4 KB isolation rule.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§7.5.1.1.3, .4, .12, .13</td><td><span class="zh">Command（Interrupt Disable）、Status（Interrupt Status）、Interrupt Line、Interrupt Pin。</span><span class="en">Command (Interrupt Disable), Status (Interrupt Status), Interrupt Line, Interrupt Pin.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§6.17</td><td><span class="zh">TPH Steering Tag 放在 MSI-X Vector Control 的用法。</span><span class="en">TPH steering tags stored in MSI-X Vector Control.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+<tr><td>§6.1.5–6.1.9</td><td><span class="zh">PME 訊號（第 08 章電源管理再談）。</span><span class="en">PME signalling (covered in Chapter 08, power management).</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+</table></div>
+
+<h2 id="quiz"><span class="zh">10. 自我檢測</span><span class="en">10. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">1. 某 Function 的 Multiple Message Capable = 011b，軟體寫入 Multiple Message Enable = 010b、Message Data = 4920h。Function 可以送出哪些 Data 值？</span><span class="en">1. A Function has Multiple Message Capable = 011b; software writes Multiple Message Enable = 010b and Message Data = 4920h. Which Data values may the Function send?</span></div>
+    <label><input type="radio" value="a">4920h – 4927h</label>
+    <label><input type="radio" value="b"><span class="zh">只有 4920h</span><span class="en">Only 4920h</span></label>
+    <label><input type="radio" value="c">4920h – 4923h</label>
+    <label><input type="radio" value="d">4920h, 4921h</label>
+    <div class="explain"><span class="zh">MME=010b 代表分配 4 個向量，Function 可改 Data 的 bits 1:0，所以是 4920h–4923h。它要求 8 個（MMC=011b），但軟體可以少給。</span><span class="en">MME=010b grants 4 vectors, so the Function may modify Data bits 1:0: 4920h–4923h. It asked for 8 (MMC=011b), but software may grant fewer.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. MSI-X Table Offset/BIR 暫存器讀到 0000_2002h，BAR2 = F7D0_0000h。Entry 5 的 Vector Control 位址是？</span><span class="en">2. The MSI-X Table Offset/BIR register reads 0000_2002h and BAR2 = F7D0_0000h. What is the address of entry 5's Vector Control?</span></div>
+    <label><input type="radio" value="a">F7D0_2052h</label>
+    <label><input type="radio" value="b">F7D0_205Ch</label>
+    <label><input type="radio" value="c">F7D0_2050h</label>
+    <label><input type="radio" value="d">F7D0_2014h</label>
+    <div class="explain"><span class="zh">低 3 bits 是 BIR=2（BAR2），遮掉後 Offset=2000h。Table base = F7D0_2000h；entry 5 = base + 5×16 = F7D0_2050h；Vector Control 在 +Ch → F7D0_205Ch。</span><span class="en">The low 3 bits are BIR=2 (BAR2); masked, the offset is 2000h. Table base = F7D0_2000h; entry 5 = base + 5×16 = F7D0_2050h; Vector Control is at +Ch → F7D0_205Ch.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span><span class="zh">3. 依 §2.2.8.1 Table 2-22，Bridge 從次級端 Device Number 3 的裝置收到 Assert_INTB，它在主要端（primary side）對應哪一條虛擬導線？</span><span class="en">3. Per §2.2.8.1 Table 2-22, a bridge receives Assert_INTB from secondary-side Device Number 3. Which virtual wire does it map to on the primary side?</span></div>
+    <label><input type="radio" value="a">INTA</label>
+    <label><input type="radio" value="b">INTB</label>
+    <label><input type="radio" value="c">INTC</label>
+    <label><input type="radio" value="d">INTD</label>
+    <div class="explain"><span class="zh">Device 3、7、11… 那一列：INTA→INTD、INTB→INTA、INTC→INTB、INTD→INTC。也就是 (1+3) mod 4 = 0 → INTA。</span><span class="en">Row for devices 3, 7, 11…: INTA→INTD, INTB→INTA, INTC→INTB, INTD→INTC. That is (1+3) mod 4 = 0 → INTA.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">4. 為什麼 MSI 的 ISR 不需要先讀裝置暫存器就能看到 DMA 資料？</span><span class="en">4. Why can an MSI's ISR see DMA data without first reading a device register?</span></div>
+    <label><input type="radio" value="a"><span class="zh">因為 MSI 是 Non-Posted，要等資料寫完才會回 Completion</span><span class="en">Because MSI is non-posted and its completion waits until the data is written</span></label>
+    <label><input type="radio" value="b"><span class="zh">因為 Root Complex 收到 MSI 後會自動 flush 所有 Switch</span><span class="en">Because the Root Complex flushes every switch when an MSI arrives</span></label>
+    <label><input type="radio" value="c"><span class="zh">因為 MSI 是 RO=0 的 Posted Write，不能超越同一 TC 上先前的 Posted Write</span><span class="en">Because an MSI is a posted write with RO=0 and cannot pass earlier posted writes on the same TC</span></label>
+    <div class="explain"><span class="zh">排序規則 A2a 加上「MSI 必須 RO=0」，§6.1.4.7 因此保證 ISR 看得到先前的更新。MSI 沒有 Completion。</span><span class="en">Ordering rule A2a plus the "MSI must have RO=0" rule; §6.1.4.7 therefore guarantees the ISR sees earlier updates. An MSI has no completion.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">5. MSI-X entry 3 的 Mask bit = 1，此時裝置發生 entry 3 的事件。接下來會怎樣？</span><span class="en">5. MSI-X entry 3 has its Mask bit Set when the device has an event for entry 3. What happens?</span></div>
+    <label><input type="radio" value="a"><span class="zh">事件被丟掉</span><span class="en">The event is dropped</span></label>
+    <label><input type="radio" value="b"><span class="zh">PBA 的 bit 3 被設 1；之後軟體清除 Mask 時，若條件仍在，就送出 message 並清除 Pending</span><span class="en">PBA bit 3 is Set; when software later clears the Mask and the condition is still there, the message is sent and Pending cleared</span></label>
+    <label><input type="radio" value="c"><span class="zh">改用 INTx 送出</span><span class="en">It is sent using INTx instead</span></label>
+    <div class="explain"><span class="zh">§6.1.4.5：遮罩期間禁止送出、必須設 Pending；解除遮罩時若 Pending 仍為 1 就要送出。MSI-X 啟用時 INTx 被禁止。</span><span class="en">§6.1.4.5: while masked, sending is prohibited and Pending must be Set; on unmask with Pending still Set, the message is sent. INTx is prohibited while MSI-X is enabled.</span></div>
+  </div>
+  <div class="q" data-answer="d">
+    <div class="stem"><span class="zh">6. 某 Function 正 Assert 著 INTA，軟體把 Command 暫存器的 Interrupt Disable 設為 1。下列何者正確？</span><span class="en">6. A Function is asserting INTA when software sets Interrupt Disable in the Command register. Which is correct?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Interrupt Status 立刻變 0，不需要送任何 Message</span><span class="en">Interrupt Status drops to 0 at once and no message is needed</span></label>
+    <label><input type="radio" value="b"><span class="zh">INTA 會一直維持 Assert，直到驅動清掉中斷條件</span><span class="en">INTA stays asserted until the driver clears the condition</span></label>
+    <label><input type="radio" value="c"><span class="zh">Function 會改送 MSI</span><span class="en">The Function switches to MSI</span></label>
+    <label><input type="radio" value="d"><span class="zh">Function 必須送出 Deassert_INTA；Interrupt Status 仍反映內部是否有中斷待處理</span><span class="en">The Function must send Deassert_INTA; Interrupt Status still reflects whether an interrupt is pending internally</span></label>
+    <div class="explain"><span class="zh">§7.5.1.1.3 與 §2.2.8.1：已 Assert 的虛擬導線必須以 Deassert_INTx 撤銷；§7.5.1.1.4：設定 Interrupt Disable 不影響 Interrupt Status。</span><span class="en">§7.5.1.1.3 and §2.2.8.1: asserted virtual wires must be deasserted with Deassert_INTx; §7.5.1.1.4: Interrupt Disable has no effect on Interrupt Status.</span></div>
+  </div>
+</div>
+
+<h2 id="media"><span class="zh">11. 投影片與教學影片</span><span class="en">11. Slides &amp; video</span></h2>
+<div class="media" data-slug="06-interrupts"></div>
+
+</main>
+<nav class="toc"></nav>
+</div>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+<script>
+/* ---------- DMA-then-interrupt ordering model ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const NS = 'http://www.w3.org/2000/svg';
+  // token anchor positions
+  const L = {
+    n0: [40, 160], n1: [72, 160], n2: [104, 160], n3: [136, 160],
+    q0: [460, 145], q1: [420, 145], q2: [380, 145], q3: [340, 145], q4: [300, 145],
+    v0: [460, 182], v1: [420, 182],
+    lb: [207, 130], la: [542, 130], rc: [665, 160], m: [665, 195], cpu: [665, 85], up: [542, 160], dn: [207, 160]
+  };
+  const CL = { D1: 'c-tl', D2: 'c-tl', S: 'c-dll', MSI: 'c-sw', IRQ: 'c-sw', RD: 'c-acc', CPL: 'c-acc', ZLR: 'c-acc', ZCPL: 'c-acc' };
+  const modes = {
+    msi: {
+      name: { zh: 'MSI，與資料同一個 TC（正常情況）', en: 'MSI on the same TC as the data (normal case)' },
+      q1: 'posted queue (TC0)', q2: '', wire: false,
+      steps: [
+        { t: { D1: 'n0', D2: 'n1', S: 'n2', MSI: 'n3' }, mem: [0, 0], cpu: ['idle', ''],
+          zh: 'NIC 收完一個封包：依序送出 MWr <b>D1、D2</b>（封包內容）、MWr <b>S</b>（把描述子改成「完成」），最後是 <b>MSI</b>（一筆寫到 MSI 位址的 MWr，RO=0）。四個都是 Posted Request、都在 TC0。',
+          en: 'The NIC has received a frame. It issues MWr <b>D1, D2</b> (payload), MWr <b>S</b> (descriptor status = done), then the <b>MSI</b> (an MWr to the MSI address, RO=0). All four are posted requests on TC0.' },
+        { t: { D1: 'q0', D2: 'q1', S: 'q2', MSI: 'q3' }, mem: [0, 0], cpu: ['idle', ''],
+          zh: '四筆寫入進到 Switch 的 posted 佇列。Link A 正忙（例如等 PD Credit），它們只能排隊。規則 <b>A2a</b>：Posted Request 不得超越先前的 Posted Request；MSI 的 RO=0，所以<b>沒有例外</b>可用。',
+          en: 'All four sit in the switch\'s posted queue. Link A is busy (say, waiting for PD credits), so they wait. Rule <b>A2a</b>: a posted request must not pass an earlier posted request; the MSI has RO=0, so <b>no exception</b> applies.' },
+        { t: { D1: 'm', D2: 'm', S: 'q0', MSI: 'q1' }, mem: [1, 0], cpu: ['idle', ''],
+          zh: 'Link A 有空了，D1、D2 依序送往 Root Complex 寫入記憶體。S 與 MSI 仍照順序排在後面。',
+          en: 'Link A frees up. D1 and D2 go to the Root Complex and into memory, in order. S and the MSI follow behind.' },
+        { t: { D1: 'm', D2: 'm', S: 'm', MSI: 'rc' }, mem: [1, 1], cpu: ['idle', ''],
+          zh: 'S 寫入記憶體後，MSI 才抵達 Root Complex。RC 認得這個位址是中斷位址，把它轉成給 CPU 的中斷（不寫進 DRAM）。',
+          en: 'Only after S is in memory does the MSI reach the Root Complex, which recognises the interrupt address and turns it into a CPU interrupt (it does not go to DRAM).' },
+        { t: { D1: 'm', D2: 'm', S: 'm', MSI: 'cpu' }, mem: [1, 1], cpu: ['ISR reads desc: done ✓', 'buf: new data ✓'], verdict: true,
+          zh: '✅ ISR 讀描述子看到「完成」，讀資料也是新的。<b>不需要任何 flush read</b>——這正是 §6.1.4.7 的保證。',
+          en: '✅ The ISR reads the descriptor and sees "done"; the buffer holds the new data. <b>No flush read needed</b> — exactly the §6.1.4.7 guarantee.' }
+      ]
+    },
+    wire: {
+      name: { zh: '實體中斷導線（與資料路徑分開）', en: 'Out-of-band interrupt wire (separate from the data path)' },
+      q1: 'posted queue (TC0)', q2: '', wire: true,
+      steps: [
+        { t: { D1: 'n0', D2: 'n1', S: 'n2' }, mem: [0, 0], cpu: ['idle', ''],
+          zh: '同樣的 D1、D2、S 三筆寫入送出。這次 NIC 改用一條<b>獨立的實體中斷線</b>通知 CPU（像傳統 PCI 的 INTA# 腳位那樣的旁路訊號）。',
+          en: 'The same three writes D1, D2, S are issued. This time the NIC signals the CPU on a <b>separate physical interrupt wire</b> (a sideband signal like conventional PCI\'s INTA# pin).' },
+        { t: { D1: 'q0', D2: 'q1', S: 'q2', IRQ: 'cpu' }, mem: [0, 0], cpu: ['interrupt!', ''],
+          zh: '寫入卡在 Switch 的佇列（Link A 忙）。但導線上的電位變化<b>瞬間</b>就到了中斷控制器——導線與封包佇列之間沒有任何排序關係。',
+          en: 'The writes are stuck in the switch queue (Link A busy). But the level change on the wire reaches the interrupt controller <b>immediately</b> — there is no ordering between a wire and a packet queue.' },
+        { t: { D1: 'q0', D2: 'q1', S: 'q2', IRQ: 'cpu' }, mem: [0, 0], cpu: ['ISR reads desc: not done ✗', 'buf: stale ✗'], verdict: false,
+          zh: '❌ ISR 讀描述子：還是「未完成」，資料也是舊的。驅動以為沒事，或更糟，處理了舊資料。這是典型的 race condition。',
+          en: '❌ The ISR reads the descriptor: still "not done", and the buffer is stale. The driver thinks nothing happened or, worse, processes old data. A classic race.' },
+        { t: { D1: 'q0', D2: 'q1', S: 'q2', IRQ: 'cpu', RD: 'dn', CPL: 'q3' }, mem: [0, 0], cpu: ['flush: read NIC reg…', ''],
+          zh: '傳統解法：ISR 先<b>讀一次 NIC 的暫存器</b>（flush read）。MRd 往下送到 NIC，NIC 回的 CplD 進入<b>同一個</b>上行佇列，排在 D1、D2、S 後面——規則 <b>D2a</b>：Completion 不得超越先前的 Posted Request。',
+          en: 'The classic fix: the ISR first <b>reads a NIC register</b> (a flush read). The MRd goes down to the NIC; the NIC\'s CplD enters the <b>same</b> upstream queue behind D1, D2, S — rule <b>D2a</b>: a completion must not pass an earlier posted request.' },
+        { t: { D1: 'm', D2: 'm', S: 'm', IRQ: 'cpu', CPL: 'cpu' }, mem: [1, 1], cpu: ['CplD back → desc: done ✓', 'cost: one round trip'], verdict: true,
+          zh: '✅ CplD 回到 CPU 時，D1、D2、S 必定已寫入記憶體，ISR 現在讀得到正確資料。代價是每次中斷多一次完整的往返讀取延遲——MSI 免除了這個代價。',
+          en: '✅ When the CplD reaches the CPU, D1, D2 and S are guaranteed to be in memory; the ISR now reads correct data. The cost is a full round-trip read on every interrupt — which MSI avoids.' }
+      ]
+    },
+    tc: {
+      name: { zh: 'MSI 用 TC0、資料用 TC1（不同 VC）', en: 'MSI on TC0, data on TC1 (different VCs)' },
+      q1: 'VC1 queue (TC1: data)', q2: 'VC0 queue (TC0: MSI)', wire: false,
+      steps: [
+        { t: { D1: 'n0', D2: 'n1', S: 'n2', MSI: 'n3' }, mem: [0, 0], cpu: ['idle', ''],
+          zh: '這個裝置把資料放在 <b>TC1</b>（對應到 VC1），MSI 卻用 <b>TC0</b>（VC0）。§2.4.1：<b>不同 TC 之間沒有任何排序要求</b>。',
+          en: 'This device sends its data on <b>TC1</b> (mapped to VC1) but the MSI on <b>TC0</b> (VC0). §2.4.1: <b>there is no ordering requirement between different TCs</b>.' },
+        { t: { D1: 'q0', D2: 'q1', S: 'q2', MSI: 'v0' }, mem: [0, 0], cpu: ['idle', ''],
+          zh: 'Switch 中兩個 VC 有各自的佇列與 Credit。VC1 塞住了，VC0 是空的。',
+          en: 'In the switch, each VC has its own queue and credits. VC1 is congested; VC0 is empty.' },
+        { t: { D1: 'q0', D2: 'q1', S: 'q2', MSI: 'cpu' }, mem: [0, 0], cpu: ['ISR reads desc: not done ✗', 'buf: stale ✗'], verdict: false,
+          zh: '❌ MSI 經 VC0 直接通過，比資料先到。ISR 看到舊資料——和實體導線一樣的 race。',
+          en: '❌ The MSI sails through VC0 and arrives before the data. The ISR sees stale data — the same race as with a wire.' },
+        { t: { D1: 'q0', D2: 'q1', S: 'q2', ZLR: 'q3' }, mem: [0, 0], cpu: ['idle', ''],
+          zh: '正確做法（§6.1.4.1 Implementation Note）：裝置在送 MSI 前，先在<b>每個用來傳資料的 TC</b> 上發一個 zero-length read。讀取請求依規則 B2a 不能超越先前的 Posted Write。',
+          en: 'The fix (§6.1.4.1 implementation note): before the MSI, the device issues a zero-length read on <b>each additional TC used for data</b>. By rule B2a, the read cannot pass the earlier posted writes.' },
+        { t: { D1: 'm', D2: 'm', S: 'm', ZCPL: 'dn', MSI: 'n3' }, mem: [1, 1], cpu: ['idle', ''],
+          zh: '讀取的 Completion 回到裝置時，代表 TC1 上先前的寫入已經被處理。此時裝置才送出 MSI。',
+          en: 'When the read\'s completion returns to the device, the earlier TC1 writes have been handled. Only now does the device send the MSI.' },
+        { t: { D1: 'm', D2: 'm', S: 'm', MSI: 'cpu' }, mem: [1, 1], cpu: ['ISR reads desc: done ✓', 'buf: new data ✓'], verdict: true,
+          zh: '✅ ISR 看到正確資料。結論：MSI 的排序保證<b>只在同一個 TC 內</b>成立；多 TC 的裝置要自己負責同步。',
+          en: '✅ The ISR sees correct data. Lesson: the MSI ordering guarantee holds <b>only within one TC</b>; a multi-TC device must synchronise itself.' }
+      ]
+    }
+  };
+  const LABEL = { D1: 'D1', D2: 'D2', S: 'S', MSI: 'MSI', IRQ: 'IRQ', RD: 'MRd', CPL: 'CplD', ZLR: 'Rd0', ZCPL: 'Cpl' };
+  let mode = 'msi', k = 0, pred = '';
+  const sel = $('ow-mode');
+  function fillModes() {
+    sel.innerHTML = Object.keys(modes).map(m => `<option value="${m}">${Site.t(modes[m].name)}</option>`).join('');
+    sel.value = mode;
+    $('ow-predict-wrap').innerHTML = `${Site.t({ zh: '你的預測：ISR 會看到新資料嗎？', en: 'Your prediction: will the ISR see the new data?' })}
+      <label><input type="radio" name="ow-p" value="y" ${pred === 'y' ? 'checked' : ''}> ${Site.t({ zh: '會', en: 'Yes' })}</label>
+      <label><input type="radio" name="ow-p" value="n" ${pred === 'n' ? 'checked' : ''}> ${Site.t({ zh: '不會', en: 'No' })}</label>`;
+    document.querySelectorAll('input[name=ow-p]').forEach(r => r.onchange = () => { pred = r.value; render(); });
+  }
+  function render() {
+    const M = modes[mode], s = M.steps[k];
+    $('ow-step').textContent = `${k + 1} / ${M.steps.length}`;
+    $('ow-q1').textContent = M.q1; $('ow-q2').textContent = M.q2;
+    $('ow-wire').style.opacity = M.wire ? 1 : 0; $('ow-wire-t').style.opacity = M.wire ? 1 : 0;
+    $('ow-mem1').textContent = s.mem[0] ? 'buf: NEW data' : 'buf: old';
+    $('ow-mem2').textContent = s.mem[1] ? 'desc: done' : 'desc: not done';
+    $('ow-cpu1').textContent = s.cpu[0]; $('ow-cpu2').textContent = s.cpu[1];
+    const g = $('ow-tokens'); g.innerHTML = '';
+    const stack = {};
+    Object.entries(s.t).forEach(([name, loc]) => {
+      const n = stack[loc] = (stack[loc] || 0) + 1;
+      let [x, y] = L[loc];
+      if (loc === 'm' || loc === 'cpu') { x = 600 + (n - 1) * 0 + 0; if (loc === 'm') return; y = 92; x = 610 + (n - 1) * 52; }
+      const el = document.createElementNS(NS, 'g');
+      el.setAttribute('transform', `translate(${x},${y})`);
+      el.innerHTML = `<rect x="-19" y="-10" width="38" height="20" rx="10" class="${CL[name]}"/><text x="0" y="4" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="700">${LABEL[name]}</text>`;
+      g.appendChild(el);
+    });
+    let verdict = '';
+    if (s.verdict !== undefined && pred && k <= (M.steps.findIndex(x => x.verdict !== undefined))) {
+      const ok = (pred === 'y') === s.verdict;
+      verdict = `<p><b>${ok ? '🎯 ' + Site.t({ zh: '你的預測正確！', en: 'Your prediction was right!' }) : '🔁 ' + Site.t({ zh: '和你的預測不同，看看是哪一條規則造成的。', en: 'Not what you predicted — which rule caused it?' })}</b></p>`;
+    }
+    $('ow-text').innerHTML = s[Site.lang] + verdict;
+  }
+  sel.onchange = () => { mode = sel.value; k = 0; render(); };
+  $('ow-next').onclick = () => { k = Math.min(modes[mode].steps.length - 1, k + 1); render(); };
+  $('ow-prev').onclick = () => { k = Math.max(0, k - 1); render(); };
+  $('ow-reset').onclick = () => { k = 0; render(); };
+  Site.onLang(() => { fillModes(); render(); });
+})();
+
+/* ---------- MSI Message Control & vector calculator ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const mmc = $('mw-mmc'), mme = $('mw-mme');
+  const cnt = (e) => 1 << e;
+  function fill() {
+    const cur = mmc.value || '3';
+    mmc.innerHTML = [0, 1, 2, 3, 4, 5].map(e => `<option value="${e}">${e.toString(2).padStart(3, '0')}b = ${cnt(e)}</option>`).join('');
+    mmc.value = cur; fillMme();
+  }
+  function fillMme() {
+    const max = +mmc.value, cur = Math.min(+(mme.value || 2), max);
+    mme.innerHTML = Array.from({ length: max + 1 }, (_, e) => `<option value="${e}">${e.toString(2).padStart(3, '0')}b = ${cnt(e)}</option>`).join('');
+    mme.value = cur;
+  }
+  const hex = (v, w) => v.toString(16).toUpperCase().padStart(w, '0');
+  function render() {
+    const c = +mmc.value, e = +mme.value, en = $('mw-en').checked, a64 = $('mw-64').checked, pvm = $('mw-pvm').checked;
+    const raw = $('mw-data').value.replace(/[_\s]/g, '').replace(/^0x/i, '');
+    let data = parseInt(raw, 16);
+    const out = [];
+    const T = (zh, en_) => Site.t({ zh, en: en_ });
+    const mc = (en ? 1 : 0) | (c << 1) | (e << 4) | (a64 ? 1 << 7 : 0) | (pvm ? 1 << 8 : 0);
+    out.push(`Message Control (+02h) = ${hex(mc, 4)}h`);
+    out.push(`  [0] MSI Enable = ${en ? 1 : 0}   [3:1] MMC = ${c.toString(2).padStart(3, '0')}b   [6:4] MME = ${e.toString(2).padStart(3, '0')}b`);
+    out.push(`  [7] 64-bit = ${a64 ? 1 : 0}   [8] PVM = ${pvm ? 1 : 0}   [9] ExtData Cap = 0   [10] ExtData En = 0`);
+    const dOff = a64 ? '0Ch' : '08h';
+    out.push('');
+    out.push(T('排版：', 'Layout: ') + `Address +04h${a64 ? ', Upper +08h' : ''}, Data +${dOff}` + (pvm ? `, Mask +${a64 ? '10h' : '0Ch'}, Pending +${a64 ? '14h' : '10h'}` : ''));
+    if (!a64) out.push('⚠ ' + T('PCIe Endpoint 必須支援 64-bit（bit 7 必須為 1）。', 'A PCI Express Endpoint must be 64-bit capable (bit 7 must be 1).'));
+    out.push('');
+    if (isNaN(data) || data > 0xFFFF) { out.push('⚠ ' + T('Message Data 請輸入 16-bit 十六進位值。', 'Enter a 16-bit hex Message Data value.')); $('mw-out').textContent = out.join('\n'); return; }
+    const n = cnt(e), lowMask = n - 1;
+    out.push(T(`分配 ${n} 個向量 → Function 可修改 Data bits ${e ? (e - 1) + ':0' : '（無）'}`, `${n} vector(s) granted → Function may modify Data bits ${e ? (e - 1) + ':0' : '(none)'}`));
+    if (data & lowMask) out.push('⚠ ' + T(`Data 的低 ${e} bits 不是 0 → 行為 undefined（§7.7.1.5）。`, `Low ${e} bits of Data are not 0 → undefined behaviour (§7.7.1.5).`));
+    if (!en) out.push('ℹ ' + T('MSI Enable = 0：Function 不得使用 MSI（若 MSI-X 也關閉，則改用 INTx，如有實作）。', 'MSI Enable = 0: the Function must not use MSI (with MSI-X also off, it uses INTx if implemented).'));
+    const show = Math.min(n, 8);
+    for (let i = 0; i < show; i++) out.push(`  vector ${String(i).padStart(2)} → MWr data = 0000_${hex((data & ~lowMask) | i, 4)}h`);
+    if (n > show) out.push(`  … vector ${n - 1} → MWr data = 0000_${hex((data & ~lowMask) | (n - 1), 4)}h`);
+    $('mw-hint').textContent = `MC = ${hex(mc, 4)}h`;
+    $('mw-out').textContent = out.join('\n');
+  }
+  mmc.onchange = () => { fillMme(); render(); };
+  [mme, $('mw-en'), $('mw-64'), $('mw-pvm')].forEach(x => x.onchange = render);
+  $('mw-data').oninput = render;
+  fill();
+  Site.onLang(render);
+})();
+
+/* ---------- MSI-X table locator & mask/pending model ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const birSel = $('xw-bir');
+  birSel.innerHTML = [0, 1, 2, 3, 4, 5].map(b => `<option value="${b}">${b} → BAR @ ${(0x10 + 4 * b).toString(16).toUpperCase()}h</option>`).join('');
+  birSel.value = '2';
+  const T = (zh, en) => Site.t({ zh, en });
+  const parse = (s) => { s = s.replace(/[_\s]/g, '').replace(/^0x/i, ''); if (!/^[0-9a-f]+$/i.test(s)) return null; return BigInt('0x' + s); };
+  const fmt = (v) => { let h = v.toString(16).toUpperCase(); h = h.padStart(h.length > 8 ? 16 : 8, '0'); return h.replace(/(?=(?:.{4})+$)/g, '_').replace(/^_/, '') + 'h'; };
+  let N = 8, mask = [], pend = [], log = [], predict = '';
+  function resetSim() { mask = Array(N).fill(true); pend = Array(N).fill(false); [1, 5].forEach(i => { if (i < N) mask[i] = false; }); log = []; }
+  function addrs() {
+    const out = [];
+    const bar = parse($('xw-bar').value), toff = parse($('xw-toff').value), poff = parse($('xw-poff').value);
+    const bir = +birSel.value; let n = +$('xw-n').value, k = +$('xw-k').value;
+    if (bar === null || toff === null || poff === null) { $('xw-addr').textContent = '⚠ ' + T('請輸入十六進位數值。', 'Please enter hex values.'); return; }
+    if (!(n >= 1 && n <= 2048)) { out.push('⚠ ' + T('Table Size 範圍是 1–2048。', 'Table size must be 1–2048.')); n = Math.max(1, Math.min(2048, n || 1)); }
+    const warn = [];
+    if (toff & 7n) warn.push(T('Table Offset 必須 QWORD 對齊（低 3 bits 是 BIR 的位置）。', 'Table Offset must be QWORD-aligned (the low 3 bits hold the BIR).'));
+    if (poff & 7n) warn.push(T('PBA Offset 必須 QWORD 對齊。', 'PBA Offset must be QWORD-aligned.'));
+    const tReg = (toff & ~7n) | BigInt(bir), pReg = (poff & ~7n) | BigInt(bir);
+    const tBase = bar + (toff & ~7n), pBase = bar + (poff & ~7n);
+    const tBytes = BigInt(n * 16), pBytes = BigInt(Math.ceil(n / 64) * 8);
+    const mc = (n - 1);
+    out.push(`MSI-X Message Control [10:0] Table Size = ${(mc).toString(16).toUpperCase().padStart(3, '0')}h  (N−1 = ${n - 1})`);
+    out.push(`cap+04h Table Offset/BIR = ${fmt(tReg)}   →  BIR ${bir} = BAR @ cfg ${(0x10 + 4 * bir).toString(16).toUpperCase()}h, offset ${fmt(toff & ~7n)}`);
+    out.push(`cap+08h PBA Offset/BIR   = ${fmt(pReg)}`);
+    out.push(`Table base = ${fmt(bar)} + ${fmt(toff & ~7n)} = ${fmt(tBase)}   (${n} × 16 = ${tBytes} bytes)`);
+    out.push(`PBA base   = ${fmt(pBase)}   (${pBytes} bytes)`);
+    if (tBase < pBase + pBytes && pBase < tBase + tBytes) warn.push(T('Table 與 PBA 重疊！規格禁止。', 'Table and PBA overlap! The spec forbids this.'));
+    out.push('');
+    if (!(k >= 0 && k < n)) { out.push('⚠ ' + T(`entry k 必須在 0 … ${n - 1}`, `entry k must be within 0 … ${n - 1}`)); }
+    else {
+      const e = tBase + BigInt(k) * 16n;
+      out.push(T(`Entry ${k} = Table base + ${k}×16 = `, `Entry ${k} = Table base + ${k}×16 = `) + fmt(e));
+      out.push(`  +0 Message Address        @ ${fmt(e)}`);
+      out.push(`  +4 Message Upper Address  @ ${fmt(e + 4n)}`);
+      out.push(`  +8 Message Data           @ ${fmt(e + 8n)}`);
+      out.push(`  +C Vector Control (bit0=Mask) @ ${fmt(e + 12n)}`);
+      out.push(`Pending bit ${k}: QWORD @ ${fmt(pBase + BigInt(Math.floor(k / 64) * 8))} bit ${k % 64}   |  DWORD @ ${fmt(pBase + BigInt(Math.floor(k / 32) * 4))} bit ${k % 32}`);
+    }
+    if (warn.length) { out.push(''); warn.forEach(w => out.push('⚠ ' + w)); }
+    out.push('');
+    out.push('ℹ ' + T('若此 BAR 也映射其他暫存器，它們不得與 Table/PBA 共用同一個自然對齊的 4 KB 範圍（§7.7.2）。', 'If this BAR also maps other registers, they must not share any naturally aligned 4 KB range with the Table/PBA (§7.7.2).'));
+    $('xw-addr').textContent = out.join('\n');
+    const simN = Math.min(n, 8);
+    if (simN !== N) { N = simN; resetSim(); }
+    $('xw-hint').textContent = (k >= 0 && k < n) ? `entry ${k} @ ${fmt(tBase + BigInt(k) * 16n)}` : '';
+  }
+  const masked = (i) => $('xw-fm').checked || mask[i];
+  function send(i, why) {
+    const tb = parse($('xw-bar').value) + (parse($('xw-toff').value) & ~7n);
+    log.push(`→ MWr  addr=FEE0_${(0x1000 * (i % 4)).toString(16).toUpperCase().padStart(4, '0')}h  data=0000_${(0x40 + i).toString(16).toUpperCase().padStart(4, '0')}h   (entry ${i}${why ? ', ' + why : ''})`);
+  }
+  function table() {
+    const ev = $('xw-ev'); const cur = +ev.value || 5;
+    ev.innerHTML = Array.from({ length: N }, (_, i) => `<option value="${i}">${i}</option>`).join('');
+    ev.value = Math.min(cur, N - 1);
+    let qw = 0n; pend.forEach((p, i) => { if (p) qw |= 1n << BigInt(i); });
+    let h = `<tr><th>entry</th><th>Message Address</th><th>Message Data</th><th>Vector Control.Mask</th><th>${T('實際是否遮罩', 'Effectively masked')}</th><th>PBA Pending</th></tr>`;
+    for (let i = 0; i < N; i++) {
+      h += `<tr><td class="mono">${i}</td><td class="mono">FEE0_${(0x1000 * (i % 4)).toString(16).toUpperCase().padStart(4, '0')}h</td><td class="mono">0000_${(0x40 + i).toString(16).toUpperCase().padStart(4, '0')}h</td>
+        <td><button class="btn ${mask[i] ? 'on' : ''}" data-m="${i}">${mask[i] ? '1 (masked)' : '0'}</button></td>
+        <td>${masked(i) ? '🔒' : '—'}</td><td class="mono">${pend[i] ? '<b>1</b>' : '0'}</td></tr>`;
+    }
+    $('xw-table').innerHTML = h;
+    $('xw-table').querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
+      const i = +b.dataset.m; mask[i] = !mask[i];
+      if (!mask[i] && !$('xw-fm').checked && pend[i] && $('xw-en').checked) { pend[i] = false; send(i, T('解除遮罩，送出 pending message', 'unmasked → pending message sent')); }
+      else log.push(T(`entry ${i} Mask = ${mask[i] ? 1 : 0}`, `entry ${i} Mask = ${mask[i] ? 1 : 0}`));
+      table();
+    });
+    $('xw-log').textContent = `PBA QWORD0 = ${qw.toString(16).toUpperCase().padStart(16, '0').replace(/(?=(?:.{4})+$)/g, '_').replace(/^_/, '')}h\n` + (log.slice(-8).join('\n') || T('（記錄）按「觸發事件」前，先選擇你的預測。', '(log) Pick a prediction, then press "Raise event".'));
+    $('xw-predict').innerHTML = `${T('預測：', 'Predict: ')}
+      <label><input type="radio" name="xw-p" value="send" ${predict === 'send' ? 'checked' : ''}> ${T('立刻送出 MWr', 'MWr sent now')}</label>
+      <label><input type="radio" name="xw-p" value="pend" ${predict === 'pend' ? 'checked' : ''}> ${T('設定 Pending bit', 'Pending bit Set')}</label>
+      <label><input type="radio" name="xw-p" value="none" ${predict === 'none' ? 'checked' : ''}> ${T('都不會（不用 MSI-X）', 'Neither (MSI-X not used)')}</label>`;
+    document.querySelectorAll('input[name=xw-p]').forEach(r => r.onchange = () => { predict = r.value; });
+  }
+  $('xw-fire').onclick = () => {
+    const i = +$('xw-ev').value; let res;
+    if (!$('xw-en').checked) { res = 'none'; log.push(T(`entry ${i} 事件：MSI-X Enable=0 → 不送 MSI-X（若 MSI 也關閉才可用 INTx）`, `entry ${i} event: MSI-X Enable=0 → no MSI-X message (INTx only if MSI is also off)`)); }
+    else if (masked(i)) { res = 'pend'; pend[i] = true; log.push(T(`entry ${i} 事件：被遮罩${$('xw-fm').checked ? '（Function Mask）' : ''} → Pending bit ${i} = 1`, `entry ${i} event: masked${$('xw-fm').checked ? ' (Function Mask)' : ''} → Pending bit ${i} = 1`)); }
+    else { res = 'send'; send(i, ''); }
+    if (predict) log.push(predict === res ? T('   🎯 預測正確', '   🎯 prediction correct') : T('   🔁 預測不符', '   🔁 prediction did not match'));
+    table();
+  };
+  $('xw-poll').onclick = () => { const i = +$('xw-ev').value; if (pend[i]) { pend[i] = false; log.push(T(`entry ${i}：驅動以輪詢處理完事件 → Function 清除 Pending（避免日後 spurious 中斷）`, `entry ${i}: driver serviced the event by polling → Function clears Pending (no spurious interrupt later)`)); } else log.push(T(`entry ${i}：沒有待處理事件`, `entry ${i}: nothing pending`)); table(); };
+  $('xw-fm').onchange = () => {
+    if (!$('xw-fm').checked) {
+      log.push(T('Function Mask = 0（各 entry 的 Mask bit 不變）', 'Function Mask = 0 (per-entry Mask bits unchanged)'));
+      if ($('xw-en').checked) pend.forEach((p, i) => { if (p && !mask[i]) { pend[i] = false; send(i, T('Function Mask 清除後送出', 'released by clearing Function Mask')); } });
+    } else log.push(T('Function Mask = 1 → 所有 entry 視為遮罩', 'Function Mask = 1 → every entry behaves as masked'));
+    table();
+  };
+  $('xw-en').onchange = () => { log.push(`MSI-X Enable = ${$('xw-en').checked ? 1 : 0}`); table(); };
+  $('xw-rst').onclick = () => { resetSim(); $('xw-fm').checked = false; $('xw-en').checked = true; table(); };
+  ['xw-bar', 'xw-toff', 'xw-poff', 'xw-n', 'xw-k'].forEach(id => $(id).oninput = () => { addrs(); table(); });
+  birSel.onchange = () => { addrs(); table(); };
+  resetSim();
+  Site.onLang(() => { addrs(); table(); });
+})();
+</script>
+</body>
+</html>

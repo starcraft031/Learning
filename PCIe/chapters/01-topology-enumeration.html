@@ -1,0 +1,928 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>01 拓樸、BDF 與列舉</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-root="../" data-page="chapter" data-ch="01">
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+
+<header class="ch-head">
+  <span class="kicker">CHAPTER 01</span>
+  <h1><span class="zh">拓樸、BDF 與列舉</span><span class="en">Topology, BDF &amp; enumeration</span></h1>
+  <div class="ch-meta">
+    <span class="pill spec">PCIe Base 6.4 · §1.3–1.4, §7.1–7.6</span>
+    <span class="pill">⏱ 45 min</span>
+    <span class="pill"><span class="zh">先備：第 00 章；十六進位與位元運算</span><span class="en">Prereq: Chapter 00; hex and bit arithmetic</span></span>
+  </div>
+</header>
+
+<div class="box goals">
+  <div class="box-title">🎯 <span class="zh">學完本章，你能夠…</span><span class="en">After this chapter you can…</span></div>
+  <ul class="zh">
+    <li>指出 Root Complex、Root Port、Switch（USP／DSP）、Endpoint、RCiEP 在設定空間中各自以什麼 Header Type 出現。</li>
+    <li>由 Bus/Device/Function 與暫存器 offset 算出 <span class="g">ECAM</span> 位址，也能反推回來。</li>
+    <li>手動跑一遍深度優先列舉，寫出每個 Bridge 的 Primary／Secondary／Subordinate Bus Number。</li>
+    <li>從 <span class="g">BAR</span> 寫入全 1 後的讀回值算出大小與類型（例如 <code>FFFF_C00Ch</code>）。</li>
+    <li>在規格 §7.2.2 找到 Table 7-1，在 §7.5.1 找到 Type 0／Type 1 Header 的欄位圖。</li>
+  </ul>
+  <ul class="en">
+    <li>Say which header type the Root Complex, Root Ports, switch ports (USP/DSP), Endpoints and RCiEPs present in configuration space.</li>
+    <li>Compute an <span class="g">ECAM</span> address from Bus/Device/Function plus a register offset, and decode one back.</li>
+    <li>Run a depth-first enumeration by hand and write down every bridge's Primary / Secondary / Subordinate Bus Number.</li>
+    <li>Compute a <span class="g">BAR</span>'s size and type from the value read back after writing all 1s (e.g. <code>FFFF_C00Ch</code>).</li>
+    <li>Find Table 7-1 in spec §7.2.2 and the Type 0 / Type 1 header diagrams in §7.5.1.</li>
+  </ul>
+</div>
+
+<div class="box tldr">
+  <div class="box-title">💡 <span class="zh">一句話總結</span><span class="en">In one sentence</span></div>
+  <p class="zh">開機時軟體什麼都不知道：它從 Bus 0 開始用 Configuration Read 逐一探測每個 Bus/Device/Function，遇到 Bridge（Type 1）就深度優先地分配 bus 號、往下鑽，回程再修正 Subordinate；接著用 BAR 的「寫全 1、讀回」問出每個 Function 要多少位址空間。</p>
+  <p class="en">At boot, software knows nothing: starting at bus 0 it probes every Bus/Device/Function with configuration reads, hands out bus numbers depth-first whenever it meets a bridge (Type 1 header), fixes up Subordinate on the way back, and then asks each function how much address space it needs with the BAR "write all 1s, read back" trick.</p>
+</div>
+
+<div class="box predict">
+  <div class="box-title">🤔 <span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">一個 Root Complex 有兩個 Root Port。Root Port A 底下接一個 Switch，Switch 有兩個 Downstream Port，各接一個 Endpoint；Root Port B 直接接一個 GPU。軟體從 Bus 0 開始深度優先列舉，先處理 Root Port A。<b>Root Port B 的 Secondary Bus Number 會是多少？Root Port A 的 Subordinate 呢？</b>寫下答案，在第 5 節的互動模型中對照。</p>
+  <p class="en">A Root Complex has two root ports. Root Port A leads to a switch with two downstream ports, each with one endpoint; Root Port B connects straight to a GPU. Software enumerates depth-first from bus 0 and visits Root Port A first. <b>What Secondary Bus Number will Root Port B get? And what is Root Port A's Subordinate Bus Number?</b> Write your answers down and check them with the interactive model in section 5.</p>
+</div>
+
+<!-- ===================================================== 1 -->
+<h2 id="topology"><span class="zh">1. 拓樸的五種角色</span><span class="en">1. Five roles in the topology</span></h2>
+<p class="zh">第 00 章說過，PCIe 是一棵由點對點 Link 組成的樹。規格 §1.3 定義了樹上的角色，而第 7 章 §7.1 說明它們在<b>軟體眼中</b>長什麼樣子。關鍵在於：PCIe 為了相容 PCI 軟體，把每條 Link 都「偽裝」成一條 PCI 匯流排，並用一個 PCI-PCI Bridge 把它接到上一層。</p>
+<p class="en">Chapter 00 showed that PCIe is a tree of point-to-point links. Spec §1.3 defines the roles in that tree, and §7.1 shows what they look like <b>to software</b>. The key idea: to stay compatible with PCI software, PCIe dresses every link up as a PCI bus and connects it to the level above through a PCI-PCI bridge.</p>
+
+<div class="table-wrap"><table>
+<tr><th><span class="zh">角色</span><span class="en">Role</span></th><th><span class="zh">軟體看到的樣子</span><span class="en">What software sees</span></th><th><span class="zh">重點規則</span><span class="en">Key rules</span></th></tr>
+<tr><td><span class="g">Root Complex</span> (RC)</td><td><span class="zh">Bus 0 上的一群 Function（實作相關）</span><span class="en">A set of functions on bus 0 (implementation specific)</span></td><td><span class="zh">樹的根，連接 CPU/記憶體；<b>必須</b>能發出 Configuration Request（§1.3.1）。只有 Host Bridge 會發出 Configuration Request（§7.3.3）。</span><span class="en">The root, connecting CPU/memory; <b>must</b> be able to generate configuration requests (§1.3.1). Only the host bridge originates configuration requests (§7.3.3).</span></td></tr>
+<tr><td><span class="g">Root Port</span></td><td><span class="zh">Type 1 Header（虛擬 PCI-PCI Bridge）</span><span class="en">Type 1 header (virtual PCI-PCI bridge)</span></td><td><span class="zh">每個 Root Port 帶出一個獨立的 Hierarchy Domain；它的 Secondary Bus 就是往下那條 Link。</span><span class="en">Each root port originates its own hierarchy domain; its secondary bus is the link below it.</span></td></tr>
+<tr><td><span class="g">Switch</span></td><td><span class="zh">一個 Upstream Port（USP）Bridge ＋ 一條內部虛擬 bus ＋ 數個 Downstream Port（DSP）Bridge，全是 Type 1</span><span class="en">One upstream-port (USP) bridge + an internal virtual bus + several downstream-port (DSP) bridges, all Type 1</span></td><td><span class="zh">內部 bus 上只能出現 DSP 的 Bridge，不能有 Endpoint（§1.3.3、§7.1）。Switch 不可把一個封包切成多個（§1.3.3）。</span><span class="en">Only DSP bridges may sit on the internal bus; no endpoints (§1.3.3, §7.1). A switch must not split a packet (§1.3.3).</span></td></tr>
+<tr><td><span class="g">Endpoint</span></td><td><span class="zh">Type 0 Header</span><span class="en">Type 0 header</span></td><td><span class="zh">網卡、SSD、GPU。PCI Express Endpoint 不可發出 I/O Request、要能產生 4 GB 以上位址（§1.3.2.2）。另有為相容舊軟體的 Legacy Endpoint。</span><span class="en">NICs, SSDs, GPUs. A PCI Express Endpoint must not generate I/O requests and must generate addresses above 4 GB (§1.3.2.2). Legacy Endpoints exist for old software.</span></td></tr>
+<tr><td><span class="g" data-term="RCiEP">RCiEP</span></td><td><span class="zh">Type 0 Header，位在 Root Complex 內部的 bus 上，與 Root Port 並列</span><span class="en">Type 0 header on a bus inside the RC, as a peer of the root ports</span></td><td><span class="zh">Root Complex Integrated Endpoint：沒有 Link（不得實作 Link 暫存器）、不能單獨熱插拔、不出現在任何 Hierarchy Domain 或 Switch 中（§1.3.2.3）。</span><span class="en">Root Complex Integrated Endpoint: no link (must not implement Link registers), not independently hot-pluggable, never inside a hierarchy domain or a switch (§1.3.2.3).</span></td></tr>
+</table></div>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 800 380" role="img" aria-label="Example PCIe topology with root complex, root ports, RCiEP, switch and endpoints">
+  <rect x="300" y="8" width="200" height="34" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/>
+  <text x="400" y="30" text-anchor="middle" class="txt" font-size="13">CPU + Memory</text>
+  <line x1="400" y1="42" x2="400" y2="62" class="s-muted" stroke-width="2"/>
+  <rect x="20" y="62" width="760" height="112" rx="10" class="acc" stroke-width="2"/>
+  <text x="34" y="82" class="txt" font-size="13" font-weight="700">Root Complex</text>
+  <text x="766" y="82" text-anchor="end" class="txt-muted t-mono" font-size="11">bus 0 (inside the RC)</text>
+  <line x1="60" y1="96" x2="740" y2="96" class="s-acc" stroke-width="2.5"/>
+  <g font-size="11.5" text-anchor="middle">
+    <line x1="110" y1="96" x2="110" y2="112" class="s-acc" stroke-width="2"/>
+    <rect x="50" y="112" width="120" height="48" rx="6" class="fill-panel stroke-line" stroke-width="1.5"/>
+    <text x="110" y="132" class="txt">Host Bridge</text><text x="110" y="150" class="txt-muted t-mono" font-size="10.5">00:00.0 · Type 0</text>
+    <line x1="260" y1="96" x2="260" y2="112" class="s-acc" stroke-width="2"/>
+    <rect x="200" y="112" width="120" height="48" rx="6" class="fill-panel stroke-line" stroke-width="1.5"/>
+    <text x="260" y="132" class="txt">RCiEP</text><text x="260" y="150" class="txt-muted t-mono" font-size="10.5">00:02.0 · Type 0</text>
+    <line x1="460" y1="96" x2="460" y2="112" class="s-acc" stroke-width="2"/>
+    <rect x="395" y="112" width="130" height="48" rx="6" class="sw" stroke-width="1.5"/>
+    <text x="460" y="132" class="txt">Root Port A</text><text x="460" y="150" class="txt-muted t-mono" font-size="10.5">00:1C.0 · Type 1</text>
+    <line x1="660" y1="96" x2="660" y2="112" class="s-acc" stroke-width="2"/>
+    <rect x="595" y="112" width="130" height="48" rx="6" class="sw" stroke-width="1.5"/>
+    <text x="660" y="132" class="txt">Root Port B</text><text x="660" y="150" class="txt-muted t-mono" font-size="10.5">00:1D.0 · Type 1</text>
+  </g>
+  <line x1="460" y1="160" x2="460" y2="206" class="s-phy" stroke-width="5"/>
+  <text x="470" y="190" class="txt-muted" font-size="11">Link = bus 1</text>
+  <line x1="660" y1="160" x2="660" y2="318" class="s-phy" stroke-width="5"/>
+  <text x="670" y="250" class="txt-muted" font-size="11">Link = bus 5</text>
+  <rect x="330" y="206" width="260" height="62" rx="10" class="sw" stroke-width="2"/>
+  <text x="460" y="230" text-anchor="middle" class="txt" font-size="13" font-weight="700">Switch</text>
+  <text x="460" y="250" text-anchor="middle" class="txt-muted" font-size="11">USP 01:00.0 · DSP 02:00.0, 02:01.0</text>
+  <line x1="390" y1="268" x2="390" y2="318" class="s-phy" stroke-width="5"/>
+  <line x1="530" y1="268" x2="530" y2="318" class="s-phy" stroke-width="5"/>
+  <text x="340" y="300" class="txt-muted" font-size="11">bus 3</text>
+  <text x="540" y="300" class="txt-muted" font-size="11">bus 4</text>
+  <g font-size="11.5" text-anchor="middle">
+    <rect x="330" y="318" width="120" height="48" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/>
+    <text x="390" y="338" class="txt">Endpoint (NIC)</text><text x="390" y="356" class="txt-muted t-mono" font-size="10.5">03:00.0 / 03:00.1</text>
+    <rect x="470" y="318" width="120" height="48" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/>
+    <text x="530" y="338" class="txt">Endpoint (SSD)</text><text x="530" y="356" class="txt-muted t-mono" font-size="10.5">04:00.0</text>
+    <rect x="600" y="318" width="120" height="48" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/>
+    <text x="660" y="338" class="txt">Endpoint (GPU)</text><text x="660" y="356" class="txt-muted t-mono" font-size="10.5">05:00.0</text>
+  </g>
+  <text x="30" y="222" class="txt-muted" font-size="11">↑ Upstream: toward the RC</text>
+  <text x="30" y="240" class="txt-muted" font-size="11">↓ Downstream: toward endpoints</text>
+  <text x="30" y="290" class="txt-muted" font-size="11">RCiEP: no link, a peer</text>
+  <text x="30" y="306" class="txt-muted" font-size="11">of the root ports on bus 0</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 1-1　本章的範例系統（對照規格 Figure 1-2）。紫色＝Type 1 Bridge，橘色粗線＝Link；每條 Link 在軟體眼中都是一條 bus。這也是第 5 節互動模型使用的拓樸。</span><span class="en">Figure 1-1. The example system used throughout this chapter (compare spec Figure 1-2). Purple = Type 1 bridge; thick orange = link. To software every link is a bus. The interactive model in section 5 uses this topology.</span></figcaption>
+</figure>
+
+<h3><span class="zh">Switch：一顆晶片，軟體看到好幾個 Bridge</span><span class="en">The switch: one chip, several bridges to software</span></h3>
+<p class="zh">規格 §1.3.3 把 Switch 定義為「多個虛擬 PCI-to-PCI Bridge 的邏輯組合」（Figure 1-3）。Upstream Port 是一個 Bridge，它的 Secondary Bus 代表 Switch 的<b>內部路由邏輯</b>；每個 Downstream Port 又是一個 Bridge，從內部 bus 橋接到各自的 Link（§7.1、Figure 7-2）。所以一顆 3 埠的 Switch 會占掉 <b>2 + 1 = 3 種 bus 號</b>的位置：上游 Link（USP 所在）、內部 bus、以及每個 DSP 往下的 Link。</p>
+<p class="en">Spec §1.3.3 defines a switch as "a logical assembly of multiple virtual PCI-to-PCI Bridge devices" (Figure 1-3). The upstream port is one bridge whose secondary bus represents the switch's <b>internal routing logic</b>; each downstream port is another bridge from that internal bus to its own link (§7.1, Figure 7-2). So a 3-port switch involves several bus numbers: the upstream link (where the USP sits), the internal bus, and one link below each DSP.</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 250" role="img" aria-label="Physical vs software view of a switch">
+  <text x="170" y="20" text-anchor="middle" class="txt" font-weight="700" font-size="14">Physical view</text>
+  <rect x="70" y="80" width="200" height="90" rx="12" class="sw" stroke-width="2"/>
+  <text x="170" y="130" text-anchor="middle" class="txt" font-size="14" font-weight="700">Switch chip</text>
+  <line x1="170" y1="35" x2="170" y2="80" class="s-phy" stroke-width="5"/><text x="180" y="60" class="txt-muted" font-size="11">upstream link</text>
+  <line x1="120" y1="170" x2="100" y2="225" class="s-phy" stroke-width="5"/>
+  <line x1="220" y1="170" x2="240" y2="225" class="s-phy" stroke-width="5"/>
+  <text x="170" y="215" text-anchor="middle" class="txt-muted" font-size="11">downstream links</text>
+  <line x1="390" y1="15" x2="390" y2="240" class="stroke-line" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <text x="590" y="20" text-anchor="middle" class="txt" font-weight="700" font-size="14">Software (configuration) view</text>
+  <line x1="590" y1="30" x2="590" y2="50" class="s-phy" stroke-width="4"/>
+  <text x="600" y="44" class="txt-muted t-mono" font-size="11">bus N (upstream link)</text>
+  <rect x="520" y="50" width="140" height="44" rx="6" class="sw" stroke-width="1.8"/>
+  <text x="590" y="69" text-anchor="middle" class="txt" font-size="12">USP: PCI-PCI Bridge</text>
+  <text x="590" y="85" text-anchor="middle" class="txt-muted t-mono" font-size="10.5">Type 1 · N:00.0</text>
+  <line x1="590" y1="94" x2="590" y2="118" class="s-sw" stroke-width="2"/>
+  <line x1="450" y1="118" x2="730" y2="118" class="s-sw" stroke-width="3" stroke-dasharray="7 4"/>
+  <text x="740" y="122" class="txt-muted t-mono" font-size="11">bus N+1</text>
+  <text x="450" y="110" class="txt-muted" font-size="10.5">internal virtual bus</text>
+  <line x1="510" y1="118" x2="510" y2="140" class="s-sw" stroke-width="2"/>
+  <line x1="670" y1="118" x2="670" y2="140" class="s-sw" stroke-width="2"/>
+  <rect x="440" y="140" width="140" height="44" rx="6" class="sw" stroke-width="1.8"/>
+  <text x="510" y="159" text-anchor="middle" class="txt" font-size="12">DSP: PCI-PCI Bridge</text>
+  <text x="510" y="175" text-anchor="middle" class="txt-muted t-mono" font-size="10.5">Type 1 · (N+1):00.0</text>
+  <rect x="600" y="140" width="140" height="44" rx="6" class="sw" stroke-width="1.8"/>
+  <text x="670" y="159" text-anchor="middle" class="txt" font-size="12">DSP: PCI-PCI Bridge</text>
+  <text x="670" y="175" text-anchor="middle" class="txt-muted t-mono" font-size="10.5">Type 1 · (N+1):01.0</text>
+  <line x1="510" y1="184" x2="510" y2="222" class="s-phy" stroke-width="4"/>
+  <line x1="670" y1="184" x2="670" y2="222" class="s-phy" stroke-width="4"/>
+  <text x="510" y="238" text-anchor="middle" class="txt-muted t-mono" font-size="11">bus N+2</text>
+  <text x="670" y="238" text-anchor="middle" class="txt-muted t-mono" font-size="11">bus N+3 …</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 1-2　同一顆 Switch 的兩種看法（對照規格 Figure 1-3、7-2）。每個 Port 都有自己的 BDF 與 Type 1 Header；Endpoint 不能直接掛在內部 bus 上。</span><span class="en">Figure 1-2. Two views of the same switch (compare spec Figures 1-3 and 7-2). Every port has its own BDF and Type 1 header; endpoints may not sit on the internal bus.</span></figcaption>
+</figure>
+
+<!-- ===================================================== 2 -->
+<h2 id="bdf"><span class="zh">2. BDF 與 Configuration Space</span><span class="en">2. BDF and configuration space</span></h2>
+<p class="zh">每個 <span class="g">Function</span>（可被軟體獨立設定的單位）都有一個 16-bit 的身分證，稱為 Routing ID，也就是大家說的 <span class="g">BDF</span>：</p>
+<p class="en">Every <span class="g">Function</span> (the unit software configures independently) has a 16-bit identity called its Routing ID, better known as its <span class="g">BDF</span>:</p>
+<ul class="zh">
+  <li><b>Bus Number</b>：8 bits（0–255）。由軟體在列舉時分配，不是硬體寫死的。</li>
+  <li><b>Device Number</b>：5 bits（0–31）。</li>
+  <li><b>Function Number</b>：3 bits（0–7）。一個 Device 最多 8 個 Function；Function 0 一定要存在。</li>
+</ul>
+<ul class="en">
+  <li><b>Bus Number</b>: 8 bits (0–255). Assigned by software during enumeration, not hard-wired.</li>
+  <li><b>Device Number</b>: 5 bits (0–31).</li>
+  <li><b>Function Number</b>: 3 bits (0–7). A device has up to 8 functions; function 0 must exist.</li>
+</ul>
+<p class="zh">Linux 的寫法 <code>03:00.1</code> 就是 Bus 03h、Device 00h、Function 1。Endpoint 怎麼知道自己的 bus 號？它會從收到的每一個 <b>Type 0 Configuration Write</b> 中擷取（capture）Bus 與 Device Number，之後填進自己發出的 Requester ID／Completer ID（§2.2.9.1、§2.2.6.2）。</p>
+<p class="en">Linux writes <code>03:00.1</code> for bus 03h, device 00h, function 1. How does an endpoint learn its bus number? It <b>captures</b> the Bus and Device Numbers from every <b>Type 0 Configuration Write</b> it completes, and uses them in the Requester/Completer IDs it sends (§2.2.9.1, §2.2.6.2).</p>
+<div class="box note">
+  <div class="box-title">📌 <span class="zh">為什麼 Link 下面幾乎都是 Device 0？</span><span class="en">Why is almost everything below a link Device 0?</span></div>
+  <p class="zh">一條 Link 只有一個對端，所以 §7.3.1 規定：Root Port 或 Switch Downstream Port 只把 <b>Device 0</b> 的 Configuration Request 交給對面的裝置，Device 1–31 一律回 <span class="g">UR</span>。這浪費了 5 個 bit，因此有了 <span class="g">ARI</span>（§6.13）：在開啟 ARI Forwarding 的 Port 下方，Device 欄位被併入 Function，變成 <b>8-bit Function Number</b>，一個裝置可有 256 個 Function（SR-IOV 的 VF 很需要，第 09 章再談）。</p>
+  <p class="en">A link has only one partner, so §7.3.1 says a root port or switch downstream port passes configuration requests for <b>Device 0</b> only; devices 1–31 get <span class="g">UR</span>. That wastes 5 bits, hence <span class="g">ARI</span> (§6.13): below a port with ARI Forwarding enabled, the Device field is merged into the Function field to form an <b>8-bit Function Number</b>, allowing 256 functions per device (vital for SR-IOV VFs, Chapter 09).</p>
+</div>
+
+<h3><span class="zh">256 bytes 還是 4 KB？</span><span class="en">256 bytes or 4 KB?</span></h3>
+<p class="zh">傳統 PCI 每個 Function 只有 256 bytes 的設定空間。PCIe 把它擴充到 <b>4096 bytes</b>（§7.2）：前 256 bytes 是與 PCI 完全相容的區域（Header ＋ PCI Capability），<code>100h–FFFh</code> 是 PCIe Extended Configuration Space，放 AER、SR-IOV、IDE 等 Extended Capability。前 256 bytes 可以用 PCI 相容機制或 ECAM 存取，<b>Extended 區域只能用 ECAM</b>。</p>
+<p class="en">Conventional PCI gave each function 256 bytes of configuration space. PCIe extends it to <b>4096 bytes</b> (§7.2): the first 256 bytes are the PCI-compatible region (header + PCI capabilities), and <code>100h–FFFh</code> is the PCI Express Extended Configuration Space holding extended capabilities such as AER, SR-IOV and IDE. The first 256 bytes are reachable through either the PCI-compatible mechanism or ECAM; <b>the extended region only through ECAM</b>.</p>
+
+<!-- ===================================================== 3 -->
+<h2 id="ecam"><span class="zh">3. ECAM：把設定空間映射成記憶體</span><span class="en">3. ECAM: configuration space as memory</span></h2>
+<p class="zh">CPU 要怎麼讀「03:00.1 的 offset 100h」？PCIe 定義了兩種方法（§7.2）：PCI 相容機制（在 x86 上就是 I/O port <code>CF8h/CFCh</code>，定義在 PCI 規格中，只能碰到前 256 bytes），以及 <span class="g">ECAM</span>（Enhanced Configuration Access Mechanism，§7.2.2）。ECAM 把<b>每個 Function 的 4 KB 設定空間</b>排成一大塊連續的記憶體位址，位址本身就編碼了 BDF 與 offset。Root Complex 看到這段位址的 Load/Store，就把它轉成 Configuration Request TLP。</p>
+<p class="en">How does a CPU read "offset 100h of 03:00.1"? PCIe defines two ways (§7.2): the PCI-compatible mechanism (on x86, I/O ports <code>CF8h/CFCh</code>, defined by the PCI spec, reaching only the first 256 bytes), and <span class="g">ECAM</span> (Enhanced Configuration Access Mechanism, §7.2.2). ECAM lays out <b>each function's 4 KB of configuration space</b> as one big contiguous memory range where the address itself encodes the BDF and the offset. The Root Complex turns loads/stores in that range into configuration request TLPs.</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 250" role="img" aria-label="ECAM address mapping and BDF fields">
+  <text x="390" y="20" text-anchor="middle" class="txt" font-weight="700" font-size="14">ECAM memory address (§7.2.2, Table 7-1, with n = 8)</text>
+  <g font-size="12" text-anchor="middle">
+    <rect x="20" y="34" width="150" height="44" class="fill-soft stroke-line" stroke-width="1.5"/><text x="95" y="61" class="txt">ECAM base</text>
+    <rect x="170" y="34" width="150" height="44" class="acc" stroke-width="1.5"/><text x="245" y="61" class="txt">Bus [7:0]</text>
+    <rect x="320" y="34" width="110" height="44" class="sw" stroke-width="1.5"/><text x="375" y="61" class="txt">Device [4:0]</text>
+    <rect x="430" y="34" width="90" height="44" class="tl" stroke-width="1.5"/><text x="475" y="61" class="txt">Func [2:0]</text>
+    <rect x="520" y="34" width="90" height="44" class="dll" stroke-width="1.5"/><text x="565" y="55" class="txt" font-size="11">Ext. Reg</text><text x="565" y="70" class="txt" font-size="11">[3:0]</text>
+    <rect x="610" y="34" width="100" height="44" class="phy" stroke-width="1.5"/><text x="660" y="55" class="txt" font-size="11">Register</text><text x="660" y="70" class="txt" font-size="11">Number [5:0]</text>
+    <rect x="710" y="34" width="50" height="44" class="fill-soft stroke-line" stroke-width="1.5"/><text x="735" y="61" class="txt" font-size="11">BE</text>
+  </g>
+  <g font-size="11" text-anchor="middle" class="t-mono">
+    <text x="95" y="94" class="txt-muted">A[63:28]</text><text x="245" y="94" class="txt-muted">A[27:20]</text><text x="375" y="94" class="txt-muted">A[19:15]</text>
+    <text x="475" y="94" class="txt-muted">A[14:12]</text><text x="565" y="94" class="txt-muted">A[11:8]</text><text x="660" y="94" class="txt-muted">A[7:2]</text><text x="735" y="94" class="txt-muted">A[1:0]</text>
+  </g>
+  <path d="M520 104 h190" class="s-muted" stroke-width="1.5" fill="none"/>
+  <text x="615" y="118" text-anchor="middle" class="txt-muted" font-size="11">12-bit offset 000h–FFFh (4 KB per function)</text>
+  <path d="M320 104 h200" class="s-muted" stroke-width="1.5" fill="none"/>
+  <text x="420" y="118" text-anchor="middle" class="txt-muted" font-size="11">ARI: A[19:12] = 8-bit Function</text>
+  <text x="390" y="154" text-anchor="middle" class="txt" font-weight="700" font-size="14">Routing ID (Requester / Completer ID), 16 bits</text>
+  <g font-size="12" text-anchor="middle">
+    <rect x="170" y="166" width="200" height="36" class="acc" stroke-width="1.5"/><text x="270" y="189" class="txt">Bus Number [15:8]</text>
+    <rect x="370" y="166" width="125" height="36" class="sw" stroke-width="1.5"/><text x="432" y="189" class="txt">Device [7:3]</text>
+    <rect x="495" y="166" width="115" height="36" class="tl" stroke-width="1.5"/><text x="552" y="189" class="txt">Function [2:0]</text>
+    <rect x="170" y="208" width="200" height="30" class="acc" stroke-width="1.5"/><text x="270" y="228" class="txt">Bus Number [15:8]</text>
+    <rect x="370" y="208" width="240" height="30" class="tl" stroke-width="1.5"/><text x="490" y="228" class="txt">ARI Function Number [7:0]</text>
+  </g>
+  <text x="160" y="189" text-anchor="end" class="txt-muted" font-size="11">non-ARI</text>
+  <text x="160" y="228" text-anchor="end" class="txt-muted" font-size="11">ARI</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 1-3　ECAM 位址的各欄位，與 16-bit Routing ID 的兩種解讀。Bus 欄位可只用 n 個位址位元（1 ≤ n ≤ 8），此時 ECAM 區域大小為 2<sup>n+20</sup> bytes 並以此對齊。</span><span class="en">Figure 1-3. ECAM address fields, and the two interpretations of the 16-bit Routing ID. A host bridge may map only n address bits to the bus field (1 ≤ n ≤ 8); the ECAM window is then 2<sup>n+20</sup> bytes and aligned to that size.</span></figcaption>
+</figure>
+
+<p class="zh">換成公式：<code>address = base + (Bus &lt;&lt; 20) + (Device &lt;&lt; 15) + (Function &lt;&lt; 12) + offset</code>。n = 8 時 256 個 bus × 32 × 8 × 4 KB = <b>256 MB</b>。規格建議支援 4 GB 以上記憶體的系統使用 n = 8。基底位址與大小由 Host Bridge 與韌體決定，再以實作相關的方式告訴 OS（例如 ACPI 的 MCFG 表）。</p>
+<p class="en">As a formula: <code>address = base + (Bus &lt;&lt; 20) + (Device &lt;&lt; 15) + (Function &lt;&lt; 12) + offset</code>. With n = 8: 256 buses × 32 × 8 × 4 KB = <b>256 MB</b>. The spec encourages n = 8 for systems with more than 4 GB of memory. The base and size are chosen by the host bridge and firmware and reported to the OS in an implementation-specific way (on PCs, the ACPI MCFG table).</p>
+
+<div class="widget" id="ecam-widget">
+  <div class="w-head">🧮 <span class="zh">ECAM 位址計算機</span><span class="en">ECAM address calculator</span><span class="hint"><span class="zh">改任一欄，另一邊即時更新</span><span class="en">edit either side; the other updates</span></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <label>ECAM base <input id="ec-base" size="12" value="E0000000" class="mono"></label>
+      <label>n <select id="ec-n"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option selected>8</option></select></label>
+      <label><input type="checkbox" id="ec-ari"> ARI</label>
+    </div>
+    <div class="w-controls">
+      <label>Bus <input id="ec-bus" size="3" value="03" class="mono"></label>
+      <label id="ec-dev-l">Dev <input id="ec-dev" size="3" value="00" class="mono"></label>
+      <label>Fn <input id="ec-fn" size="3" value="1" class="mono"></label>
+      <label>Offset <input id="ec-off" size="4" value="100" class="mono"></label>
+      <span class="hint">(hex)</span>
+      <span style="margin-left:auto">⇄</span>
+      <label><span class="zh">位址</span><span class="en">Address</span> <input id="ec-addr" size="12" class="mono"></label>
+    </div>
+    <div id="ec-bar" style="display:flex; gap:2px; font-family:var(--mono); font-size:.8rem; margin:6px 0 8px; flex-wrap:wrap"></div>
+    <div class="w-log" id="ec-out"></div>
+  </div>
+</div>
+
+<!-- ===================================================== 4 -->
+<h2 id="headers"><span class="zh">4. Type 0 與 Type 1 Header</span><span class="en">4. Type 0 and Type 1 headers</span></h2>
+<p class="zh">每個 Function 設定空間的前 64 bytes（<code>00h–3Fh</code>）是固定格式的 Header。前 16 bytes 與 <code>34h</code>、<code>3Ch</code> 等欄位兩種 Header 共用（§7.5.1.1，Figure 7-4）；<code>10h</code> 起的「第二部分」依 <span class="g">Header Type</span> 而不同：Endpoint 用 <b>Type 0</b>，Root Port 與 Switch Port 用 <b>Type 1</b>（Bridge）。</p>
+<p class="en">The first 64 bytes (<code>00h–3Fh</code>) of every function's configuration space are a fixed-format header. The first 16 bytes plus fields like <code>34h</code> and <code>3Ch</code> are common to both kinds (§7.5.1.1, Figure 7-4); the "second part" from <code>10h</code> depends on the <span class="g">Header Type</span>: endpoints use <b>Type 0</b>, root ports and switch ports use <b>Type 1</b> (bridge).</p>
+
+<figure>
+<div class="fig">
+<!--HDRMAP-->
+</div>
+<figcaption><span class="zh">圖 1-4　Type 0（左，對照 Figure 7-10）與 Type 1（右，對照 Figure 7-14）Header。注意 Type 1 在 <code>18h</code> 的三個 Bus Number 與 <code>20h–2Ch</code> 的轉送視窗；Type 0 有 6 個 BAR，Type 1 只有 2 個。</span><span class="en">Figure 1-4. Type 0 (left, cf. Figure 7-10) and Type 1 (right, cf. Figure 7-14) headers. Note Type 1's three bus numbers at <code>18h</code> and its forwarding windows at <code>20h–2Ch</code>. Type 0 has six BARs; Type 1 only two.</span></figcaption>
+</figure>
+
+<div class="table-wrap"><table>
+<tr><th><span class="zh">欄位（offset）</span><span class="en">Field (offset)</span></th><th><span class="zh">意義</span><span class="en">Meaning</span></th></tr>
+<tr><td>Vendor ID (00h), Device ID (02h)</td><td><span class="zh">製造商（由 PCI-SIG 分配）與產品編號。Vendor ID 讀到 <code>FFFFh</code> 代表「這裡沒有 Function」（§7.5.1.1.1）。驅動程式靠 Vendor/Device/Revision ID 綁定。</span><span class="en">Manufacturer (allocated by PCI-SIG) and product. A Vendor ID of <code>FFFFh</code> means "no function here" (§7.5.1.1.1). Drivers bind by Vendor/Device/Revision ID.</span></td></tr>
+<tr><td>Command (04h)</td><td><span class="zh">bit 0 I/O Space Enable、bit 1 Memory Space Enable、bit 2 Bus Master Enable（允許此 Function 主動發出 Memory/IO Request，DMA 必須打開）、bit 10 Interrupt Disable。</span><span class="en">bit 0 I/O Space Enable, bit 1 Memory Space Enable, bit 2 Bus Master Enable (lets the function issue memory/IO requests itself; needed for DMA), bit 10 Interrupt Disable.</span></td></tr>
+<tr><td>Status (06h)</td><td><span class="zh">bit 4 Capabilities List：PCIe Function 必須硬接為 1（因為一定有 PCI Express Capability）。其他多為錯誤狀態位元（RW1C）。</span><span class="en">bit 4 Capabilities List: hard-wired to 1 in every PCIe function (it must have a PCI Express Capability). Most other bits are RW1C error status.</span></td></tr>
+<tr><td>Class Code (09h–0Bh)</td><td><span class="zh">24 bits：Base Class、Sub-Class、Programming Interface，讓通用驅動（如 NVMe、xHCI）不用認得 Vendor ID 也能接手。</span><span class="en">24 bits: base class, sub-class, programming interface. Lets class drivers (NVMe, xHCI…) claim a function without knowing its Vendor ID.</span></td></tr>
+<tr><td>Header Type (0Eh)</td><td><span class="zh">bits 6:0 Header Layout：<code>00h</code> = Type 0、<code>01h</code> = Type 1；bit 7 Multi-Function Device：為 0 時軟體<b>不可</b>探測 Function 1–7（除非 ARI/SR-IOV 另有指示）。</span><span class="en">bits 6:0 Header Layout: <code>00h</code> = Type 0, <code>01h</code> = Type 1; bit 7 Multi-Function Device: when 0, software <b>must not</b> probe functions 1–7 (unless ARI/SR-IOV says otherwise).</span></td></tr>
+<tr><td>Capabilities Pointer (34h)</td><td><span class="zh">指向 PCI Capability 鏈結串列的第一項；PCIe Function 必須非零，低 2 bits 要遮掉（§7.5.1.1.11）。</span><span class="en">Points to the first entry in the PCI capability linked list; must be non-zero in PCIe functions; mask the low 2 bits (§7.5.1.1.11).</span></td></tr>
+<tr><td><span class="zh">BAR0–5（10h–24h，Type 0）</span><span class="en">BAR0–5 (10h–24h, Type 0)</span></td><td><span class="zh">向軟體要求 Memory 或 I/O 位址空間，第 6 節詳談。Type 1 只有 BAR0–1（10h–14h）。</span><span class="en">Request memory or I/O address space; see section 6. Type 1 has only BAR0–1 (10h–14h).</span></td></tr>
+<tr><td>Primary / Secondary / Subordinate Bus Number (18h / 19h / 1Ah)</td><td><span class="zh">Bridge 上游那條 bus、下游直接相連的那條 bus、以及下游最大的 bus 號。<b>[Secondary, Subordinate]</b> 就是這個 Bridge 負責的 bus 範圍，ID 路由全靠它（§7.5.1.3.2–7.5.1.3.4）。預設值皆為 00h。</span><span class="en">The bus above the bridge, the bus directly below it, and the highest-numbered bus anywhere below it. <b>[Secondary, Subordinate]</b> is the bus range the bridge owns; ID routing depends on it (§7.5.1.3.2–7.5.1.3.4). All default to 00h.</span></td></tr>
+<tr><td>Memory Base / Limit (20h / 22h)</td><td><span class="zh">32-bit 記憶體轉送視窗，上 12 bits 對應 Address[31:20]，所以以 <b>1 MB</b> 為單位、1 MB 對齊。Limit &lt; Base 代表下游沒有記憶體空間（§7.5.1.3.8）。</span><span class="en">32-bit memory forwarding window; the upper 12 bits map to Address[31:20], so it has <b>1 MB</b> granularity and alignment. Limit &lt; Base means no memory space downstream (§7.5.1.3.8).</span></td></tr>
+<tr><td>64-bit Memory Base / Limit (24h / 26h) + Upper 32 Bits (28h / 2Ch)</td><td><span class="zh">第二個（可 64-bit 的）記憶體視窗。<b>在 Base 5.0 及更早的規格中叫 Prefetchable Memory Base/Limit</b>；6.4 已改名（§7.5.1.3.9–7.5.1.3.10）。讀舊文件、Linux 原始碼時會看到舊名稱。</span><span class="en">A second (64-bit capable) memory window. <b>Base 5.0 and earlier called it Prefetchable Memory Base/Limit</b>; 6.4 renamed it (§7.5.1.3.9–7.5.1.3.10). Older documents and Linux sources still use the old name.</span></td></tr>
+</table></div>
+
+<!-- ===================================================== 5 -->
+<h2 id="enum"><span class="zh">5. 深度優先列舉</span><span class="en">5. Depth-first enumeration</span></h2>
+<p class="zh">規格沒有規定列舉程式怎麼寫，但所有 BIOS/UEFI 與 OS 都用同一套源自 PCI 的深度優先演算法（下面的 Subordinate 先設 FFh 再回填是常見做法，不是規格條文）：</p>
+<p class="en">The spec does not mandate an enumeration program, but BIOS/UEFI and operating systems all use the same depth-first algorithm inherited from PCI (setting Subordinate to FFh first and fixing it on the way back is common practice, not spec text):</p>
+<pre><code>scan(bus):
+  for dev in 0..31:
+    for fn in 0..7:                        # only fn 0 unless Header Type bit 7 = 1
+      vid = CfgRd(bus, dev, fn, 00h)
+      if vid == FFFFh: continue            # no function (UR → all 1s)
+      if HeaderType(bus,dev,fn) == Type 1: # a bridge: root port / switch port
+        P = bus; S = ++last_bus; Sub = FFh # program 18h/19h/1Ah
+        scan(S)                            # dive in (depth first)
+        Sub = last_bus                     # fix up on the way back
+scan(0)</code></pre>
+
+<h3><span class="zh">Type 1 → Type 0：設定請求怎麼走到目的地</span><span class="en">Type 1 → Type 0: how a configuration request reaches its target</span></h3>
+<p class="zh">Configuration Request 用 ID 路由，而且分兩種：<b>Type 0</b>（給「這條 bus 上」的 Function）與 <b>Type 1</b>（還要再往下轉送）。§7.3.3 規定每個 Bridge 收到 Type 1 請求時依序檢查目標 Bus Number：</p>
+<p class="en">Configuration requests are ID-routed and come in two kinds: <b>Type 0</b> (for a function on "this" bus) and <b>Type 1</b> (still to be forwarded). §7.3.3 says each bridge checks the target bus number of a Type 1 request in order:</p>
+<ol class="zh">
+  <li>等於自己的 <b>Secondary</b>（且 Device Number 符合）→ 把 Type 欄位改成 Type 0，送給下游，其他欄位不變。</li>
+  <li>落在 <b>(Secondary, Subordinate]</b> 範圍內 → 原封不動以 Type 1 往下送。</li>
+  <li>都不是 → 依 Unsupported Request 規則處理。</li>
+</ol>
+<ol class="en">
+  <li>Equal to its <b>Secondary</b> (and the device number matches) → change the Type field to Type 0 and forward downstream; nothing else changes.</li>
+  <li>Inside the range <b>(Secondary, Subordinate]</b> → forward unchanged as Type 1.</li>
+  <li>Otherwise → handle as an Unsupported Request.</li>
+</ol>
+<p class="zh">Configuration Request 只能從 Host Bridge 往下發，不能往上、也不能 peer-to-peer（§7.3.3）。這也是為什麼列舉時要先把 Subordinate 暫設成 FFh：否則 Bridge 還不知道下面有哪些 bus，深處的 Type 1 請求會被當成 UR。</p>
+<p class="en">Configuration requests only flow downstream from the host bridge — never upstream or peer-to-peer (§7.3.3). That is why enumeration temporarily sets Subordinate to FFh: otherwise the bridge would not yet know which buses lie below it and would treat deeper Type 1 requests as UR.</p>
+
+<h3><span class="zh">「沒有裝置」與「還沒準備好」</span><span class="en">"No device" versus "not ready yet"</span></h3>
+<ul class="zh">
+  <li><b>沒有 Function</b>：請求被以 UR 結束。很多設定軟體依賴讀到全 1，所以 Root Complex 必須把 UR 的 Configuration Read 合成為全 1 的讀值（§2.3.2 實作註記 "Read Data Values with UR Completion Status"），軟體因此看到 Vendor ID = <code>FFFFh</code>。</li>
+  <li><b>還沒準備好</b>：裝置剛重置、仍在自我初始化時，可以回 Completion Status <b><span class="g" data-term="RRS">RRS</span>（Request Retry Status）</b>（§2.3.1、§6.6）。舊版規格稱為 CRS（Configuration Request Retry Status），6.x 改名為 RRS。Root Complex 通常會自動重送；若軟體開啟了 Root Control 暫存器中的 <b>Configuration RRS Software Visibility</b>，對 Vendor ID 的讀取會得到特殊值 <code>0001h</code>，讓軟體知道「它在，但還沒好」，可以先去做別的事（§2.3.2）。</li>
+  <li><b>要等多久</b>：Conventional Reset 後，若無法確定裝置支援 DRS，對 5.0 GT/s 以下的 Port 至少等 100 ms 才能送 Configuration Request；超過 5.0 GT/s 的則在 Link Training 完成後等 100 ms。系統至少要給裝置 1.0 s 才能判定它壞掉（§6.6.1）。</li>
+</ul>
+<ul class="en">
+  <li><b>No function</b>: the request ends with UR. Much configuration software relies on reading all 1s, so the Root Complex must synthesize all 1s for a Configuration Read completed with UR (§2.3.2 implementation note "Read Data Values with UR Completion Status"). Software therefore sees Vendor ID = <code>FFFFh</code>.</li>
+  <li><b>Not ready yet</b>: a device that is still self-initializing after reset may return Completion Status <b><span class="g" data-term="RRS">RRS</span> (Request Retry Status)</b> (§2.3.1, §6.6). Older revisions called it CRS (Configuration Request Retry Status); 6.x renamed it RRS. The Root Complex normally re-issues the request; if software has enabled <b>Configuration RRS Software Visibility</b> in the Root Control register, a read of the Vendor ID returns the special value <code>0001h</code>, telling software "it's there but not ready" so it can do other work meanwhile (§2.3.2).</li>
+  <li><b>How long to wait</b>: after a Conventional Reset, when software cannot tell that DRS is supported, it waits at least 100 ms before sending configuration requests below a port of 5.0 GT/s or less; above 5.0 GT/s, 100 ms after link training completes. The system must allow at least 1.0 s before declaring a device broken (§6.6.1).</li>
+</ul>
+
+<p class="zh">現在親手跑一次。在標有 🤔 的步驟，先輸入你預測的 Subordinate 再按「檢查」。</p>
+<p class="en">Now run it yourself. At the steps marked 🤔, type your predicted Subordinate before pressing "Check".</p>
+
+<div class="widget" id="enum-widget">
+  <div class="w-head">🌳 <span class="zh">列舉沙盒</span><span class="en">Enumeration sandbox</span><span class="hint" id="en-step"></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <button class="btn" id="en-prev">◀ <span class="zh">上一步</span><span class="en">Prev</span></button>
+      <button class="btn primary" id="en-next"><span class="zh">下一步</span><span class="en">Next</span> ▶</button>
+      <button class="btn" id="en-reset">↺</button>
+      <span class="hint" style="margin-left:auto" id="en-nb"></span>
+    </div>
+    <svg viewBox="0 0 840 440" id="en-svg" role="img" aria-label="Enumeration sandbox topology"></svg>
+    <div style="display:grid; grid-template-columns: 1.2fr 1fr; gap:12px; margin-top:8px" class="en-grid">
+      <div><div id="en-text" style="min-height:110px"></div><div id="en-ask"></div></div>
+      <div class="w-log" id="en-log" style="max-height:none"></div>
+    </div>
+  </div>
+</div>
+
+<div class="box ok">
+  <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
+  <p class="zh">Root Port B 的 Secondary 是 <b>5</b>，不是 2：深度優先代表 Root Port A 的整棵子樹（bus 1 上游 Link、bus 2 Switch 內部 bus、bus 3 與 bus 4 兩條下游 Link）會先用掉 1–4。Root Port A 的 Subordinate 因此是 <b>4</b>，它負責的範圍 [1, 4] 恰好涵蓋整個 Switch。</p>
+  <p class="en">Root Port B's Secondary is <b>5</b>, not 2: depth-first means Root Port A's whole subtree (bus 1 upstream link, bus 2 internal switch bus, buses 3 and 4 downstream links) uses up 1–4 first. Root Port A's Subordinate is therefore <b>4</b>, and its range [1, 4] covers the entire switch.</p>
+</div>
+
+<!-- ===================================================== 6 -->
+<h2 id="bar"><span class="zh">6. BAR：問出裝置要多少位址空間</span><span class="en">6. BARs: asking how much address space a device needs</span></h2>
+<p class="zh">bus 號排好之後，軟體還要替每個 Function 分配 <span class="g">MMIO</span> 位址。但它怎麼知道網卡要 16 KB、GPU 要 16 GB？答案是 <span class="g">BAR</span>（Base Address Register）的巧妙設計（§7.5.1.2.1）：</p>
+<p class="en">With bus numbers in place, software must give each function its <span class="g">MMIO</span> addresses. How does it know the NIC wants 16 KB and the GPU 16 GB? Through the clever design of the <span class="g">BAR</span> (Base Address Register, §7.5.1.2.1):</p>
+<ul class="zh">
+  <li><b>bit 0</b>：0 = Memory BAR，1 = I/O BAR（唯讀）。</li>
+  <li><b>bits 2:1</b>（Memory BAR）：<code>00b</code> = 32-bit，可映射到 4 GB 以下任意位置；<code>10b</code> = 64-bit，<b>佔用兩個連續 BAR</b>（下一個 BAR 存位址的高 32 bits）；<code>01b</code>、<code>11b</code> 保留（Table 7-9）。</li>
+  <li><b>bit 3</b>：傳統上叫 Prefetchable。<b>Base 6.4 已把它的舊定義廢棄（deprecated），bit 3 為 undefined</b>；但為了相容舊軟體，強烈建議 64-bit Memory BAR 把它設為 1、32-bit 的設為 0。bits 3:0 都是唯讀。</li>
+  <li><b>高位址位元</b>：裝置只實作「夠用」的可寫位元，低位址位元硬接為 0。所以要 1 MB 的 32-bit BAR 只會實作上面 12 個 bit。</li>
+</ul>
+<ul class="en">
+  <li><b>bit 0</b>: 0 = memory BAR, 1 = I/O BAR (read-only).</li>
+  <li><b>bits 2:1</b> (memory BAR): <code>00b</code> = 32-bit, mappable anywhere below 4 GB; <code>10b</code> = 64-bit, <b>using two consecutive BAR slots</b> (the next one holds address bits 63:32); <code>01b</code> and <code>11b</code> are reserved (Table 7-9).</li>
+  <li><b>bit 3</b>: traditionally "Prefetchable". <b>Base 6.4 deprecates the historical definition; bit 3 is undefined</b>, but for legacy software it is strongly recommended to be 1 for 64-bit memory BARs and 0 for 32-bit ones. Bits 3:0 are read-only.</li>
+  <li><b>Upper address bits</b>: a function implements only as many writable bits as it needs and hard-wires the low address bits to 0. A 32-bit BAR wanting 1 MB implements just the top 12 bits.</li>
+</ul>
+<p class="zh">於是 sizing 程序變得很簡單：<b>寫入全 1 → 讀回 → 遮掉低位類型位元（Memory 遮 4 bits、I/O 遮 2 bits）→ 取反 → 加 1</b>。讀回 <code>FFFF_C00Ch</code>：bit 0 = 0（Memory）、bits 2:1 = <code>10b</code>（64-bit）、bit 3 = 1；遮掉得 <code>FFFF_C000h</code>，若高 32 bits 讀回 <code>FFFF_FFFFh</code>，則 <code>~FFFF_FFFF_FFFF_C000h + 1 = 4000h</code> = <b>16 KB</b>。所有 BAR 大小都是 2 的冪次且自然對齊；Memory BAR 最小 128 bytes。實務上軟體在 sizing 前會先關掉 Command 暫存器的 Memory/I/O Space Enable，避免暫時的全 1 位址被誤解碼。</p>
+<p class="en">So sizing is simple: <b>write all 1s → read back → mask the low type bits (4 for memory, 2 for I/O) → invert → add 1</b>. Read-back <code>FFFF_C00Ch</code>: bit 0 = 0 (memory), bits 2:1 = <code>10b</code> (64-bit), bit 3 = 1; masked it is <code>FFFF_C000h</code>; if the upper half reads back <code>FFFF_FFFFh</code>, then <code>~FFFF_FFFF_FFFF_C000h + 1 = 4000h</code> = <b>16 KB</b>. Every BAR size is a power of two and naturally aligned; the smallest memory BAR is 128 bytes. In practice software clears Memory/I/O Space Enable in the Command register before sizing so the temporary all-1s address is never decoded.</p>
+
+<div class="widget" id="bar-widget">
+  <div class="w-head">📏 <span class="zh">BAR sizing 計算機</span><span class="en">BAR sizing calculator</span><span class="hint"><span class="zh">輸入寫入全 1 後讀回的值</span><span class="en">enter the value read back after writing all 1s</span></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <select id="bw-preset"></select>
+      <label><span class="zh">BAR 讀回</span><span class="en">BAR read-back</span> <input id="bw-lo" size="10" class="mono"></label>
+      <label id="bw-hi-l"><span class="zh">下一個 BAR（高 32 bits）</span><span class="en">next BAR (upper 32)</span> <input id="bw-hi" size="10" class="mono"></label>
+      <button class="btn" id="bw-rand">🎲 <span class="zh">隨機出題</span><span class="en">Random quiz</span></button>
+    </div>
+    <div class="bits" id="bw-bits" style="grid-template-columns: repeat(32, 1fr)"></div>
+    <div id="bw-legend" style="font-size:.8rem; color:var(--muted); margin:6px 0"></div>
+    <div id="bw-quiz"></div>
+    <div class="w-log" id="bw-out" style="max-height:none"></div>
+  </div>
+</div>
+
+<p class="zh">sizing 完成後，軟體依同樣的深度優先順序分配位址：先把子樹裡所有 BAR 的需求加總、對齊，再把每個 Bridge 的 Memory Base/Limit 設成能涵蓋其下所有 BAR 的視窗（1 MB 粒度）。第 00 章那個「位址落在 DSP 的 memory window 內就往下送」的判斷，用的就是這些數字。</p>
+<p class="en">After sizing, software assigns addresses in the same depth-first order: it sums and aligns all BAR requests in each subtree, then programs every bridge's Memory Base/Limit to a window (1 MB granularity) covering all BARs below it. Chapter 00's "the address falls inside the DSP's memory window, so forward it down" decision uses exactly these numbers.</p>
+
+<!-- ===================================================== 7 -->
+<h2 id="caps"><span class="zh">7. Capability 鏈結串列</span><span class="en">7. Capability linked lists</span></h2>
+<p class="zh">Header 只有 64 bytes，放不下 PCIe 的所有功能，所以其餘功能都以 <b>Capability 結構</b>串成鏈結串列。有兩條串列：</p>
+<p class="en">A 64-byte header cannot describe everything PCIe offers, so other features are <b>capability structures</b> chained in linked lists. There are two lists:</p>
+<ul class="zh">
+  <li><b>PCI Capability 串列（<code>40h–FFh</code>）</b>：起點是 <code>34h</code> 的 Capabilities Pointer。每項開頭是 8-bit Capability ID ＋ 8-bit Next Capability Pointer，Next = <code>00h</code> 表示結束。例如 Power Management（ID <code>01h</code>）、MSI（<code>05h</code>）、MSI-X（<code>11h</code>），以及每個 PCIe Function 都必須有的 <b>PCI Express Capability（ID <code>10h</code>，§7.5.3）</b>。</li>
+  <li><b>Extended Capability 串列（<code>100h–FFFh</code>）</b>：<b>固定從 <code>100h</code> 開始</b>（§7.6.1）。每項開頭是 32-bit Header：bits 15:0 Extended Capability ID、19:16 Capability Version、31:20 Next Capability Offset（§7.6.3）。例如 AER 的 ID 是 <code>0001h</code>。若沒有任何 Extended Capability，<code>100h</code> 的 Header 必須是 ID <code>0000h</code>、Version <code>0h</code>、Next <code>000h</code>。</li>
+</ul>
+<ul class="en">
+  <li><b>PCI capability list (<code>40h–FFh</code>)</b>: starts at the Capabilities Pointer at <code>34h</code>. Each entry begins with an 8-bit Capability ID and an 8-bit Next Capability Pointer; Next = <code>00h</code> ends the list. Examples: Power Management (ID <code>01h</code>), MSI (<code>05h</code>), MSI-X (<code>11h</code>), and the <b>PCI Express Capability (ID <code>10h</code>, §7.5.3)</b> every PCIe function must have.</li>
+  <li><b>Extended capability list (<code>100h–FFFh</code>)</b>: <b>always starts at <code>100h</code></b> (§7.6.1). Each entry begins with a 32-bit header: bits 15:0 Extended Capability ID, 19:16 Capability Version, 31:20 Next Capability Offset (§7.6.3). AER's ID is <code>0001h</code>. If there are no extended capabilities, the header at <code>100h</code> must read ID <code>0000h</code>, version <code>0h</code>, next <code>000h</code>.</li>
+</ul>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 230" role="img" aria-label="Capability linked lists">
+  <defs><marker id="cap-ar" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" class="c-acc"/></marker></defs>
+  <text x="20" y="22" class="txt" font-weight="700" font-size="13">PCI-compatible region (00h–FFh)</text>
+  <g font-size="11.5" text-anchor="middle">
+    <rect x="20" y="36" width="110" height="52" rx="6" class="dll" stroke-width="1.5"/><text x="75" y="57" class="txt t-mono">34h</text><text x="75" y="76" class="txt">Cap Ptr = 40h</text>
+    <rect x="175" y="36" width="130" height="52" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="240" y="57" class="txt t-mono">40h: ID 01h</text><text x="240" y="76" class="txt">PM · next 50h</text>
+    <rect x="350" y="36" width="130" height="52" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="415" y="57" class="txt t-mono">50h: ID 05h</text><text x="415" y="76" class="txt">MSI · next 70h</text>
+    <rect x="525" y="36" width="150" height="52" rx="6" class="tl" stroke-width="1.5"/><text x="600" y="57" class="txt t-mono">70h: ID 10h</text><text x="600" y="76" class="txt">PCI Express · next 00h</text>
+  </g>
+  <g class="s-acc" stroke-width="2" fill="none" marker-end="url(#cap-ar)"><path d="M130 62 H172"/><path d="M305 62 H347"/><path d="M480 62 H522"/></g>
+  <text x="690" y="66" class="txt-muted" font-size="11">end</text>
+  <text x="20" y="130" class="txt" font-weight="700" font-size="13">PCI Express Extended Configuration Space (100h–FFFh, ECAM only)</text>
+  <g font-size="11.5" text-anchor="middle">
+    <rect x="20" y="144" width="200" height="52" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="120" y="165" class="txt t-mono">100h: ID 0001h v2</text><text x="120" y="184" class="txt">AER · next 150h</text>
+    <rect x="270" y="144" width="200" height="52" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="370" y="165" class="txt t-mono">150h: ID …</text><text x="370" y="184" class="txt">… · next 200h</text>
+    <rect x="520" y="144" width="200" height="52" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="620" y="165" class="txt t-mono">200h: ID …</text><text x="620" y="184" class="txt">… · next 000h</text>
+  </g>
+  <g class="s-acc" stroke-width="2" fill="none" marker-end="url(#cap-ar)"><path d="M220 170 H267"/><path d="M470 170 H517"/></g>
+  <text x="390" y="218" text-anchor="middle" class="txt-muted" font-size="11">Extended header: [15:0] Capability ID · [19:16] Version · [31:20] Next Capability Offset (000h = end)</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 1-5　兩條 Capability 串列。PCI 串列從 34h 指向的位置開始，Extended 串列固定從 100h 開始。順序由裝置決定，軟體必須沿著指標走，不能假設固定 offset。</span><span class="en">Figure 1-5. The two capability lists. The PCI list starts where 34h points; the extended list always starts at 100h. Order is up to the device — software must walk the pointers and never assume fixed offsets.</span></figcaption>
+</figure>
+<p class="zh">Linux 的 <code>lspci -vvv</code> 印出的 "Capabilities: [70] Express …"、"Capabilities: [100 v2] Advanced Error Reporting" 就是沿著這兩條串列走出來的：方括號內是 offset，v2 是 Capability Version。</p>
+<p class="en">Linux <code>lspci -vvv</code> lines such as "Capabilities: [70] Express …" and "Capabilities: [100 v2] Advanced Error Reporting" come from walking these two lists: the bracket holds the offset, v2 is the Capability Version.</p>
+
+<!-- ===================================================== pitfalls -->
+<h2 id="pitfalls"><span class="zh">8. 常見誤解</span><span class="en">8. Common misconceptions</span></h2>
+<div class="box warn">
+<ul class="zh">
+  <li><b>「Bus 號是硬體決定的」</b>：Bus 號是軟體列舉時分配的；Function 從 Type 0 Configuration Write 擷取自己的 Bus/Device Number。換一張卡、多插一個 Switch，後面的 bus 號就可能全部位移。</li>
+  <li><b>「Switch 是一個 Device」</b>：軟體看到的是好幾個 Type 1 Bridge（每個 Port 一個）加一條內部 bus，每個 Port 都有自己的 BDF。</li>
+  <li><b>「FFFFh 是裝置回傳的」</b>：根本沒有裝置回應；請求以 UR 結束，是 Root Complex 合成了全 1。</li>
+  <li><b>「讀回 FFFF_C00Ch，BAR 就是 FFFF_C00Ch 那麼大」</b>：要先遮掉低 4 bits 類型位元，再取反加 1。64-bit BAR 還要一起看下一個 BAR。</li>
+  <li><b>「BAR bit 3 決定能不能 prefetch」</b>：Base 6.4 已廢棄這個舊定義（bit 3 undefined），Bridge 的對應暫存器也改名為 64-bit Memory Base/Limit。</li>
+  <li><b>「用 CF8h/CFCh 就能讀 AER」</b>：PCI 相容機制只碰得到前 256 bytes；<code>100h</code> 以上的 Extended Capability 只能用 ECAM。</li>
+</ul>
+<ul class="en">
+  <li><b>"Bus numbers are fixed by hardware."</b> Software assigns them during enumeration; functions capture their Bus/Device Number from Type 0 configuration writes. Add a card or a switch and every later bus number may shift.</li>
+  <li><b>"A switch is one device."</b> Software sees several Type 1 bridges (one per port) plus an internal bus; each port has its own BDF.</li>
+  <li><b>"The device returns FFFFh."</b> No device answers at all; the request ends with UR and the Root Complex synthesizes all 1s.</li>
+  <li><b>"Read-back FFFF_C00Ch means the BAR is FFFF_C00Ch bytes."</b> Mask the 4 low type bits, invert, add 1 — and for a 64-bit BAR include the next BAR.</li>
+  <li><b>"BAR bit 3 decides whether prefetching is allowed."</b> Base 6.4 deprecates that historical meaning (bit 3 is undefined), and the bridge's matching registers are now called 64-bit Memory Base/Limit.</li>
+  <li><b>"CF8h/CFCh can read AER."</b> The PCI-compatible mechanism reaches only the first 256 bytes; extended capabilities above <code>100h</code> need ECAM.</li>
+</ul>
+</div>
+
+<!-- ===================================================== spec -->
+<h2 id="spec"><span class="zh">9. 規格導讀</span><span class="en">9. Reading the spec</span></h2>
+<p class="zh">對應 <i>PCI Express Base Specification Rev 6.4</i>。<span class="read-1">必讀</span>＝第一次就讀；<span class="read-2">略讀/查閱</span>＝知道有這回事、需要時查；<span class="read-3">先跳過</span>＝之後再說。</p>
+<p class="en">Refers to <i>PCI Express Base Specification Rev 6.4</i>. <span class="read-1">Read</span> = first pass; <span class="read-2">Skim / Look up</span> = know it exists, consult as needed; <span class="read-3">Skip</span> = later.</p>
+<div class="table-wrap"><table class="specmap">
+<tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr>
+<tr><td>§1.3–1.3.3</td><td><span class="zh">RC、Endpoint（Legacy／PCIe／RCiEP）、Switch 的規則；Figure 1-2、1-3。</span><span class="en">Rules for RC, endpoints (legacy / PCIe / RCiEP) and switches; Figures 1-2, 1-3.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§1.4</td><td><span class="zh">軟硬體模型：每條 Link 對應一個虛擬 PCI-PCI Bridge 與一條邏輯 bus。</span><span class="en">HW/SW model: every link maps to a virtual PCI-PCI bridge and a logical bus.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§7.1</td><td><span class="zh">設定拓樸；Figure 7-1（RC）、7-2（Switch）。</span><span class="en">Configuration topology; Figures 7-1 (RC), 7-2 (switch).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§7.2, §7.2.2</td><td><span class="zh">256 B／4 KB 設定空間（Figure 7-3）；ECAM 與 <b>Table 7-1</b>。</span><span class="en">256 B / 4 KB config space (Figure 7-3); ECAM and <b>Table 7-1</b>.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§7.2.1, §7.2.3</td><td><span class="zh">PCI 相容機制、RCRB。</span><span class="en">PCI-compatible mechanism, RCRB.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+<tr><td>§7.3.1–7.3.3</td><td><span class="zh">Device Number 規則、Type 1→Type 0 轉換。</span><span class="en">Device-number rules, Type 1 → Type 0 conversion.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§7.4, Table 7-2</td><td><span class="zh">暫存器屬性 RO、RW、RW1C、HwInit、RsvdP/RsvdZ、Sticky。</span><span class="en">Register attributes RO, RW, RW1C, HwInit, RsvdP/RsvdZ, sticky.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§7.5.1.1</td><td><span class="zh">共用 Header：Vendor ID、Command、Status、Header Type、Capabilities Pointer。</span><span class="en">Common header: Vendor ID, Command, Status, Header Type, Capabilities Pointer.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§7.5.1.2.1</td><td><span class="zh">BAR 格式、Table 7-9、sizing 程序與 Implementation Notes。</span><span class="en">BAR format, Table 7-9, sizing procedure and implementation notes.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§7.5.1.3</td><td><span class="zh">Type 1 Header：Bus Number、Memory/I/O 視窗、Bridge Control。</span><span class="en">Type 1 header: bus numbers, memory/I/O windows, Bridge Control.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§7.5.3</td><td><span class="zh">PCI Express Capability（Device/Link/Slot 暫存器）。之後各章會回來查。</span><span class="en">PCI Express Capability (device/link/slot registers). Later chapters return here.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§7.6–7.6.3</td><td><span class="zh">Extended Capability 的位置與 Header 格式。</span><span class="en">Where extended capabilities live and their header format.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§2.3.1, §2.3.2, §6.6.1</td><td><span class="zh">RRS、UR 讀值全 1、重置後的等待時間。</span><span class="en">RRS, all-1s data on UR, wait times after reset.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§6.13, §6.26</td><td><span class="zh">ARI、Flattening Portal Bridge（FPB）。</span><span class="en">ARI, Flattening Portal Bridge (FPB).</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+</table></div>
+
+<!-- ===================================================== quiz -->
+<h2 id="quiz"><span class="zh">10. 自我檢測</span><span class="en">10. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">1. ECAM base = <code>E000_0000h</code>（n = 8）。03:00.1 的 offset <code>100h</code> 在哪個位址？</span><span class="en">1. ECAM base = <code>E000_0000h</code> (n = 8). What is the address of offset <code>100h</code> in 03:00.1?</span></div>
+    <label><input type="radio" value="a"><code>E030_1100h</code></label>
+    <label><input type="radio" value="b"><code>E003_0110h</code></label>
+    <label><input type="radio" value="c"><code>E030_8100h</code></label>
+    <label><input type="radio" value="d"><code>E300_1100h</code></label>
+    <div class="explain"><span class="zh">3 &lt;&lt; 20 = 30_0000h；Device 0；1 &lt;&lt; 12 = 1000h；加上 100h → E030_1100h。選項 c 把 Function 放到了 Device 的位置（1 &lt;&lt; 15 = 8000h）。</span><span class="en">3 &lt;&lt; 20 = 30_0000h; device 0; 1 &lt;&lt; 12 = 1000h; plus 100h → E030_1100h. Option c put the function in the device field (1 &lt;&lt; 15 = 8000h).</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. 對一個 32-bit Memory BAR 寫入全 1，讀回 <code>FFFE_0000h</code>。它要多大的空間？</span><span class="en">2. A 32-bit memory BAR reads back <code>FFFE_0000h</code> after writing all 1s. How much space does it need?</span></div>
+    <label><input type="radio" value="a">64 KB</label>
+    <label><input type="radio" value="b">128 KB</label>
+    <label><input type="radio" value="c">1 MB</label>
+    <label><input type="radio" value="d">FFFE_0000h bytes</label>
+    <div class="explain"><span class="zh">低 4 bits 已是 0（Memory、32-bit）；~FFFE_0000h = 0001_FFFFh，加 1 = 2_0000h = 128 KB。</span><span class="en">The low 4 bits are already 0 (memory, 32-bit); ~FFFE_0000h = 0001_FFFFh, plus 1 = 2_0000h = 128 KB.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">3. 某 Root Port 的 Secondary = 3、Subordinate = 7。它收到目標為 bus 5 的 Type 1 Configuration Read，會怎麼做？</span><span class="en">3. A root port has Secondary = 3 and Subordinate = 7. It receives a Type 1 configuration read targeting bus 5. What does it do?</span></div>
+    <label><input type="radio" value="a"><span class="zh">轉成 Type 0 往下送</span><span class="en">Convert it to Type 0 and forward it</span></label>
+    <label><input type="radio" value="b"><span class="zh">維持 Type 1，原封不動往下送</span><span class="en">Forward it downstream unchanged as Type 1</span></label>
+    <label><input type="radio" value="c"><span class="zh">以 Unsupported Request 結束</span><span class="en">Complete it as an Unsupported Request</span></label>
+    <label><input type="radio" value="d"><span class="zh">往上游送回 Root Complex</span><span class="en">Send it back upstream to the Root Complex</span></label>
+    <div class="explain"><span class="zh">5 不等於 Secondary（3），但落在 (3, 7] 範圍內，所以原封不動轉送（§7.3.3）。只有目標 bus = 3 時才轉成 Type 0。</span><span class="en">5 is not the Secondary (3) but lies in (3, 7], so it is forwarded unchanged (§7.3.3). Only a target of bus 3 would be converted to Type 0.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span><span class="zh">4. 根據 §7.6.1，一個沒有任何 Extended Capability 的 Function，在設定空間 <code>100h</code> 必須呈現什麼？</span><span class="en">4. According to §7.6.1, what must a function with no extended capabilities present at configuration offset <code>100h</code>?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Capability ID 0000h、Version 0h、Next Offset 000h 的 Header</span><span class="en">A header with Capability ID 0000h, version 0h and Next Offset 000h</span></label>
+    <label><input type="radio" value="b"><span class="zh">全 1（FFFF_FFFFh）</span><span class="en">All 1s (FFFF_FFFFh)</span></label>
+    <label><input type="radio" value="c"><span class="zh">Capabilities Pointer（34h）設為 00h</span><span class="en">Capabilities Pointer (34h) set to 00h</span></label>
+    <label><input type="radio" value="d"><span class="zh">Status 暫存器 bit 4 清為 0</span><span class="en">Status register bit 4 cleared</span></label>
+    <div class="explain"><span class="zh">§7.6.1 規定設定空間的 Extended Capability 固定從 100h 開始，沒有時以全 0 的 Header 表示。（RCRB 則不同：用 Capability ID FFFFh 表示沒有。）c、d 不可能：PCIe Function 一定有 PCI Express Capability。</span><span class="en">§7.6.1: extended capabilities in configuration space always start at 100h; absence is an all-zero header. (The RCRB differs: it uses Capability ID FFFFh.) c and d are impossible: every PCIe function has a PCI Express Capability.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">5. 系統重置後不久，軟體讀 04:00.0 的 Vendor ID 得到 <code>0001h</code>。這代表？</span><span class="en">5. Shortly after reset, software reads 04:00.0's Vendor ID and gets <code>0001h</code>. What does it mean?</span></div>
+    <label><input type="radio" value="a"><span class="zh">PCI-SIG 分配給某廠商的 ID</span><span class="en">A vendor ID assigned by PCI-SIG</span></label>
+    <label><input type="radio" value="b"><span class="zh">這裡沒有 Function</span><span class="en">No function is present</span></label>
+    <label><input type="radio" value="c"><span class="zh">裝置回了 RRS，且 Configuration RRS Software Visibility 已開啟：裝置存在但還沒準備好</span><span class="en">The device returned RRS and Configuration RRS Software Visibility is enabled: it exists but isn't ready</span></label>
+    <label><input type="radio" value="d"><span class="zh">裝置是 RCiEP</span><span class="en">The device is an RCiEP</span></label>
+    <div class="explain"><span class="zh">0001h 是 PCI-SIG 為此保留、不對應任何廠商的值（§2.3.2）。軟體應稍後再讀。</span><span class="en">0001h is reserved by PCI-SIG for exactly this and matches no vendor (§2.3.2). Software should read again later.</span></div>
+  </div>
+  <div class="q" data-answer="d">
+    <div class="stem"><span class="zh">6. 某 Switch Downstream Port 的 Secondary = 3，未開啟 ARI Forwarding。軟體讀 03:05.0 的 Vendor ID，結果是？</span><span class="en">6. A switch downstream port has Secondary = 3 and ARI Forwarding disabled. Software reads the Vendor ID of 03:05.0. What happens?</span></div>
+    <label><input type="radio" value="a"><span class="zh">得到 Link 對面裝置 Function 0 的 Vendor ID</span><span class="en">It gets the Vendor ID of function 0 of the device across the link</span></label>
+    <label><input type="radio" value="b"><span class="zh">得到 Device 5 的 Vendor ID，因為一條 Link 可接 32 個裝置</span><span class="en">It gets device 5's Vendor ID, since a link can hold 32 devices</span></label>
+    <label><input type="radio" value="c"><span class="zh">裝置回 RRS</span><span class="en">The device returns RRS</span></label>
+    <label><input type="radio" value="d"><span class="zh">Downstream Port 以 UR 結束請求，軟體看到 FFFFh</span><span class="en">The downstream port ends it with UR; software sees FFFFh</span></label>
+    <div class="explain"><span class="zh">§7.3.1：未開啟 ARI Forwarding 的 Downstream Port 只把 Device 0 交給下游，Device 1–31 必須以 UR 結束。</span><span class="en">§7.3.1: without ARI Forwarding a downstream port passes only Device 0; devices 1–31 must be terminated with UR.</span></div>
+  </div>
+</div>
+
+<h2 id="media"><span class="zh">11. 投影片與教學影片</span><span class="en">11. Slides &amp; video</span></h2>
+<div class="media" data-slug="01-topology-enumeration"></div>
+
+</main>
+<nav class="toc"></nav>
+</div>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+<script>
+/* ---------- helpers ---------- */
+const H = (n, w) => n.toString(16).toUpperCase().padStart(w, '0');
+
+/* ---------- ECAM calculator ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const ids = ['ec-base', 'ec-n', 'ec-ari', 'ec-bus', 'ec-dev', 'ec-fn', 'ec-off'];
+  let err = '';
+  const px = (v) => { v = String(v).trim().replace(/^0x/i, '').replace(/[_\s]/g, '').replace(/h$/i, ''); return /^[0-9a-f]+$/i.test(v) ? parseInt(v, 16) : NaN; };
+  function fields() {
+    const base = px($('ec-base').value), n = +$('ec-n').value, ari = $('ec-ari').checked;
+    return { base, n, ari, bus: px($('ec-bus').value), dev: ari ? 0 : px($('ec-dev').value), fn: px($('ec-fn').value), off: px($('ec-off').value) };
+  }
+  function check(f) {
+    const L = (z, e) => Site.t({ zh: z, en: e });
+    if ([f.base, f.bus, f.dev, f.fn, f.off].some(isNaN)) return L('請輸入十六進位數字', 'Enter hexadecimal numbers');
+    const win = Math.pow(2, f.n + 20);
+    if (f.base % win) return L(`ECAM base 必須對齊 2^(n+20) = ${H(win, 1)}h`, `ECAM base must be aligned to 2^(n+20) = ${H(win, 1)}h`);
+    if (f.bus > Math.pow(2, f.n) - 1) return L(`n = ${f.n} 時 Bus 最大為 ${H(Math.pow(2, f.n) - 1, 2)}h`, `With n = ${f.n} the largest bus is ${H(Math.pow(2, f.n) - 1, 2)}h`);
+    if (!f.ari && f.dev > 31) return L('Device 只有 5 bits（0–1Fh）', 'Device is only 5 bits (0–1Fh)');
+    if (f.fn > (f.ari ? 255 : 7)) return f.ari ? L('ARI Function 為 8 bits（0–FFh）', 'ARI Function is 8 bits (0–FFh)') : L('Function 只有 3 bits（0–7）', 'Function is only 3 bits (0–7)');
+    if (f.off > 0xFFF) return L('Offset 範圍 000–FFFh', 'Offset range is 000–FFFh');
+    return '';
+  }
+  function draw(f, addr) {
+    const seg = [
+      ['ECAM base', H(f.base, 8), 'var(--bg-soft)'],
+      ['Bus', H(f.bus, 2), 'var(--accent-soft)'],
+      ...(f.ari ? [['Function (ARI, 8b)', H(f.fn, 2), 'var(--l-tl-soft)']] :
+        [['Device', H(f.dev, 2), 'var(--l-sw-soft)'], ['Function', String(f.fn), 'var(--l-tl-soft)']]),
+      ['Ext Reg [11:8]', H(f.off >> 8, 1), 'var(--l-dll-soft)'],
+      ['Reg Num [7:2]', H((f.off >> 2) & 0x3F, 2), 'var(--l-phy-soft)'],
+      ['[1:0]', String(f.off & 3), 'var(--bg-soft)']];
+    $('ec-bar').innerHTML = seg.map(s => `<div style="flex:1; min-width:70px; background:${s[2]}; border:1px solid var(--line); border-radius:6px; padding:3px 6px; text-align:center"><div style="font-size:.7rem; color:var(--muted)">${s[0]}</div><b>${s[1]}</b></div>`).join('');
+    const lines = [
+      `base                          ${H(f.base, 8)}h`,
+      `+ Bus ${H(f.bus, 2)}h << 20           ${H(f.bus * 0x100000, 8)}h`,
+      f.ari ? `+ Function ${H(f.fn, 2)}h << 12 (ARI)  ${H(f.fn * 0x1000, 8)}h`
+            : `+ Device ${H(f.dev, 2)}h << 15        ${H(f.dev * 0x8000, 8)}h\n+ Function ${f.fn} << 12          ${H(f.fn * 0x1000, 8)}h`,
+      `+ offset                      ${H(f.off, 8)}h`,
+      `= address                     ${H(addr, 8)}h`,
+      '',
+      Site.t({ zh: `→ ${f.ari ? 'ARI ' : ''}BDF ${H(f.bus, 2)}:${f.ari ? '' : H(f.dev, 2) + '.'}${f.ari ? H(f.fn, 2) : f.fn}，暫存器 offset ${H(f.off, 3)}h ${f.off >= 0x100 ? '（Extended 區域：只有 ECAM 能存取）' : '（PCI 相容區域）'}`,
+                en: `→ ${f.ari ? 'ARI ' : ''}BDF ${H(f.bus, 2)}:${f.ari ? '' : H(f.dev, 2) + '.'}${f.ari ? H(f.fn, 2) : f.fn}, register offset ${H(f.off, 3)}h ${f.off >= 0x100 ? '(extended region: ECAM only)' : '(PCI-compatible region)'}` }),
+      Site.t({ zh: `ECAM 視窗大小 2^(n+20) = ${Math.pow(2, f.n + 20) / 1048576} MB`, en: `ECAM window size 2^(n+20) = ${Math.pow(2, f.n + 20) / 1048576} MB` })];
+    $('ec-out').textContent = lines.join('\n');
+  }
+  function fwd() {
+    const f = fields();
+    $('ec-dev-l').style.display = f.ari ? 'none' : '';
+    err = check(f);
+    if (err) { $('ec-out').textContent = '⚠ ' + err; $('ec-bar').innerHTML = ''; return; }
+    const addr = f.base + f.bus * 0x100000 + (f.ari ? f.fn * 0x1000 : f.dev * 0x8000 + f.fn * 0x1000) + f.off;
+    $('ec-addr').value = H(addr, 8);
+    draw(f, addr);
+  }
+  function rev() {
+    const f = fields(), a = px($('ec-addr').value), win = Math.pow(2, f.n + 20);
+    if (isNaN(a) || isNaN(f.base) || a < f.base || a >= f.base + win) {
+      $('ec-out').textContent = '⚠ ' + Site.t({ zh: `位址不在 ECAM 視窗 ${H(f.base || 0, 8)}h – ${H((f.base || 0) + win - 1, 8)}h 內`, en: `Address is outside the ECAM window ${H(f.base || 0, 8)}h – ${H((f.base || 0) + win - 1, 8)}h` });
+      $('ec-bar').innerHTML = ''; return;
+    }
+    const r = a - f.base;
+    f.bus = Math.floor(r / 0x100000); f.off = r % 0x1000;
+    if (f.ari) { f.fn = Math.floor(r / 0x1000) % 256; f.dev = 0; } else { f.dev = Math.floor(r / 0x8000) % 32; f.fn = Math.floor(r / 0x1000) % 8; }
+    $('ec-bus').value = H(f.bus, 2); $('ec-dev').value = H(f.dev, 2); $('ec-fn').value = H(f.fn, 1); $('ec-off').value = H(f.off, 3);
+    draw(f, a);
+  }
+  ids.forEach(i => $(i).addEventListener('input', fwd));
+  $('ec-ari').addEventListener('change', fwd);
+  $('ec-addr').addEventListener('input', rev);
+  Site.onLang(fwd);
+})();
+
+/* ---------- Enumeration sandbox ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const N = {
+    hb:    { x: 30,  y: 60,  w: 140, name: 'Host Bridge', bdf: '00:00.0' },
+    rciep: { x: 190, y: 60,  w: 140, name: 'RCiEP', bdf: '00:02.0' },
+    rpa:   { x: 400, y: 60,  w: 140, name: 'Root Port A', bdf: '00:1C.0', br: 1 },
+    rpb:   { x: 650, y: 60,  w: 140, name: 'Root Port B', bdf: '00:1D.0', br: 1 },
+    usp:   { x: 395, y: 182, w: 150, name: 'Switch USP', bdf: '01:00.0', br: 1 },
+    dsp0:  { x: 320, y: 268, w: 140, name: 'DSP 0', bdf: '02:00.0', br: 1 },
+    dsp1:  { x: 480, y: 268, w: 140, name: 'DSP 1', bdf: '02:01.0', br: 1 },
+    nic:   { x: 320, y: 380, w: 140, name: 'NIC (2 fn)', bdf: '03:00.0 / .1' },
+    nvme:  { x: 480, y: 380, w: 140, name: 'NVMe SSD', bdf: '04:00.0' },
+    gpu:   { x: 650, y: 380, w: 140, name: 'GPU', bdf: '05:00.0' }
+  };
+  const S = [
+    { nb: 1, zh: '列舉從 <b>Bus 0</b> 開始，也就是 Root Complex 內部的 bus。軟體只知道 ECAM 基底位址，圖上每個「?」都要靠 Configuration Read 去發現。演算法是<b>深度優先</b>：每找到一個 Bridge（Type 1 Header），就立刻給它下一個 bus 號並鑽進去，回程再修正 Subordinate。',
+      en: 'Enumeration starts at <b>bus 0</b>, the bus inside the Root Complex. Software knows only the ECAM base; every "?" in the picture must be discovered with configuration reads. The algorithm is <b>depth-first</b>: whenever it finds a bridge (Type 1 header) it hands out the next bus number and dives in at once, fixing Subordinate on the way back.',
+      f: 'last_bus = 0\nscan(bus 0) …' },
+    { cur: 'hb', found: ['hb'], zh: '讀 00:00.0 的 Vendor ID：有效（不是 FFFFh）。再讀 Header Type（0Eh）= <code>00h</code>：Type 0，bit 7 Multi-Function Device = 0，所以<b>不可</b>探測 Function 1–7。這是 Host Bridge。',
+      en: 'Read 00:00.0 Vendor ID: valid (not FFFFh). Header Type (0Eh) = <code>00h</code>: Type 0, bit 7 Multi-Function Device = 0, so software <b>must not</b> probe functions 1–7. This is the host bridge.',
+      f: 'CfgRd 00:00.0 [00h] → VID valid\nCfgRd 00:00.0 [0Eh] → 00h\n  layout Type 0, MFD = 0' },
+    { zh: '00:01.0 → Vendor ID = <code>FFFFh</code>：這裡沒有 Function。實際上請求以 <b>UR</b> 結束，Root Complex 把它合成為全 1 的讀值（§2.3.2），軟體就知道要跳過。',
+      en: '00:01.0 → Vendor ID = <code>FFFFh</code>: no function here. The request actually ended with <b>UR</b> and the Root Complex synthesized all 1s (§2.3.2), so software skips it.',
+      f: 'CfgRd 00:01.0 [00h] → UR\n  RC returns all 1s → VID FFFFh\n  → no function' },
+    { cur: 'rciep', found: ['rciep'], zh: '00:02.0 是 Type 0 Function，但它<b>不在任何 Root Port 底下</b>，而是和 Root Port 並列在 Bus 0 上：這就是 <b>RCiEP</b>（§1.3.2.3）。它沒有 Link，也不能單獨熱插拔。',
+      en: '00:02.0 is a Type 0 function, but it is <b>not below any root port</b>; it sits on bus 0 as a peer of the root ports. That is an <b>RCiEP</b> (§1.3.2.3): no link, not independently hot-pluggable.',
+      f: 'CfgRd 00:02.0 [0Eh] → 00h (Type 0)\n  RCiEP on bus 0' },
+    { zh: '00:03.0 到 00:1B.0 全部讀到 FFFFh（這裡一次帶過；真正的軟體會逐一讀取）。',
+      en: '00:03.0 through 00:1B.0 all read FFFFh (summarised here; real software reads each one).',
+      f: 'CfgRd 00:03.0 … 00:1B.0 → FFFFh' },
+    { cur: 'rpa', found: ['rpa'], set: { rpa: [0, 1, 255] }, bus: { b1: 1 }, nb: 2,
+      zh: '00:1C.0 的 Header Type = <code>01h</code>：<b>Type 1，一個 Bridge</b>——Root Port A。寫入 Primary = 0、Secondary = 1（下一個可用的 bus 號）、Subordinate 暫設 <code>FFh</code>，讓之後更深的 Type 1 請求都能通過。立刻鑽進 Bus 1。',
+      en: '00:1C.0 Header Type = <code>01h</code>: <b>Type 1, a bridge</b> — Root Port A. Write Primary = 0, Secondary = 1 (the next free bus number) and a temporary Subordinate of <code>FFh</code> so deeper Type 1 requests can pass. Dive into bus 1 at once.',
+      f: 'CfgRd 00:1C.0 [0Eh] → 01h (Type 1)\nCfgWr 00:1C.0 [18h] Primary     = 00\nCfgWr 00:1C.0 [19h] Secondary   = 01\nCfgWr 00:1C.0 [1Ah] Subordinate = FF\nlast_bus = 1 → scan(bus 1)' },
+    { cur: 'usp', found: ['usp'], set: { usp: [1, 2, 255] }, bus: { b2: 2 }, nb: 3,
+      zh: '掃描 Bus 1、Device 0。發出的是 <b>Type 1</b> 請求（目標 bus 1）；Root Port A 發現 bus 1 = 自己的 Secondary，於是<b>轉成 Type 0</b> 送下 Link（§7.3.3）。回應是 Type 1：Switch 的 Upstream Port。設 P 1、S 2、Sub FFh。Bus 2 就是 Switch 的內部虛擬 bus。',
+      en: 'Scan bus 1, device 0. The request is <b>Type 1</b> (target bus 1); Root Port A sees bus 1 equals its Secondary and <b>converts it to Type 0</b> onto the link (§7.3.3). The answer is Type 1: the switch upstream port. Set P 1, S 2, Sub FFh. Bus 2 is the switch\'s internal virtual bus.',
+      f: 'CfgRd1 bus 01 dev 00\n  RP A: 01 == Secondary → CfgRd0\n→ 01:00.0 Type 1 (switch USP)\nCfgWr 01:00.0  P=01 S=02 Sub=FF\nlast_bus = 2 → scan(bus 2)' },
+    { cur: 'dsp0', found: ['dsp0'], set: { dsp0: [2, 3, 255] }, bus: { b3: 3 }, nb: 4,
+      zh: '掃描 Bus 2、Device 0：Type 1 請求經過 Root Port A（2 落在 (1, FF]，<b>原封不動</b>轉送），到 USP（2 = Secondary，轉成 Type 0）。找到 Downstream Port 0（Type 1）。設 P 2、S 3、Sub FFh，鑽進 Bus 3。',
+      en: 'Scan bus 2, device 0: the Type 1 request passes Root Port A (2 is in (1, FF], forwarded <b>unchanged</b>) and reaches the USP (2 = Secondary, converted to Type 0). It finds Downstream Port 0 (Type 1). Set P 2, S 3, Sub FFh and dive into bus 3.',
+      f: 'CfgRd1 bus 02 dev 00\n  RP A: 02 in (01..FF] → forward\n  USP : 02 == Secondary → CfgRd0\n→ 02:00.0 Type 1 (DSP 0)\nCfgWr 02:00.0  P=02 S=03 Sub=FF\nlast_bus = 3 → scan(bus 3)' },
+    { cur: 'nic', found: ['nic'], zh: 'Bus 3、Device 0、Function 0：Type 0 Endpoint（網卡）。Header Type = <code>80h</code>，bit 7 Multi-Function Device = 1，所以繼續探測 Function 1–7：03:00.1 存在（第二個網路埠），Function 2–7 讀到 FFFFh。',
+      en: 'Bus 3, device 0, function 0: a Type 0 endpoint (NIC). Header Type = <code>80h</code>: bit 7 Multi-Function Device = 1, so functions 1–7 are probed: 03:00.1 exists (the second port); functions 2–7 read FFFFh.',
+      f: 'CfgRd1 bus 03 → … → DSP 0: CfgRd0\n03:00.0 [0Eh] → 80h (Type 0, MFD)\n03:00.1 → VID valid\n03:00.2 … 03:00.7 → FFFFh' },
+    { cur: 'dsp0', set: { dsp0: [2, 3, 3] }, ask: { n: 'dsp0', v: 3, zh: '答案 3：DSP 0 底下只有 Bus 3，最大的 bus 號就是 3。', en: 'Answer 3: only bus 3 is below DSP 0, so the highest bus number is 3.' },
+      zh: 'Bus 3 的 Device 1–31 不必猜：Downstream Port 只把 Device 0 交給對面的裝置，其他一律 UR（§7.3.1），讀到 FFFFh。Bus 3 掃完，回到 DSP 0 修正 Subordinate。🤔 <b>DSP 0 的 Subordinate 應該是多少？</b>',
+      en: 'No guessing for bus 3 devices 1–31: a downstream port passes Device 0 only and answers the rest with UR (§7.3.1), so they read FFFFh. Bus 3 is done; back at DSP 0 to fix Subordinate. 🤔 <b>What should DSP 0\'s Subordinate be?</b>',
+      f: '03:01.0 … 03:1F.0 → UR → FFFFh\nreturn to DSP 0\nCfgWr 02:00.0 [1Ah] Subordinate = 03' },
+    { cur: 'dsp1', found: ['dsp1'], set: { dsp1: [2, 4, 255] }, bus: { b4: 4 }, nb: 5,
+      zh: '回到 Bus 2 繼續：Device 1 是 Downstream Port 1（Switch 內部 bus 上的 DSP 可以用任何 Device Number）。Secondary 拿到下一個號碼 4。',
+      en: 'Continue on bus 2: device 1 is Downstream Port 1 (DSPs on the switch\'s internal bus may use any device number). Its Secondary gets the next number, 4.',
+      f: 'CfgRd1 bus 02 dev 01 → Type 1 (DSP 1)\nCfgWr 02:01.0  P=02 S=04 Sub=FF\nlast_bus = 4 → scan(bus 4)' },
+    { cur: 'nvme', rrs: 1, zh: '讀 04:00.0 的 Vendor ID，但 SSD 剛重置、還在自我初始化，回了 Completion Status <b>RRS</b>（Request Retry Status）。因為 Root Port A 開啟了 <b>Configuration RRS Software Visibility</b>，Root Complex 對這次 Vendor ID 讀取回傳特殊值 <code>0001h</code>：「它在，但還沒好」。若沒開啟，Root Complex 會自己重送請求（§2.3.2）。',
+      en: 'Reading 04:00.0\'s Vendor ID, but the SSD has just been reset and is still self-initializing: it returns Completion Status <b>RRS</b> (Request Retry Status). Because Root Port A has <b>Configuration RRS Software Visibility</b> enabled, the Root Complex returns the special value <code>0001h</code> for this Vendor ID read: "present, but not ready". Without it, the Root Complex would re-issue the request itself (§2.3.2).',
+      f: 'CfgRd 04:00.0 [00h] → Cpl status RRS\n  RRS SW Visibility on\n  → RC returns VID = 0001h\nsoftware: wait, retry later' },
+    { cur: 'nvme', found: ['nvme'], zh: '稍後重試，這次 Successful Completion：Type 0 Endpoint（NVMe SSD），單一 Function。',
+      en: 'Retry later; this time a Successful Completion: a Type 0 endpoint (NVMe SSD) with a single function.',
+      f: 'retry CfgRd 04:00.0 [00h] → VID valid\n[0Eh] → 00h (Type 0, MFD = 0)' },
+    { cur: 'dsp1', set: { dsp1: [2, 4, 4] }, ask: { n: 'dsp1', v: 4, zh: '答案 4：DSP 1 底下只有 Bus 4。', en: 'Answer 4: only bus 4 is below DSP 1.' },
+      zh: 'Bus 4 掃完，回到 DSP 1。🤔 <b>DSP 1 的 Subordinate？</b>', en: 'Bus 4 is done; back at DSP 1. 🤔 <b>DSP 1\'s Subordinate?</b>',
+      f: 'return to DSP 1\nCfgWr 02:01.0 [1Ah] Subordinate = 04' },
+    { cur: 'usp', set: { usp: [1, 2, 4] }, ask: { n: 'usp', v: 4, zh: '答案 4：USP 要涵蓋 Switch 底下所有 bus（2、3、4），最大是 4。', en: 'Answer 4: the USP must cover every bus inside and below the switch (2, 3, 4); the highest is 4.' },
+      zh: 'Bus 2 剩下的 Device 2–31 都是 FFFFh，Bus 2 結束，回到 USP。🤔 <b>USP 的 Subordinate？</b>', en: 'Bus 2 devices 2–31 are all FFFFh; bus 2 is done, back at the USP. 🤔 <b>The USP\'s Subordinate?</b>',
+      f: '02:02.0 … 02:1F.0 → FFFFh\nreturn to USP\nCfgWr 01:00.0 [1Ah] Subordinate = 04' },
+    { cur: 'rpa', set: { rpa: [0, 1, 4] }, ask: { n: 'rpa', v: 4, zh: '答案 4：Root Port A 的範圍 [1, 4] 涵蓋整個 Switch。', en: 'Answer 4: Root Port A\'s range [1, 4] covers the whole switch.' },
+      zh: 'Bus 1 的 Device 1–31 被 Root Port 以 UR 回絕（Root Port 底下也只有 Device 0）。回到 Root Port A。🤔 <b>Root Port A 的 Subordinate？</b>', en: 'Bus 1 devices 1–31 are refused with UR by the root port (only Device 0 lives below it either). Back at Root Port A. 🤔 <b>Root Port A\'s Subordinate?</b>',
+      f: '01:01.0 … 01:1F.0 → UR → FFFFh\nreturn to RP A\nCfgWr 00:1C.0 [1Ah] Subordinate = 04' },
+    { cur: 'rpb', found: ['rpb'], set: { rpb: [0, 5, 255] }, bus: { b5: 5 }, nb: 6,
+      zh: '回到 Bus 0 繼續：00:1D.0 是 Root Port B。Secondary 拿到下一個號碼 <b>5</b>——不是 2，因為 1–4 已經被 Root Port A 的子樹用掉了。',
+      en: 'Back on bus 0: 00:1D.0 is Root Port B. Its Secondary gets the next number, <b>5</b> — not 2, because 1–4 were consumed by Root Port A\'s subtree.',
+      f: 'CfgRd 00:1D.0 [0Eh] → 01h (Type 1)\nCfgWr 00:1D.0  P=00 S=05 Sub=FF\nlast_bus = 5 → scan(bus 5)' },
+    { cur: 'gpu', found: ['gpu'], zh: 'Bus 5、Device 0：GPU，Type 0 Endpoint。', en: 'Bus 5, device 0: the GPU, a Type 0 endpoint.',
+      f: 'CfgRd1 bus 05 → RP B: CfgRd0\n05:00.0 → Type 0 (GPU)' },
+    { cur: 'rpb', set: { rpb: [0, 5, 5] }, ask: { n: 'rpb', v: 5, zh: '答案 5。', en: 'Answer 5.' },
+      zh: 'Bus 5 掃完，回到 Root Port B。🤔 <b>Root Port B 的 Subordinate？</b>', en: 'Bus 5 is done; back at Root Port B. 🤔 <b>Root Port B\'s Subordinate?</b>',
+      f: 'return to RP B\nCfgWr 00:1D.0 [1Ah] Subordinate = 05' },
+    { zh: 'Bus 0 剩下的 Device 1E–1F 都是 FFFFh，<b>列舉完成</b>！每個 Bridge 的 [Secondary, Subordinate] 就是它負責的 bus 範圍，之後的 ID 路由（Configuration、Completion、ID-routed Message）全靠這組數字。接下來軟體依相同順序做 BAR sizing、分配位址，並設定每個 Bridge 的 Memory Base/Limit（第 6 節）。',
+      en: 'Bus 0 devices 1E–1F read FFFFh: <b>enumeration complete</b>! Each bridge\'s [Secondary, Subordinate] is the bus range it owns; all later ID routing (configuration requests, completions, ID-routed messages) depends on these numbers. Next, software sizes BARs in the same order, assigns addresses and programs each bridge\'s Memory Base/Limit (section 6).',
+      f: 'Bridge         Pri Sec Sub\nRP A  00:1C.0   00  01  04\nUSP   01:00.0   01  02  04\nDSP 0 02:00.0   02  03  03\nDSP 1 02:01.0   02  04  04\nRP B  00:1D.0   00  05  05' }
+  ];
+  let k = 0;
+  const revealed = new Set();
+  function state() {
+    const st = { found: new Set(), reg: {}, bus: {}, nb: 1, askAt: null };
+    for (let i = 0; i <= k; i++) {
+      const s = S[i];
+      (s.found || []).forEach(n => st.found.add(n));
+      Object.assign(st.bus, s.bus || {});
+      for (const n in (s.set || {})) st.reg[n] = s.set[n].slice();
+      if (s.nb) st.nb = s.nb;
+    }
+    const s = S[k];
+    if (s.ask && !revealed.has(k)) st.hide = s.ask.n;
+    return st;
+  }
+  const hx = (v) => v === 255 ? 'FF' : H(v, 2);
+  function box(id, st) {
+    const n = N[id], s = S[k], f = st.found.has(id), cur = s.cur === id, h = 52;
+    const rrs = s.rrs && cur;
+    let cls = !f ? 'fill-soft stroke-line' : n.br ? (id.startsWith('rp') ? 'acc' : 'sw') : 'fill-soft stroke-line';
+    if (rrs) cls = 'phy';
+    let o = `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${h}" rx="7" class="${cls}" stroke-width="${cur ? 3.5 : 1.5}" ${f || rrs ? '' : 'stroke-dasharray="5 4"'} ${cur ? 'style="stroke:var(--l-phy)"' : ''}/>`;
+    const cx = n.x + n.w / 2;
+    if (!f && !rrs) {
+      o += `<text x="${cx}" y="${n.y + 32}" text-anchor="middle" class="txt-muted" font-size="18">?</text>`;
+    } else if (rrs) {
+      o += `<text x="${cx}" y="${n.y + 21}" text-anchor="middle" class="txt" font-size="12" font-weight="700">RRS …</text><text x="${cx}" y="${n.y + 40}" text-anchor="middle" class="txt-muted t-mono" font-size="11">VID = 0001h</text>`;
+    } else {
+      o += `<text x="${cx}" y="${n.y + (n.br ? 16 : 22)}" text-anchor="middle" class="txt" font-size="12" font-weight="700">${n.name}</text>`;
+      o += `<text x="${cx}" y="${n.y + (n.br ? 30 : 40)}" text-anchor="middle" class="txt-muted t-mono" font-size="10.5">${n.bdf}</text>`;
+      if (n.br) {
+        const r = st.reg[id];
+        if (r) {
+          const sub = st.hide === id ? '?' : hx(r[2]);
+          o += `<text x="${cx}" y="${n.y + 45}" text-anchor="middle" class="txt t-mono" font-size="10.5">P ${hx(r[0])} · S ${hx(r[1])} · Sub <tspan ${st.hide === id || (s.set && s.set[id]) ? 'font-weight="700" style="fill:var(--l-phy)"' : ''}>${sub}</tspan></text>`;
+        }
+      }
+    }
+    return o + '</g>';
+  }
+  function link(x1, y1, x2, y2, busKey, lx, ly, st, on) {
+    const b = st.bus[busKey];
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="${on ? 's-phy' : 's-muted'}" stroke-width="${on ? 5 : 2}" ${on ? '' : 'stroke-dasharray="4 4" opacity=".5"'}/>` +
+      `<text x="${lx}" y="${ly}" class="${b !== undefined ? 'txt' : 'txt-muted'} t-mono" font-size="11.5" ${b !== undefined ? 'font-weight="700"' : ''}>bus ${b !== undefined ? b : '?'}</text>`;
+  }
+  function render() {
+    const st = state(), s = S[k];
+    const swOn = st.found.has('usp');
+    let g = `<rect x="10" y="8" width="820" height="120" rx="10" class="acc" stroke-width="1.5" opacity=".55"/>
+      <text x="22" y="28" class="txt" font-size="13" font-weight="700">Root Complex</text>
+      <text x="818" y="28" text-anchor="end" class="txt t-mono" font-size="11.5" font-weight="700">bus 0</text>
+      <line x1="30" y1="44" x2="810" y2="44" class="s-acc" stroke-width="2.5"/>`;
+    ['hb', 'rciep', 'rpa', 'rpb'].forEach(id => { const n = N[id]; g += `<line x1="${n.x + n.w / 2}" y1="44" x2="${n.x + n.w / 2}" y2="60" class="s-acc" stroke-width="2"/>`; });
+    g += `<rect x="290" y="166" width="360" height="168" rx="12" class="${swOn ? 'sw' : 'fill-soft stroke-line'}" stroke-width="1.5" ${swOn ? 'opacity=".45"' : 'stroke-dasharray="6 4" opacity=".6"'}/>`;
+    if (swOn) g += `<text x="300" y="186" class="txt" font-size="12" font-weight="700">Switch</text>`;
+    g += link(470, 112, 470, 182, 'b1', 478, 152, st, st.found.has('usp'));
+    g += `<line x1="350" y1="252" x2="610" y2="252" class="${st.found.has('dsp0') ? 's-sw' : 's-muted'}" stroke-width="2.5" stroke-dasharray="7 4"/>`;
+    g += `<line x1="470" y1="234" x2="470" y2="252" class="s-muted" stroke-width="2"/><line x1="390" y1="252" x2="390" y2="268" class="s-muted" stroke-width="2"/><line x1="550" y1="252" x2="550" y2="268" class="s-muted" stroke-width="2"/>`;
+    const b2 = st.bus.b2;
+    g += `<text x="300" y="256" class="${b2 !== undefined ? 'txt' : 'txt-muted'} t-mono" font-size="11.5" ${b2 !== undefined ? 'font-weight="700"' : ''}>bus ${b2 !== undefined ? b2 : '?'}</text>`;
+    g += link(390, 320, 390, 380, 'b3', 398, 356, st, st.found.has('nic'));
+    g += link(550, 320, 550, 380, 'b4', 558, 356, st, st.found.has('nvme') || (s.rrs));
+    g += link(720, 112, 720, 380, 'b5', 728, 250, st, st.found.has('gpu'));
+    Object.keys(N).forEach(id => { g += box(id, st); });
+    $('en-svg').innerHTML = g;
+    $('en-step').textContent = `${k + 1} / ${S.length}`;
+    $('en-nb').innerHTML = Site.t({ zh: `下一個可用 bus 號：<b class="mono">${st.nb}</b>`, en: `next free bus number: <b class="mono">${st.nb}</b>` });
+    $('en-text').innerHTML = s[Site.lang];
+    // log: show lines of current step; hide the fix-up line until revealed
+    let f = s.f;
+    if (st.hide) f = f.replace(/Subordinate = \d\d/, 'Subordinate = ??');
+    $('en-log').textContent = f;
+    const ask = $('en-ask');
+    if (s.ask) {
+      if (revealed.has(k)) {
+        const g2 = revealed.get ? '' : '';
+        ask.innerHTML = `<div class="box ok" style="margin:.6em 0 0">${s.ask[Site.lang]}${lastGuess[k] !== undefined ? ' ' + (lastGuess[k] === s.ask.v ? Site.t({ zh: '你答對了 ✓', en: 'You got it ✓' }) : Site.t({ zh: `（你的答案：${lastGuess[k]}）`, en: `(your answer: ${lastGuess[k]})` })) : ''}</div>`;
+      } else {
+        ask.innerHTML = `<div class="w-controls" style="margin-top:8px">🤔 Subordinate = <input id="en-guess" size="4" class="mono" placeholder="?">
+          <button class="btn primary" id="en-check">${Site.t({ zh: '檢查', en: 'Check' })}</button>
+          <button class="btn" id="en-show">${Site.t({ zh: '顯示答案', en: 'Show answer' })}</button></div>`;
+        const go = (show) => {
+          const v = parseInt(($('en-guess').value || '').trim(), 16);
+          if (!show && isNaN(v)) { $('en-guess').focus(); return; }
+          if (!show) lastGuess[k] = v;
+          revealed.add(k); render();
+        };
+        $('en-check').onclick = () => go(false);
+        $('en-show').onclick = () => go(true);
+        $('en-guess').onkeydown = (e) => { if (e.key === 'Enter') go(false); };
+      }
+    } else ask.innerHTML = '';
+  }
+  const lastGuess = {};
+  $('en-next').onclick = () => { if (S[k].ask) revealed.add(k); k = Math.min(S.length - 1, k + 1); render(); };
+  $('en-prev').onclick = () => { k = Math.max(0, k - 1); render(); };
+  $('en-reset').onclick = () => { k = 0; revealed.clear(); for (const x in lastGuess) delete lastGuess[x]; render(); };
+  Site.onLang(render);
+})();
+
+/* ---------- BAR sizing calculator ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const P = [
+    { lo: 'FFFFC00C', hi: 'FFFFFFFF', zh: '64-bit Memory BAR（FFFF_C00Ch）', en: '64-bit memory BAR (FFFF_C00Ch)' },
+    { lo: 'FFFFF000', hi: '', zh: '32-bit Memory BAR（FFFF_F000h）', en: '32-bit memory BAR (FFFF_F000h)' },
+    { lo: '0000000C', hi: 'FFFFFFF0', zh: '大型 64-bit BAR（GPU）', en: 'Large 64-bit BAR (GPU)' },
+    { lo: 'FFFFFF01', hi: '', zh: 'I/O BAR（FFFF_FF01h）', en: 'I/O BAR (FFFF_FF01h)' },
+    { lo: '0000FFE1', hi: '', zh: '16-bit I/O BAR（高 16 bits 硬接 0）', en: '16-bit I/O BAR (upper 16 bits hard-wired 0)' },
+    { lo: '00000000', hi: '', zh: '未實作的 BAR', en: 'Unimplemented BAR' },
+    { lo: 'FFF0F000', hi: '', zh: '不合法的讀回值', en: 'Invalid read-back' }
+  ];
+  let quiz = null; // {size} when in quiz mode and not yet revealed
+  const px = (v) => { v = String(v || '').trim().replace(/^0x/i, '').replace(/[_\s]/g, '').replace(/h$/i, ''); return /^[0-9a-f]{1,8}$/i.test(v) ? BigInt('0x' + v) : null; };
+  const fmtSize = (b) => {
+    const u = [['EB', 60n], ['PB', 50n], ['TB', 40n], ['GB', 30n], ['MB', 20n], ['KB', 10n]];
+    for (const [n, s] of u) if (b >= (1n << s) && b % (1n << s) === 0n) return `${b >> s} ${n}`;
+    return `${b} B`;
+  };
+  const hx = (b, w) => { const s = b.toString(16).toUpperCase().padStart(w, '0'); return s.replace(/(.{4})(?=.)/g, '$1_'); };
+  function fillPresets() {
+    const sel = $('bw-preset'), v = sel.value;
+    sel.innerHTML = `<option value="">${Site.t({ zh: '— 範例 —', en: '— examples —' })}</option>` + P.map((p, i) => `<option value="${i}">${Site.t(p)}</option>`).join('');
+    sel.value = v;
+  }
+  function decode() {
+    const lo = px($('bw-lo').value), L = (z, e) => Site.t({ zh: z, en: e });
+    const out = [], bits = $('bw-bits');
+    if (lo === null) { $('bw-out').textContent = '⚠ ' + L('請輸入 1–8 位十六進位數字', 'Enter 1–8 hex digits'); bits.innerHTML = ''; return; }
+    const v = Number(lo), io = (v & 1) === 1, type = (v >> 1) & 3, is64 = !io && type === 2;
+    $('bw-hi-l').style.display = is64 ? '' : 'none';
+    // bit grid
+    let cells = '';
+    for (let b = 31; b >= 0; b--) cells += `<div class="cell" style="border:none; color:var(--muted); font-size:.62rem; cursor:default">${b % 4 === 0 || b === 31 ? b : ''}</div>`;
+    const lowMask = io ? 2 : 4;
+    for (let b = 31; b >= 0; b--) {
+      const one = (v >>> b) & 1;
+      let bg = 'var(--panel)', fg = 'var(--muted)';
+      if (b === 0) bg = 'var(--l-phy-soft)';
+      else if (!io && (b === 1 || b === 2)) bg = 'var(--l-tl-soft)';
+      else if (!io && b === 3) bg = 'var(--l-sw-soft)';
+      else if (io && b === 1) bg = 'var(--bg-soft)';
+      else if (one) { bg = 'var(--accent-soft)'; fg = 'var(--accent)'; }
+      if (b >= lowMask && one) fg = 'var(--accent)';
+      cells += `<div class="cell" title="bit ${b}" style="background:${bg}; color:${b < lowMask ? 'var(--text)' : fg}; font-weight:${one ? 700 : 400}; cursor:default">${one}</div>`;
+    }
+    bits.innerHTML = cells;
+    $('bw-legend').innerHTML = io
+      ? L('<span style="background:var(--l-phy-soft)">&nbsp;bit 0 I/O Space Indicator&nbsp;</span> <span style="background:var(--bg-soft)">&nbsp;bit 1 Reserved&nbsp;</span> <span style="background:var(--accent-soft)">&nbsp;可寫的位址位元&nbsp;</span>', '<span style="background:var(--l-phy-soft)">&nbsp;bit 0 I/O Space Indicator&nbsp;</span> <span style="background:var(--bg-soft)">&nbsp;bit 1 Reserved&nbsp;</span> <span style="background:var(--accent-soft)">&nbsp;writable address bits&nbsp;</span>')
+      : L('<span style="background:var(--l-phy-soft)">&nbsp;bit 0 Memory Space Indicator&nbsp;</span> <span style="background:var(--l-tl-soft)">&nbsp;bits 2:1 Memory Type&nbsp;</span> <span style="background:var(--l-sw-soft)">&nbsp;bit 3（舊稱 Prefetchable）&nbsp;</span> <span style="background:var(--accent-soft)">&nbsp;可寫的位址位元&nbsp;</span>', '<span style="background:var(--l-phy-soft)">&nbsp;bit 0 Memory Space Indicator&nbsp;</span> <span style="background:var(--l-tl-soft)">&nbsp;bits 2:1 Memory Type&nbsp;</span> <span style="background:var(--l-sw-soft)">&nbsp;bit 3 (formerly Prefetchable)&nbsp;</span> <span style="background:var(--accent-soft)">&nbsp;writable address bits&nbsp;</span>');
+    if (v === 0) {
+      out.push(L('讀回 0000_0000h：這個 BAR 沒有實作（§7.5.1.2.1：未實作的 BAR 必須硬接為 0）。', 'Read-back 0000_0000h: this BAR is not implemented (§7.5.1.2.1: unimplemented BARs are hard-wired to zero).'));
+      $('bw-out').textContent = out.join('\n'); $('bw-quiz').innerHTML = ''; return;
+    }
+    out.push(`bit 0       = ${v & 1}  → ${io ? 'I/O Space BAR' : 'Memory Space BAR'}`);
+    let full = 0n, width = 32n, masked;
+    if (io) {
+      out.push(`bit 1       = ${(v >> 1) & 1}  → Reserved`);
+      masked = lo & ~3n;
+      out.push(L(`遮掉 bits 1:0  → ${hx(masked, 8)}h`, `mask bits 1:0  → ${hx(masked, 8)}h`));
+    } else {
+      const tn = { 0: L('32-bit，可放在 4 GB 以下任何位置', '32-bit, anywhere below 4 GB'), 1: L('Reserved（舊 PCI 的 1 MB 以下）', 'Reserved (old PCI "below 1 MB")'), 2: L('64-bit，和下一個 BAR 合併使用', '64-bit, combined with the next BAR'), 3: 'Reserved' }[type];
+      out.push(`bits 2:1    = ${(type >> 1) & 1}${type & 1}b → ${tn}`);
+      out.push(`bit 3       = ${(v >> 3) & 1}  → ${L('舊稱 Prefetchable；Base 6.4 已廢棄此定義（undefined），建議 64-bit BAR 設 1', 'formerly Prefetchable; deprecated in Base 6.4 (undefined), recommended 1 for 64-bit BARs')}`);
+      masked = lo & ~0xFn;
+      out.push(L(`遮掉 bits 3:0  → ${hx(masked, 8)}h`, `mask bits 3:0  → ${hx(masked, 8)}h`));
+      if (type === 1 || type === 3) { out.push('⚠ ' + L('Memory Type 為保留值。', 'Memory Type is a reserved encoding.')); }
+    }
+    if (is64) {
+      const hi = px($('bw-hi').value);
+      if (hi === null) { out.push('⚠ ' + L('請輸入下一個 BAR 的讀回值（高 32 bits）', 'Enter the next BAR\'s read-back (upper 32 bits)')); $('bw-out').textContent = out.join('\n'); return; }
+      full = (hi << 32n) | masked; width = 64n;
+      out.push(L(`合併 64 bits     → ${hx(full, 16)}h`, `combined 64 bits → ${hx(full, 16)}h`));
+    } else full = masked;
+    if (full === 0n) { out.push('⚠ ' + L('沒有任何可寫位址位元，讀回值不合理。', 'No writable address bits: an implausible read-back.')); $('bw-out').textContent = out.join('\n'); return; }
+    const size = full & -full; // lowest set bit
+    const allMask = (1n << width) - 1n;
+    const contiguousTop = ((full | (size - 1n)) === allMask);
+    const invPlus = ((~full) & allMask) + 1n;
+    if (contiguousTop) {
+      out.push(`~${hx(full, Number(width) / 4)}h + 1 = ${hx(invPlus, Number(width) / 4)}h`);
+    } else {
+      out.push(L(`可寫位元的最低位 = bit ${size.toString(2).length - 1}`, `lowest writable bit = bit ${size.toString(2).length - 1}`));
+      const contiguousFromSize = ((full >> BigInt(size.toString(2).length - 1)) & ((full >> BigInt(size.toString(2).length - 1)) + 1n)) === 0n;
+      if (!contiguousFromSize) out.push('⚠ ' + L('可寫的位址位元必須從大小那一位一路連續到最高位，這個讀回值不合法（BAR 一定是 2 的冪次、自然對齊）。', 'The writable address bits must be contiguous from the size bit upward; this read-back is invalid (BARs are always power-of-two and naturally aligned).'));
+      else out.push(L(`高位沒有全部實作（例如 16-bit I/O 的高 16 bits 硬接 0），所以用「最低可寫位元」求大小，而不是直接 ~值+1。`, `The top bits are not all implemented (e.g. a 16-bit I/O BAR hard-wires bits 31:16), so the size comes from the lowest writable bit rather than ~value+1.`));
+    }
+    const sizeLine = L(`大小 = ${hx(size, 1)}h = ${fmtSize(size)}；基底位址必須是 ${fmtSize(size)} 的倍數`, `size = ${hx(size, 1)}h = ${fmtSize(size)}; the base must be a multiple of ${fmtSize(size)}`);
+    if (!io && size < 128n) out.push('⚠ ' + L('Memory BAR 最小為 128 bytes（§7.5.1.2.1）。', 'Memory BARs are at least 128 bytes (§7.5.1.2.1).'));
+    if (io && size > 256n) out.push('⚠ ' + L('I/O BAR 不可超過 256 bytes（§7.5.1.2.1）。', 'I/O BARs must not exceed 256 bytes (§7.5.1.2.1).'));
+    if (quiz && !quiz.shown) {
+      out.push(L('→ 大小 = ???（先在上面輸入你的答案）', '→ size = ??? (enter your answer above first)'));
+    } else out.push('→ ' + sizeLine);
+    $('bw-out').textContent = out.join('\n');
+    if (quiz) {
+      quiz.size = size;
+      if (!quiz.shown) {
+        $('bw-quiz').innerHTML = `<div class="w-controls">🤔 ${L('這個 BAR 多大？', 'How big is this BAR?')}
+          <select id="bw-guess">${[4n, 7n, 8n, 10n, 12n, 14n, 16n, 20n, 22n, 24n, 26n, 28n, 30n, 32n, 34n, 36n].map(e => `<option value="${(1n << e).toString()}">${fmtSize(1n << e)}</option>`).join('')}</select>
+          <button class="btn primary" id="bw-check">${L('檢查', 'Check')}</button></div>`;
+        $('bw-check').onclick = () => { quiz.guess = BigInt($('bw-guess').value); quiz.shown = true; decode(); };
+      } else {
+        const ok = quiz.guess === quiz.size;
+        $('bw-quiz').innerHTML = `<div class="box ${ok ? 'ok' : 'warn'}" style="margin:.4em 0">${ok ? L('答對了 ✓', 'Correct ✓') : L(`你選了 ${fmtSize(quiz.guess)}，正確答案是 ${fmtSize(quiz.size)}。`, `You chose ${fmtSize(quiz.guess)}; the answer is ${fmtSize(quiz.size)}.`)}</div>`;
+      }
+    } else $('bw-quiz').innerHTML = '';
+  }
+  function rand() {
+    const kind = Math.floor(Math.random() * 3);
+    let lo, hi = '';
+    if (kind === 2) { // io
+      const e = 4 + Math.floor(Math.random() * 5); lo = ((0xFFFFFFFF << e) >>> 0) | 1;
+    } else if (kind === 0) { // mem32
+      const e = 7 + Math.floor(Math.random() * 22); lo = ((0xFFFFFFFF << e) >>> 0) & 0xFFFFFFF0;
+    } else { // mem64
+      const e = 12 + Math.floor(Math.random() * 25);
+      const full = (((1n << 64n) - 1n) << BigInt(e)) & ((1n << 64n) - 1n);
+      lo = Number(full & 0xFFFFFFF0n) | 0xC; hi = (full >> 32n).toString(16).toUpperCase().padStart(8, '0');
+    }
+    $('bw-lo').value = (lo >>> 0).toString(16).toUpperCase().padStart(8, '0');
+    $('bw-hi').value = hi; $('bw-preset').value = '';
+    quiz = { shown: false }; decode();
+  }
+  $('bw-preset').onchange = () => { const p = P[$('bw-preset').value]; if (!p) return; $('bw-lo').value = p.lo; $('bw-hi').value = p.hi; quiz = null; decode(); };
+  $('bw-lo').oninput = () => { quiz = null; decode(); };
+  $('bw-hi').oninput = () => { quiz = null; decode(); };
+  $('bw-rand').onclick = rand;
+  $('bw-lo').value = P[0].lo; $('bw-hi').value = P[0].hi;
+  Site.onLang(() => { fillPresets(); decode(); });
+  $('bw-preset').value = '0';
+})();
+</script>
+<style>
+@media (max-width: 700px) { .en-grid { grid-template-columns: 1fr !important; } }
+#bw-bits .cell { padding: 3px 0; font-size: .72rem; }
+</style>
+</body>
+</html>

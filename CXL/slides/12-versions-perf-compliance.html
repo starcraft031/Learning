@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>版本演進、效能與相容性測試</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="12">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">CXL · Rev 3.2 · 12</div>
+  <h1><span class="zh">版本演進、效能與相容性測試</span><span class="en">Versions, performance &amp; compliance</span></h1>
+  <div class="sub"><span class="zh">CXL 1.1 → 2.0 → 3.0 → 3.1 → 3.2 各版新增什麼；效能監控與 Compliance 測試概觀；如何閱讀 CXL 規格。</span><span class="en">What each of CXL 1.1 → 2.0 → 3.0 → 3.1 → 3.2 added; performance monitoring and compliance; how to read the spec.</span></div>
+  <aside class="notes"><p class="zh">這一章來看版本演進、效能與相容性測試。CXL 1.1 → 2.0 → 3.0 → 3.1 → 3.2 各版新增什麼；效能監控與 Compliance 測試概觀；如何閱讀 CXL 規格。</p><p class="en">This chapter looks at versions, performance &amp; compliance. What each of CXL 1.1 → 2.0 → 3.0 → 3.1 → 3.2 added; performance monitoring and compliance; how to read the spec.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">同一顆 CXL Memory Device 在兩台主機上測到不同延遲。其中一台可否單憑延遲結果判定沒有符合規格？</p><p class="en">One CXL memory device shows different latency on two hosts. Can latency alone establish that one system fails compliance?</p></div>
+  <aside class="notes"><p class="zh">同一顆 CXL Memory Device 在兩台主機上測到不同延遲。其中一台可否單憑延遲結果判定沒有符合規格？</p><p class="en">One CXL memory device shows different latency on two hosts. Can latency alone establish that one system fails compliance?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">固定版本和組態</span><span class="en">Pin revision and configuration</span></h2>
+  <div class="card tl"><p class="zh">紀錄 CXL 版次、可用功能、協商的 Flit mode、Link Rate、寬度、媒體和拓樸。不同主機的組態需分欄對照。</p><p class="en">Record CXL revision, enabled capabilities, flit mode, link rate, width, media, and topology. Compare hosts using separate columns for their configurations.</p></div>
+  <aside class="notes"><p class="zh">紀錄 CXL 版次、可用功能、協商的 Flit mode、Link Rate、寬度、媒體和拓樸。不同主機的組態需分欄對照。</p><p class="en">Record CXL revision, enabled capabilities, flit mode, link rate, width, media, and topology. Compare hosts using separate columns for their configurations.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">效能測試與負載一同記錄</span><span class="en">Record workload with performance</span></h2>
+  <div class="card dll"><p class="zh">量測 latency 和 bandwidth 時，分開冷、熱資料，以及不同讀寫比例和並行度。工具應記錄 region 及 interleave 等可重現條件。</p><p class="en">For latency and bandwidth, separate cold and hot data, read/write ratios, and concurrency levels. Record the region and interleave settings for repeatability.</p></div>
+  <aside class="notes"><p class="zh">量測 latency 和 bandwidth 時，分開冷、熱資料，以及不同讀寫比例和並行度。工具應記錄 region 及 interleave 等可重現條件。</p><p class="en">For latency and bandwidth, separate cold and hot data, read/write ratios, and concurrency levels. Record the region and interleave settings for repeatability.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">合規測試有明確適用範圍</span><span class="en">Conformance tests have an explicit scope</span></h2>
+  <div class="card phy"><p class="zh">先辨識 Device Under Test、角色、拓樸及功能版本，再從相符的章節選測試內容。保存測試類型、預期行為及觀測到的證據。</p><p class="en">Identify the device under test, role, topology, and feature revision first. Select tests from the applicable section and save expected behavior and observed evidence.</p></div>
+  <aside class="notes"><p class="zh">先辨識 Device Under Test、角色、拓樸及功能版本，再從相符的章節選測試內容。保存測試類型、預期行為及觀測到的證據。</p><p class="en">Identify the device under test, role, topology, and feature revision first. Select tests from the applicable section and save expected behavior and observed evidence.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">以版本差異控制範圍</span><span class="en">Use revision history to manage change</span></h2>
+  <div class="card sw"><p class="zh">遇到規格升版，先分辨新功能、勘誤及用語更新。保留原測試基準並註明哪些新行為需要重新驗證。</p><p class="en">When updating the spec baseline, distinguish new features, errata, and wording changes. Preserve the previous test baseline and mark what requires revalidation.</p></div>
+  <aside class="notes"><p class="zh">遇到規格升版，先分辨新功能、勘誤及用語更新。保留原測試基準並註明哪些新行為需要重新驗證。</p><p class="en">When updating the spec baseline, distinguish new features, errata, and wording changes. Preserve the previous test baseline and mark what requires revalidation.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">兩邊應先記錄精確版本、協商模式、拓樸和測試負載，再依規格的測試前提驗證。效能評估和協定符合性是獨立的證據。</p><p class="en">Record exact revisions, negotiated modes, topology, and workload before checking against the specification&#x27;s test preconditions. Performance results and protocol compliance are separate evidence.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">版本和組態</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Revision and setup</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">先固定基準</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Pin baseline</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">測試拓樸</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Test topology</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">保存證據</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Record evidence</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">預期與觀測結果</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Expected and observed</text></svg></div>
+  <aside class="notes"><p class="zh">兩邊應先記錄精確版本、協商模式、拓樸和測試負載，再依規格的測試前提驗證。效能評估和協定符合性是獨立的證據。</p><p class="en">Record exact revisions, negotiated modes, topology, and workload before checking against the specification&#x27;s test preconditions. Performance results and protocol compliance are separate evidence.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">合規測試的拓樸與前提在哪裡確認？</p><p class="en">Where should you confirm topology and preconditions for a conformance test?</p></div>
+  <p class="zh">即使裝置符合規格，實際效能仍可能受到交錯、媒體、切換層數和軟體配置影響。</p><p class="en">Even compliant devices can show different performance due to interleaving, media, switch depth, and software configuration.</p>
+  <aside class="notes"><p class="zh">合規測試的拓樸與前提在哪裡確認？即使裝置符合規格，實際效能仍可能受到交錯、媒體、切換層數和軟體配置影響。這一題的答案是適用版本的 Compliance Testing 章節。</p><p class="en">Where should you confirm topology and preconditions for a conformance test? Even compliant devices can show different performance due to interleaving, media, switch depth, and software configuration. The answer is The compliance-testing chapter for the applicable revision.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+  <ul><li><span class="mono">第 13 章 / Ch 13</span> <span class="zh">讀效能考量及相關計數器。</span><span class="en">Read performance guidance and monitoring counters.</span></li><li><span class="mono">第 14 章、Revision History</span> <span class="zh">依版本找測試拓樸、適用 DUT 與功能。</span><span class="en">Locate revision-specific test topology, applicable DUTs, and features.</span></li></ul>
+  <p class="zh">完成後，回到課程首頁複習關聯章節。</p><p class="en">Return to the course home to revisit related chapters.</p>
+  <aside class="notes"><p class="zh">讀效能考量及相關計數器。依版本找測試拓樸、適用 DUT 與功能。完成後，回到課程首頁複習關聯章節。</p><p class="en">Read performance guidance and monitoring counters. Locate revision-specific test topology, applicable DUTs, and features. Return to the course home to revisit related chapters.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>中斷：INTx、MSI、MSI-X</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="06">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">PCIe · Base 6.4 · 06</div>
+  <h1><span class="zh">中斷：INTx、MSI、MSI-X</span><span class="en">Interrupts: INTx, MSI, MSI-X</span></h1>
+  <div class="sub"><span class="zh">為什麼 MSI 只是一個 Memory Write；MSI 與 MSI-X 的能力結構與差異。</span><span class="en">Why an MSI is just a memory write; MSI vs MSI-X capability structures.</span></div>
+  <aside class="notes"><p class="zh">這一章來看中斷：INTx、MSI、MSI-X。為什麼 MSI 只是一個 Memory Write；MSI 與 MSI-X 的能力結構與差異。</p><p class="en">This chapter looks at interrupts: INTx, MSI, MSI-X. Why an MSI is just a memory write; MSI vs MSI-X capability structures.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">網卡有多個接收佇列。如何讓不同 Queue 的中斷各自對應一個 CPU vector？</p><p class="en">A NIC has several receive queues. How can each queue interrupt be mapped to its own CPU vector?</p></div>
+  <aside class="notes"><p class="zh">網卡有多個接收佇列。如何讓不同 Queue 的中斷各自對應一個 CPU vector？</p><p class="en">A NIC has several receive queues. How can each queue interrupt be mapped to its own CPU vector?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">INTx 保留舊式中斷語意</span><span class="en">INTx preserves legacy interrupt semantics</span></h2>
+  <div class="card tl"><p class="zh">PCIe 裝置以 Assert 與 Deassert 訊息模擬舊式 INTx 電位，系統可共享一條邏輯線。處理器上看到中斷後，驅動程式要檢查裝置狀態。</p><p class="en">PCIe devices use assert and deassert messages to emulate legacy INTx level behavior. A logical line can be shared. A driver examines device status after receiving the interrupt.</p></div>
+  <aside class="notes"><p class="zh">PCIe 裝置以 Assert 與 Deassert 訊息模擬舊式 INTx 電位，系統可共享一條邏輯線。處理器上看到中斷後，驅動程式要檢查裝置狀態。</p><p class="en">PCIe devices use assert and deassert messages to emulate legacy INTx level behavior. A logical line can be shared. A driver examines device status after receiving the interrupt.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">MSI 以寫入送通知</span><span class="en">MSI delivers a write</span></h2>
+  <div class="card dll"><p class="zh">由軟體配置 Message Address 與 Message Data。裝置送出符合配置的 Memory Write 時，主機的中斷機制就能將其轉成指定的 vector。</p><p class="en">Software configures the message address and message data. The device issues a corresponding memory write, which the host interrupt mechanism maps to the intended vector.</p></div>
+  <aside class="notes"><p class="zh">由軟體配置 Message Address 與 Message Data。裝置送出符合配置的 Memory Write 時，主機的中斷機制就能將其轉成指定的 vector。</p><p class="en">Software configures the message address and message data. The device issues a corresponding memory write, which the host interrupt mechanism maps to the intended vector.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">MSI-X 讓多個向量獨立配置</span><span class="en">MSI-X configures vectors independently</span></h2>
+  <div class="card phy"><p class="zh">MSI-X Table 有每個 vector 對應的位址、資料及控制欄位。Capability 告訴軟體 Table 和 PBA 位於 BAR 的哪個位置。</p><p class="en">Each MSI-X table entry has an address, data, and control field. The capability points software to the table and pending bit array through BAR locations.</p></div>
+  <aside class="notes"><p class="zh">MSI-X Table 有每個 vector 對應的位址、資料及控制欄位。Capability 告訴軟體 Table 和 PBA 位於 BAR 的哪個位置。</p><p class="en">Each MSI-X table entry has an address, data, and control field. The capability points software to the table and pending bit array through BAR locations.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">遮罩與 Pending Bit</span><span class="en">Masking and pending bits</span></h2>
+  <div class="card sw"><p class="zh">遮罩控制某個通知是否可送。追查漏中斷時，將 Queue 狀態、遮罩、Pending Bit 和實際 vector 映射分別記錄。</p><p class="en">Masking controls whether a notification can be sent. When investigating a missing interrupt, record the queue state, mask, pending bit, and vector mapping separately.</p></div>
+  <aside class="notes"><p class="zh">遮罩控制某個通知是否可送。追查漏中斷時，將 Queue 狀態、遮罩、Pending Bit 和實際 vector 映射分別記錄。</p><p class="en">Masking controls whether a notification can be sent. When investigating a missing interrupt, record the queue state, mask, pending bit, and vector mapping separately.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">若裝置與平台支援 MSI-X，可分配多個 vector，將不同 Queue 對應到各自的 MSI-X Table entry，再由作業系統配置目標與中斷親和性。</p><p class="en">With MSI-X support on the device and platform, the driver can allocate several vectors and associate queues with separate table entries. The OS configures targets and interrupt affinity.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">網卡 Queue</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">NIC queue</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">選用 entry</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Select entry</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">MSI-X Table</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">MSI-X table</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">Memory Write</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Memory write</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">CPU 中斷向量</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">CPU interrupt vector</text></svg></div>
+  <aside class="notes"><p class="zh">若裝置與平台支援 MSI-X，可分配多個 vector，將不同 Queue 對應到各自的 MSI-X Table entry，再由作業系統配置目標與中斷親和性。</p><p class="en">With MSI-X support on the device and platform, the driver can allocate several vectors and associate queues with separate table entries. The OS configures targets and interrupt affinity.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">MSI 在 PCIe 上是哪種交易？</p><p class="en">What transaction carries an MSI on PCIe?</p></div>
+  <p class="zh">MSI 是以 Memory Write 送出的中斷通知。作業系統還需要依照裝置規則使用狀態暫存器或 Queue 判斷事件來源。</p><p class="en">MSI is an interrupt notification sent as a memory write. The OS still uses the device&#x27;s status or queue rules to identify the event.</p>
+  <aside class="notes"><p class="zh">MSI 在 PCIe 上是哪種交易？MSI 是以 Memory Write 送出的中斷通知。作業系統還需要依照裝置規則使用狀態暫存器或 Queue 判斷事件來源。這一題的答案是Memory Write。</p><p class="en">What transaction carries an MSI on PCIe? MSI is an interrupt notification sent as a memory write. The OS still uses the device&#x27;s status or queue rules to identify the event. The answer is Memory write.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
+  <ul><li><span class="mono">§6.1</span> <span class="zh">讀 INTx 與 Message Signaled Interrupt 的行為。</span><span class="en">Read the behavior of INTx and message-signaled interrupts.</span></li><li><span class="mono">§7.7.1–7.7.2</span> <span class="zh">比較 MSI 及 MSI-X 的 capability、Table 和 PBA。</span><span class="en">Compare MSI and MSI-X capability structures, the table, and pending bits.</span></li></ul>
+  <p class="zh">接著閱讀第 07 章。</p><p class="en">Continue with Chapter 7.</p>
+  <aside class="notes"><p class="zh">讀 INTx 與 Message Signaled Interrupt 的行為。比較 MSI 及 MSI-X 的 capability、Table 和 PBA。接著閱讀第 07 章。</p><p class="en">Read the behavior of INTx and message-signaled interrupts. Compare MSI and MSI-X capability structures, the table, and pending bits. Continue with Chapter 7.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

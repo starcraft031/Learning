@@ -1,0 +1,79 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.479
+This chapter looks at why CXL exists.
+
+00:00:03.562 --> 00:00:08.831
+The memory wall, cache coherency, accelerators and memory expansion;
+
+00:00:08.914 --> 00:00:14.028
+how CXL rides on the PCIe PHY (Flex Bus).
+
+00:00:14.600 --> 00:00:19.858
+A host wants to add external capacity to its system physical address space.
+
+00:00:19.942 --> 00:00:25.205
+Should its CPU treat that capacity as device registers or map it as memory?
+
+00:00:25.800 --> 00:00:33.248
+Once the host maps available CXL memory capacity into system address space, the CPU can use
+
+00:00:33.332 --> 00:00:35.751
+ordinary loads and stores.
+
+00:00:35.834 --> 00:00:40.313
+The platform must steer those addresses to the correct link and device.
+
+00:00:40.800 --> 00:00:44.649
+CXL.io handles configuration and I/O.
+
+00:00:44.732 --> 00:00:50.246
+CXL.cache lets an accelerator keep coherent copies of host memory.
+
+00:00:50.329 --> 00:00:55.218
+CXL.mem lets the host access device-attached memory.
+
+00:00:55.800 --> 00:01:00.438
+Mark where the data lives and who issues the request or manages coherence.
+
+00:01:00.522 --> 00:01:06.345
+This separates the common directions of CXL.cache and CXL.mem.
+
+00:01:06.800 --> 00:01:12.553
+PCIe-style enumeration locates CXL devices and control registers.
+
+00:01:12.637 --> 00:01:19.270
+Using device capacity also requires topology and capacity checks and configuration of address
+
+00:01:19.353 --> 00:01:20.898
+decoders.
+
+00:01:21.400 --> 00:01:26.953
+The host discovers a typical CXL Type 3 device through CXL.io.
+
+00:01:27.037 --> 00:01:32.910
+Once configured, its memory capacity is accessed with CXL.mem.
+
+00:01:32.994 --> 00:01:37.807
+Configuration accesses and the memory decode path serve different roles.
+
+00:01:38.400 --> 00:01:43.963
+Which protocol lets an accelerator maintain coherent cached copies of host memory?
+
+00:01:44.047 --> 00:01:48.795
+Coherence governs copies of data at the same address and their visibility.
+
+00:01:48.878 --> 00:01:54.187
+Performance also depends on latency, bandwidth, topology, and workload.
+
+00:01:54.270 --> 00:01:57.204
+The answer is CXL.cache.
+
+00:01:57.800 --> 00:02:03.049
+Read the motivation, Flex Bus link features, and layering first.
+
+00:02:03.132 --> 00:02:06.981
+Follow device types into the transaction protocols.
+
+00:02:07.064 --> 00:02:09.378
+Continue with Chapter 1.

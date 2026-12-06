@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>03 Flow Control 與 Ordering</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-root="../" data-page="chapter" data-ch="03">
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+
+<header class="ch-head">
+  <span class="kicker">CHAPTER 03</span>
+  <h1><span class="zh">Flow Control 與 Ordering</span><span class="en">Flow control &amp; ordering</span></h1>
+  <div class="ch-meta">
+    <span class="pill spec">PCIe Base 6.4 · §2.4–2.6, §3.4</span>
+    <span class="pill">⏱ 45 min</span>
+    <span class="pill"><span class="zh">先備：第 2 章（TLP 類型、Posted / Non-Posted）</span><span class="en">Prereq: Chapter 2 (TLP types, posted / non-posted)</span></span>
+  </div>
+</header>
+
+<div class="box goals">
+  <div class="box-title">🎯 <span class="zh">學完本章，你能夠…</span><span class="en">After this chapter you can…</span></div>
+  <ul class="zh">
+    <li>算出任一個 TLP 會消耗哪幾種 <span class="g">Credit</span>、各幾個（例如 256-byte 的 MWr = 1 PH + 16 PD）。</li>
+    <li>用 CREDITS_CONSUMED、CREDIT_LIMIT 與模數運算，判斷傳送端此刻能不能送出某個 TLP。</li>
+    <li>描述 InitFC1 → InitFC2 → UpdateFC 的流程，以及它和 DL_Init / DL_Up 的關係。</li>
+    <li>讀懂 Table 2-42 排序表，解釋為何 Posted 必須能超越 Non-Posted、而 Read 不能超越先前的 Write。</li>
+    <li>分辨 TC 與 <span class="g">VC</span>，並在規格中找到 TC/VC 對映規則與 VC 仲裁方式。</li>
+  </ul>
+  <ul class="en">
+    <li>Work out which <span class="g">Credit</span> types any TLP consumes and how many (e.g. a 256-byte MWr = 1 PH + 16 PD).</li>
+    <li>Use CREDITS_CONSUMED, CREDIT_LIMIT and modular arithmetic to decide whether a transmitter may send a TLP right now.</li>
+    <li>Describe the InitFC1 → InitFC2 → UpdateFC flow and how it relates to DL_Init / DL_Up.</li>
+    <li>Read Table 2-42 and explain why posted requests must be able to pass non-posted ones, while a read must not pass an earlier write.</li>
+    <li>Tell a TC from a <span class="g">VC</span>, and find the TC/VC mapping rules and VC arbitration schemes in the spec.</li>
+  </ul>
+</div>
+
+<div class="box tldr">
+  <div class="box-title">💡 <span class="zh">一句話總結</span><span class="en">In one sentence</span></div>
+  <p class="zh">接收端事先用 Credit 告訴傳送端「我還有多少 Buffer」，傳送端沒有足夠 Credit 就不送，所以 PCIe 從不因為 Buffer 滿而丟封包；排序規則則決定「有人被卡住時誰可以超車」——既要保住生產者/消費者語意，又不能讓系統死結。</p>
+  <p class="en">The receiver tells the transmitter in advance how much buffer it has, in credits, and the transmitter never sends without enough of them, so PCIe never drops a packet for lack of buffer space; the ordering rules decide who may overtake whom when something is stuck, preserving producer/consumer semantics without ever deadlocking.</p>
+</div>
+
+<div class="box predict">
+  <div class="box-title">🤔 <span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">一個 Switch Port 對 Endpoint 宣告了 PH = 2、PD = 16、NPH = 1。Endpoint 連續送出<b>三個 128-byte 的 Memory Write</b>，接著一個 <b>Memory Read</b>。Switch 還沒處理任何封包，也還沒回送 Credit。<b>有幾個 TLP 能立刻送出？最後那個 MRd 會不會被卡住？如果會，是因為 Credit 不夠還是別的原因？</b>寫下答案，到第 5 節的模擬器驗證。</p>
+  <p class="en">A switch port has advertised PH = 2, PD = 16 and NPH = 1 to an endpoint. The endpoint issues <b>three 128-byte memory writes</b> back to back, then one <b>memory read</b>. The switch has not processed anything or returned any credit yet. <b>How many TLPs leave immediately? Is the final MRd stuck, and if so, is it for lack of credit or for some other reason?</b> Write your answer down and check it with the simulator in section 5.</p>
+</div>
+
+<h2 id="why"><span class="zh">1. 為什麼要用 Credit？</span><span class="en">1. Why credits?</span></h2>
+<p class="zh">每個接收端的 Buffer 都有限。若傳送端不管三七二十一一直送，Buffer 滿了只能丟封包，再靠上層逾時重送——乙太網路就是這樣做的。PCIe 選擇了另一條路：<b>接收端先把自己的 Buffer 大小以「Credit」為單位告訴對方，傳送端每送一個 TLP 就扣掉相應的 Credit；Credit 不夠就等</b>。接收端把 TLP 處理掉、空出 Buffer 後，再用 <code>UpdateFC</code> <span class="g">DLLP</span> 把 Credit「還」回去。結果是：TLP 永遠不會因為接收端沒有空間而被丟棄。</p>
+<p class="en">Every receiver has finite buffers. A transmitter that just keeps sending will eventually overflow them, and the only option left is to drop packets and rely on an upper layer to time out and resend; that is what Ethernet does. PCIe takes the other road: <b>the receiver first tells the other side how much buffer it has, counted in "credits"; the transmitter deducts credits for every TLP it sends, and waits when it doesn't have enough.</b> When the receiver processes TLPs and frees space, it "returns" credits with <code>UpdateFC</code> <span class="g">DLLP</span>s. The result: a TLP is never discarded because the receiver had no room for it.</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 300" role="img" aria-label="Credit-based flow control between a transmitter and a receiver">
+  <defs>
+    <marker id="f31a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-tl"/></marker>
+    <marker id="f31b" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-dll"/></marker>
+  </defs>
+  <rect x="20" y="30" width="250" height="240" rx="10" class="fill-soft stroke-line" stroke-width="1.5"/>
+  <text x="145" y="54" text-anchor="middle" class="txt" font-weight="700" font-size="14">Transmitter (Port A)</text>
+  <g font-size="11" text-anchor="middle">
+    <rect x="40" y="70" width="58" height="26" rx="5" class="tl" stroke-width="1.2"/><text x="69" y="88" class="txt">MWr</text>
+    <rect x="102" y="70" width="58" height="26" rx="5" class="tl" stroke-width="1.2"/><text x="131" y="88" class="txt">MRd</text>
+    <rect x="164" y="70" width="58" height="26" rx="5" class="sw" stroke-width="1.2"/><text x="193" y="88" class="txt">CplD</text>
+  </g>
+  <text x="145" y="114" text-anchor="middle" class="txt-muted" font-size="11">TLPs waiting to be sent</text>
+  <polygon points="145,126 205,156 145,186 85,156" class="acc" stroke-width="1.5"/>
+  <text x="145" y="153" text-anchor="middle" class="txt" font-size="12" font-weight="700">FC gate</text>
+  <text x="145" y="168" text-anchor="middle" class="txt-muted" font-size="10">enough credit?</text>
+  <text x="145" y="212" text-anchor="middle" class="txt t-mono" font-size="11">CREDIT_LIMIT[6]</text>
+  <text x="145" y="230" text-anchor="middle" class="txt t-mono" font-size="11">CREDITS_CONSUMED[6]</text>
+  <text x="145" y="254" text-anchor="middle" class="txt-muted" font-size="10">one pair per credit type, per VC</text>
+
+  <line x1="275" y1="120" x2="500" y2="120" class="s-tl" stroke-width="3" marker-end="url(#f31a)"/>
+  <text x="388" y="110" text-anchor="middle" class="txt" font-size="12">TLPs (each consumes credits)</text>
+  <line x1="500" y1="200" x2="275" y2="200" class="s-dll" stroke-width="3" stroke-dasharray="7 4" marker-end="url(#f31b)"/>
+  <text x="388" y="222" text-anchor="middle" class="txt" font-size="12">UpdateFC DLLPs (credits returned)</text>
+  <text x="388" y="160" text-anchor="middle" class="txt-muted" font-size="11">one Link · per hop, not end to end</text>
+
+  <rect x="510" y="30" width="250" height="240" rx="10" class="fill-soft stroke-line" stroke-width="1.5"/>
+  <text x="635" y="54" text-anchor="middle" class="txt" font-weight="700" font-size="14">Receiver (Port B)</text>
+  <g font-size="11" text-anchor="middle">
+    <rect x="530" y="70" width="100" height="40" rx="6" class="tl" stroke-width="1.2"/><text x="580" y="94" class="txt">P Hdr (PH)</text>
+    <rect x="640" y="70" width="100" height="40" rx="6" class="tl" stroke-width="1.2"/><text x="690" y="94" class="txt">P Data (PD)</text>
+    <rect x="530" y="118" width="100" height="40" rx="6" class="acc" stroke-width="1.2"/><text x="580" y="142" class="txt">NP Hdr (NPH)</text>
+    <rect x="640" y="118" width="100" height="40" rx="6" class="acc" stroke-width="1.2"/><text x="690" y="142" class="txt">NP Data (NPD)</text>
+    <rect x="530" y="166" width="100" height="40" rx="6" class="sw" stroke-width="1.2"/><text x="580" y="190" class="txt">Cpl Hdr (CplH)</text>
+    <rect x="640" y="166" width="100" height="40" rx="6" class="sw" stroke-width="1.2"/><text x="690" y="190" class="txt">Cpl Data (CplD)</text>
+  </g>
+  <text x="635" y="230" text-anchor="middle" class="txt t-mono" font-size="11">CREDITS_ALLOCATED[6]</text>
+  <text x="635" y="254" text-anchor="middle" class="txt-muted" font-size="10">grows as the TL drains its buffers</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 3-1　Credit 式流量控制：接收端的六種 Buffer 各自有 Credit，傳送端在「FC gate」檢查後才送出；Credit 由 UpdateFC DLLP 歸還。</span><span class="en">Figure 3-1. Credit-based flow control: each of the receiver's six buffer types has its own credits, the transmitter checks its FC gate before sending, and credits come back in UpdateFC DLLPs.</span></figcaption>
+</figure>
+
+<p class="zh">三個一開始就要記住的性質：</p>
+<p class="en">Three properties to remember from the start:</p>
+<ul class="zh">
+  <li><b>逐 Link（point-to-point），不是端到端</b>（§2.6、Figure 2-97）。Credit 只描述「對面那個 Port」的 Buffer；拿到 Credit 不代表 TLP 已到達最終的 <span class="g">Completer</span>。</li>
+  <li><b>Credit 歸還 ≠ 交易完成</b>。§2.6.1 明文禁止根據 Credit 是否歸還來判斷交易是否完成或已被系統看見；它只是 Buffer 管理。</li>
+  <li><b>Flow Control 屬於 Transaction Layer</b>。LCRC、Framing、DLLP 本身都不耗 Credit；Data Link Layer 因錯誤而重送（replay）同一個 TLP 時，也不會再扣一次 Credit。</li>
+</ul>
+<ul class="en">
+  <li><b>Per link (point-to-point), not end to end</b> (§2.6, Figure 2-97). Credits describe the buffers of the port on the other side of this link; having credit does not mean the TLP has reached its final <span class="g">Completer</span>.</li>
+  <li><b>Credit return ≠ transaction complete.</b> §2.6.1 explicitly forbids judging completion or system visibility from the return of credits; it is buffer management only.</li>
+  <li><b>Flow control is a Transaction Layer function.</b> LCRC, framing and DLLPs consume no credits, and when the Data Link Layer replays a TLP after an error, no credits are deducted a second time.</li>
+</ul>
+
+<h2 id="types"><span class="zh">2. 六種 Credit 與計算單位</span><span class="en">2. Six credit types and their units</span></h2>
+<p class="zh">Flow Control 把 TLP 分成三類（與第 2 章、以及下面的排序規則一致）：<span class="g">Posted</span>（P：Memory Write、Message）、<span class="g">Non-Posted</span>（NP：所有 Read、I/O Write、Configuration Write、AtomicOp、DMWr）、Completion（Cpl）。每一類再分成 Header 與 Data 兩種 Credit，所以每個 VC 有六種（Table 2-48）：</p>
+<p class="en">Flow control splits TLPs into three classes (the same ones used in Chapter 2 and in the ordering rules below): <span class="g">Posted</span> (P: memory writes, messages), <span class="g">Non-Posted</span> (NP: all reads, I/O writes, configuration writes, AtomicOps, DMWr) and Completions (Cpl). Each class has a header credit and a data credit, giving six types per VC (Table 2-48):</p>
+
+<div class="table-wrap"><table>
+<tr><th><span class="zh">Credit 類型</span><span class="en">Credit type</span></th><th><span class="zh">追蹤的內容</span><span class="en">Tracks</span></th><th><span class="zh">1 個 Credit 代表</span><span class="en">One credit is</span></th></tr>
+<tr><td><b>PH</b> / <b>PD</b></td><td><span class="zh">Posted Request 的 Header / Data payload</span><span class="en">Posted request headers / data payload</span></td><td rowspan="3"><span class="zh"><b>Header</b>：一個最大尺寸的 Header（含 TLP Digest，即 ECRC；支援 End-End Prefix 時還要加上 Prefix）<br><b>Data</b>：<b>4 DW = 16 bytes</b></span><span class="en"><b>Header</b>: one maximum-size header (including the TLP Digest, i.e. ECRC, plus End-End Prefixes if supported)<br><b>Data</b>: <b>4 DW = 16 bytes</b></span></td></tr>
+<tr><td><b>NPH</b> / <b>NPD</b></td><td><span class="zh">Non-Posted Request 的 Header / Data</span><span class="en">Non-posted request headers / data</span></td></tr>
+<tr><td><b>CplH</b> / <b>CplD</b></td><td><span class="zh">Completion 的 Header / Data</span><span class="en">Completion headers / data</span></td></tr>
+</table></div>
+<p class="zh">每個 TLP 消耗的量（Table 2-49）：資料部分是 <code>n = Roundup(Length / 4)</code>，Length 以 DW 為單位。常見例子：</p>
+<p class="en">What each TLP consumes (Table 2-49): the data part is <code>n = Roundup(Length / 4)</code>, with Length in DW. Common cases:</p>
+<div class="table-wrap"><table>
+<tr><th>TLP</th><th><span class="zh">消耗</span><span class="en">Consumes</span></th><th><span class="zh">例子</span><span class="en">Example</span></th></tr>
+<tr><td>Memory / I/O / Configuration Read</td><td>1 NPH</td><td><span class="zh">讀 4 KB 也只要 1 NPH——資料走的是對方回傳的 Completion</span><span class="en">Even a 4 KB read costs only 1 NPH; the data travels in the returning completions</span></td></tr>
+<tr><td>Memory Write</td><td>1 PH + n PD</td><td><span class="zh">256 B → 1 PH + 16 PD；4 B → 1 PH + 1 PD</span><span class="en">256 B → 1 PH + 16 PD; 4 B → 1 PH + 1 PD</span></td></tr>
+<tr><td>I/O, Configuration Write</td><td>1 NPH + 1 NPD</td><td><span class="zh">資料最多 1 DW</span><span class="en">At most 1 DW of data</span></td></tr>
+<tr><td>AtomicOp, DMWr</td><td>1 NPH + n NPD</td><td></td></tr>
+<tr><td><span class="zh">Message（無 / 有資料）</span><span class="en">Message (without / with data)</span></td><td><span class="zh">1 PH（+ n PD）</span><span class="en">1 PH (+ n PD)</span></td><td><span class="zh">MSI 不是 Message，而是 Memory Write</span><span class="en">An MSI is a memory write, not a message</span></td></tr>
+<tr><td>Memory Read Completion</td><td>1 CplH + n CplD</td><td><span class="zh">128 B 的 CplD → 1 CplH + 8 CplD</span><span class="en">A 128 B CplD → 1 CplH + 8 CplD</span></td></tr>
+<tr><td>I/O, Config Read / AtomicOp Completion</td><td>1 CplH + 1 CplD</td><td></td></tr>
+<tr><td>I/O, Config Write, DMWr Completion</td><td>1 CplH</td><td></td></tr>
+</table></div>
+
+<h3><span class="zh">最少要宣告多少？「無限」Credit</span><span class="en">Minimum advertisements and "infinite" credits</span></h3>
+<p class="zh">Table 2-50 規定初始化時最少要宣告的量。以不使用 Scaled Flow Control 為例：PH、NPH 至少 1；PD 至少 <code>Rx_MPS_Limit / 16 bytes</code>（Rx_MPS_Limit 為 1024 bytes 時是 <code>040h</code> = 64），保證至少放得下一個最大 payload 的寫入。<b>Completion 最特別</b>：Switch 與支援 Root Port 之間 peer-to-peer 的 Root Complex 宣告有限值即可；但 <b>Endpoint，以及不支援 Root Port 間 peer-to-peer 的 Root Complex，必須宣告「無限」的 CplH 與 CplD</b>。</p>
+<p class="en">Table 2-50 sets the minimum advertisement at initialization. Without Scaled Flow Control: PH and NPH at least 1; PD at least <code>Rx_MPS_Limit / 16 bytes</code> (<code>040h</code> = 64 when Rx_MPS_Limit is 1024 bytes), so at least one maximum-payload write always fits. <b>Completions are special</b>: switches, and root complexes that support peer-to-peer between root ports, may advertise finite values, but <b>endpoints, and root complexes without root-port peer-to-peer, must advertise infinite CplH and CplD</b>.</p>
+<div class="box note">
+  <div class="box-title">📌 <span class="zh">為什麼 Endpoint 要宣告無限 Completion Credit？</span><span class="en">Why must endpoints advertise infinite completion credits?</span></div>
+  <p class="zh">Completion 是 Requester 自己要的：一個 Requester 在發出 Memory Read 之前，就應該已經預留好存放回應資料的空間。既然空間早已保證，傳送端就沒有理由再對 Completion 做節流；而且 Completion 一旦卡住，就會連帶卡住等待它的一切（§2.4 也規定 Endpoint 永遠不得拒收 Completion）。「無限」在 DLLP 中是一個<b>編碼</b>：Non-Flit Mode 不使用 Scaled FC 時，HdrFC/DataFC = 0 且 Scale = 00b 即為 [Infinite.1]。宣告無限後就不需要再送 UpdateFC；若送了，數值欄位必須是 0。</p>
+  <p class="en">Completions are something the requester asked for: before issuing a memory read, a requester should already have reserved room for the returning data. Since space is guaranteed, there is no reason for the transmitter to throttle completions, and a stuck completion would block everything waiting on it (§2.4 also says endpoints are never permitted to block acceptance of a completion). "Infinite" is an <b>encoding</b> in the DLLP: in Non-Flit Mode without Scaled FC, HdrFC/DataFC = 0 with Scale = 00b is [Infinite.1]. After an infinite advertisement no UpdateFCs are needed; if any are sent, their value fields must be zero.</p>
+</div>
+
+<h2 id="init"><span class="zh">3. 初始化：InitFC1、InitFC2 與 UpdateFC</span><span class="en">3. Initialization: InitFC1, InitFC2 and UpdateFC</span></h2>
+<p class="zh">Credit 的初始值要在 Link 起來之後、任何 TLP 送出之前交換。這發生在 Data Link Layer 的 <b>DL_Init</b> 狀態（第 4 章會完整介紹 DL 狀態機），規則在 §3.4.1：每個 VC 的初始化有兩個狀態 <b>FC_INIT1</b> 與 <b>FC_INIT2</b>。VC0 在進入 DL_Init 時自動開始；VC1–7 則在軟體設定 VC Enable 後才開始。</p>
+<p class="en">Initial credit values must be exchanged after the link comes up and before any TLP is sent. This happens in the Data Link Layer's <b>DL_Init</b> state (Chapter 4 covers the DL state machine), following §3.4.1: each VC goes through two states, <b>FC_INIT1</b> and <b>FC_INIT2</b>. VC0 starts automatically on entry to DL_Init; VC1–7 start when software sets their VC Enable bits.</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 360" role="img" aria-label="Flow control initialization ladder diagram">
+  <defs>
+    <marker id="f32a" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" class="c-dll"/></marker>
+    <marker id="f32b" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" class="c-tl"/></marker>
+  </defs>
+  <text x="230" y="22" text-anchor="middle" class="txt" font-weight="700" font-size="14">Port A</text>
+  <text x="550" y="22" text-anchor="middle" class="txt" font-weight="700" font-size="14">Port B</text>
+  <line x1="230" y1="32" x2="230" y2="345" class="s-muted" stroke-width="2"/>
+  <line x1="550" y1="32" x2="550" y2="345" class="s-muted" stroke-width="2"/>
+  <!-- state bands left -->
+  <rect x="20" y="40" width="160" height="110" rx="6" class="dll" stroke-width="1.2"/>
+  <text x="100" y="80" text-anchor="middle" class="txt" font-size="13" font-weight="700">FC_INIT1</text>
+  <text x="100" y="100" text-anchor="middle" class="txt-muted" font-size="11">DL_Down · TLPs blocked</text>
+  <rect x="20" y="158" width="160" height="92" rx="6" class="dll" stroke-width="1.2"/>
+  <text x="100" y="195" text-anchor="middle" class="txt" font-size="13" font-weight="700">FC_INIT2</text>
+  <text x="100" y="215" text-anchor="middle" class="txt-muted" font-size="11">DL_Up · TLPs still blocked</text>
+  <rect x="20" y="258" width="160" height="84" rx="6" class="tl" stroke-width="1.2"/>
+  <text x="100" y="294" text-anchor="middle" class="txt" font-size="13" font-weight="700">DL_Active</text>
+  <text x="100" y="314" text-anchor="middle" class="txt-muted" font-size="11">VC0 may carry TLPs</text>
+  <!-- messages -->
+  <g font-size="11">
+    <line x1="230" y1="52" x2="550" y2="78" class="s-dll" stroke-width="2" marker-end="url(#f32a)"/>
+    <text x="390" y="56" text-anchor="middle" class="txt">InitFC1-P · InitFC1-NP · InitFC1-Cpl</text>
+    <line x1="550" y1="92" x2="230" y2="118" class="s-dll" stroke-width="2" marker-end="url(#f32a)"/>
+    <text x="390" y="98" text-anchor="middle" class="txt">InitFC1-P · NP · Cpl (HdrFC / DataFC values)</text>
+    <text x="240" y="140" class="txt-muted">A has all 3 values → FI1 set → FC_INIT2</text>
+    <line x1="230" y1="170" x2="550" y2="196" class="s-dll" stroke-width="2" marker-end="url(#f32a)"/>
+    <text x="390" y="174" text-anchor="middle" class="txt">InitFC2-P · InitFC2-NP · InitFC2-Cpl</text>
+    <line x1="550" y1="208" x2="230" y2="234" class="s-dll" stroke-width="2" marker-end="url(#f32a)"/>
+    <text x="390" y="214" text-anchor="middle" class="txt">InitFC2 (values ignored by the receiver)</text>
+    <text x="240" y="252" class="txt-muted">any InitFC2 / TLP / UpdateFC received → FI2 → done</text>
+    <line x1="230" y1="278" x2="550" y2="296" class="s-tl" stroke-width="3" marker-end="url(#f32b)"/>
+    <text x="390" y="280" text-anchor="middle" class="txt">TLP (consumes credits)</text>
+    <line x1="550" y1="312" x2="230" y2="330" class="s-dll" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f32a)"/>
+    <text x="390" y="338" text-anchor="middle" class="txt">UpdateFC-P (credits returned)</text>
+  </g>
+  <text x="560" y="140" class="txt-muted" font-size="11">repeat every ≤ 34 μs</text>
+  <text x="560" y="155" class="txt-muted" font-size="11">until the state ends</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 3-2　VC0 的 Flow Control 初始化（Non-Flit Mode，簡化）。兩端各自走 FC_INIT1 → FC_INIT2；只標出 Port A 的狀態。真實例子見規格 Figure 3-3。</span><span class="en">Figure 3-2. Flow-control initialization of VC0 (Non-Flit Mode, simplified). Each port walks FC_INIT1 → FC_INIT2 independently; only Port A's states are shown. See spec Figure 3-3 for a real trace.</span></figcaption>
+</figure>
+
+<ol class="zh">
+  <li><b>FC_INIT1</b>：Transaction Layer 不得送出這個 VC 的 TLP。Data Link Layer 依序送出 <code>InitFC1-P</code>、<code>InitFC1-NP</code>、<code>InitFC1-Cpl</code>，帶著自己的 HdrFC 與 DataFC 初始值，並至少每 34 μs 重送一輪。收到對方三種值都記錄下來後設定旗標 FI1，進入 FC_INIT2。</li>
+  <li><b>FC_INIT2</b>：改送 <code>InitFC2-P/NP/Cpl</code>（數值內容會被對方忽略）。收到<b>任何</b>一個 InitFC2，或這個 VC 的任何 TLP、UpdateFC，就設定 FI2，初始化完成。注意 DL_Init 期間，FC_INIT1 時回報 <b>DL_Down</b>、FC_INIT2 時已回報 <b>DL_Up</b>，但 TLP 仍要等離開 FC_INIT2 才能送。</li>
+  <li><b>之後</b>：接收端每處理掉 TLP，就用 <code>UpdateFC-P/NP/Cpl</code> 回報最新的累計值。規則（§2.6.1.2）包括：某類 Credit 從 0 變成可用時必須排程 UpdateFC；Link 在 L0/L0s 時，每種非無限 Credit 至少每 30 μs（−0%/+50%）送一次 UpdateFC。另有一個 200 μs 的 FC 更新逾時機制（MUST@FLIT：支援 Flit Mode 者必須實作），逾時就讓 Physical Layer 進 Recovery 重新訓練 Link。</li>
+</ol>
+<ol class="en">
+  <li><b>FC_INIT1</b>: the Transaction Layer must not send TLPs on this VC. The Data Link Layer sends <code>InitFC1-P</code>, <code>InitFC1-NP</code>, <code>InitFC1-Cpl</code> in that order, carrying its initial HdrFC and DataFC, repeating the set at least every 34 μs. Once all three of the partner's values are recorded, flag FI1 is set and the port moves to FC_INIT2.</li>
+  <li><b>FC_INIT2</b>: it now sends <code>InitFC2-P/NP/Cpl</code> (the partner ignores their values). Receiving <b>any</b> InitFC2, or any TLP or UpdateFC for this VC, sets FI2 and initialization is complete. Note that during DL_Init the port reports <b>DL_Down</b> while in FC_INIT1 and already <b>DL_Up</b> in FC_INIT2, but TLPs still wait until FC_INIT2 is exited.</li>
+  <li><b>Afterwards</b>: as the receiver processes TLPs it reports its latest cumulative values in <code>UpdateFC-P/NP/Cpl</code>. The rules (§2.6.1.2) include: an UpdateFC must be scheduled when a credit type goes from zero to available; and while the link is in L0/L0s, every non-infinite credit type must be updated at least every 30 μs (−0%/+50%). There is also a 200 μs FC-update watchdog (MUST@FLIT: mandatory for Flit-Mode-capable components) that asks the Physical Layer to retrain the link through Recovery when it expires.</li>
+</ol>
+<p class="zh">這些 FC DLLP 的格式（§3.5，Figure 3-9 ~ 3-11）很單純：第一個 byte 是類型（InitFC1 = <code>0100/0101/0110</code>、InitFC2 = <code>1100/1101/1110</code>、UpdateFC = <code>1000/1001/1010</code> 分別對應 P/NP/Cpl）加上 3-bit VC ID，其餘是 2-bit HdrScale、<b>8-bit HdrFC</b>、2-bit DataScale 與 <b>12-bit DataFC</b>。Non-Flit Mode 下 DLLP 後面還有 16-bit CRC。TLP 本身不帶 VC 編號；兩端是用 TC→VC 對映（第 8 節）決定一個 TLP 屬於哪個 VC 的 Credit。</p>
+<p class="en">The FC DLLP format (§3.5, Figures 3-9 to 3-11) is simple: the first byte holds the type (InitFC1 = <code>0100/0101/0110</code>, InitFC2 = <code>1100/1101/1110</code>, UpdateFC = <code>1000/1001/1010</code> for P/NP/Cpl) plus a 3-bit VC ID; the rest is a 2-bit HdrScale, an <b>8-bit HdrFC</b>, a 2-bit DataScale and a <b>12-bit DataFC</b>. In Non-Flit Mode a 16-bit CRC follows. TLPs themselves carry no VC number; both ends use the TC→VC mapping (section 8) to decide which VC's credits a TLP uses.</p>
+
+<h2 id="gate"><span class="zh">4. 傳送端的閘門：模數運算</span><span class="en">4. The transmitter gate: modular arithmetic</span></h2>
+<p class="zh">規格不是用「剩下幾個 Credit」來描述，而是用兩個<b>只增不減、會繞回（wrap）的累計計數器</b>（§2.6.1.1）：</p>
+<p class="en">The spec does not track "credits left". It uses two <b>ever-increasing, wrapping cumulative counters</b> (§2.6.1.1):</p>
+<ul class="zh">
+  <li><code>CREDITS_CONSUMED</code>：初始化後傳送端<b>總共用掉</b>的 Credit 數，模 2<sup>[Field Size]</sup>。初始為 0。</li>
+  <li><code>CREDIT_LIMIT</code>：接收端<b>總共給過</b>的 Credit 數（最近一次 InitFC/UpdateFC 的值），同樣模 2<sup>[Field Size]</sup>。宣告無限時此值為 0 且閘門永遠通過。</li>
+  <li>接收端則有對應的 <code>CREDITS_ALLOCATED</code>（給出去的總量，就是 UpdateFC 裡填的值）與可選的 <code>CREDITS_RECEIVED</code>（收到的總量，用來檢查 Receiver Overflow）。</li>
+</ul>
+<ul class="en">
+  <li><code>CREDITS_CONSUMED</code>: the total credits the transmitter has <b>used</b> since initialization, modulo 2<sup>[Field Size]</sup>. Starts at 0.</li>
+  <li><code>CREDIT_LIMIT</code>: the total credits the receiver has <b>granted</b> (the value from the latest InitFC/UpdateFC), also modulo 2<sup>[Field Size]</sup>. For an infinite advertisement it is 0 and the gate always passes.</li>
+  <li>The receiver keeps the matching <code>CREDITS_ALLOCATED</code> (total granted, i.e. the value it puts in UpdateFCs) and an optional <code>CREDITS_RECEIVED</code> (total received, for the Receiver Overflow check).</li>
+</ul>
+<p class="zh">要送一個 TLP 時，對它需要的<b>每一種</b> Credit 計算（Equation 2-12、2-13，無號整數運算）：</p>
+<p class="en">To send a TLP, the transmitter computes for <b>each</b> credit type it needs (Equations 2-12 and 2-13, unsigned arithmetic):</p>
+<pre><code>CUMULATIVE_CREDITS_REQUIRED = (CREDITS_CONSUMED + credits for this TLP) mod 2^[Field Size]
+send only if (CREDIT_LIMIT − CUMULATIVE_CREDITS_REQUIRED) mod 2^[Field Size]  ≤  2^[Field Size] / 2</code></pre>
+<p class="zh">[Field Size] 在不用 Scaled FC 時，Header 是 <b>8</b>、Data 是 <b>12</b>（Table 2-51）。為什麼要用「差值落在半圈之內」這種比法？因為計數器會繞回：CREDIT_LIMIT 可能數值上比 CREDITS_CONSUMED 還小（它先繞過 0 了）。只要規定「未使用的 Credit 永遠不超過半圈」——規格要求接收端累計發出的未用 Credit 不得超過 <b>127 個 Header、2047 個 Data</b>——差值就能無歧義地判斷「還夠不夠」。</p>
+<p class="en">Without Scaled FC, [Field Size] is <b>8</b> for headers and <b>12</b> for data (Table 2-51). Why compare "is the difference within half the circle"? Because the counters wrap: CREDIT_LIMIT may be numerically smaller than CREDITS_CONSUMED because it already wrapped past 0. As long as outstanding unused credit never exceeds half the range (the spec forbids a receiver from ever having more than <b>127 header or 2047 data</b> unused credits outstanding), the difference tells you unambiguously whether there is enough.</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 300" role="img" aria-label="Modular credit counters drawn on a circle">
+  <circle cx="180" cy="150" r="110" fill="none" class="stroke-line" stroke-width="10"/>
+  <path d="M 84.7 95 A 110 110 0 0 1 275.3 95" fill="none" class="s-dll" stroke-width="10"/>
+  <line x1="180" y1="28" x2="180" y2="48" class="s-muted" stroke-width="2"/>
+  <text x="180" y="22" text-anchor="middle" class="txt-muted t-mono" font-size="11">0 / 4096</text>
+  <circle cx="84.7" cy="95" r="8" class="c-tl"/>
+  <text x="18" y="80" class="txt t-mono" font-size="11">CONSUMED</text>
+  <text x="18" y="95" class="txt-muted t-mono" font-size="11">0xFF8</text>
+  <circle cx="275.3" cy="95" r="8" class="c-acc"/>
+  <text x="288" y="80" class="txt t-mono" font-size="11">LIMIT</text>
+  <text x="288" y="95" class="txt-muted t-mono" font-size="11">0x010</text>
+  <circle cx="142.4" cy="46.6" r="6" class="c-dll"/>
+  <text x="96" y="66" class="txt t-mono" font-size="10">A</text>
+  <circle cx="288.3" cy="169.1" r="6" class="c-phy"/>
+  <text x="300" y="178" class="txt t-mono" font-size="10">B</text>
+  <text x="180" y="146" text-anchor="middle" class="txt" font-size="12" font-weight="700">PD counter</text>
+  <text x="180" y="163" text-anchor="middle" class="txt-muted" font-size="11">12 bits, wraps at 4096</text>
+  <text x="180" y="180" text-anchor="middle" class="txt-muted" font-size="11">(not to scale)</text>
+  <g font-size="12">
+    <text x="380" y="50" class="txt" font-weight="700">Available = green arc = 24 data credits</text>
+    <text x="380" y="78" class="txt t-mono" font-size="11">A: MWr 64 B → needs 4 PD</text>
+    <text x="380" y="96" class="txt t-mono" font-size="11">   CCR = (0xFF8 + 4) mod 4096 = 0xFFC</text>
+    <text x="380" y="114" class="txt t-mono" font-size="11">   (0x010 − 0xFFC) mod 4096 = 20 ≤ 2048  ✓ send</text>
+    <text x="380" y="148" class="txt t-mono" font-size="11">B: MWr 512 B → needs 32 PD</text>
+    <text x="380" y="166" class="txt t-mono" font-size="11">   CCR = (0xFF8 + 32) mod 4096 = 0x018</text>
+    <text x="380" y="184" class="txt t-mono" font-size="11">   (0x010 − 0x018) mod 4096 = 4088 > 2048  ✗ wait</text>
+    <text x="380" y="222" class="txt-muted" font-size="11">Naively, LIMIT (16) &lt; CONSUMED (4088) looks like "no credit",</text>
+    <text x="380" y="240" class="txt-muted" font-size="11">but LIMIT has simply wrapped past 0 first.</text>
+  </g>
+</svg>
+</div>
+<figcaption><span class="zh">圖 3-3　把 12-bit 的 PD 計數器畫成一個圓：從 CONSUMED 順時針走到 LIMIT 的綠色弧就是可用 Credit。需求點落在弧內（A）就能送，超出（B）就要等。</span><span class="en">Figure 3-3. A 12-bit PD counter drawn as a circle: the green arc clockwise from CONSUMED to LIMIT is the available credit. If the required point lands inside the arc (A) the TLP may go; beyond it (B) the TLP waits.</span></figcaption>
+</figure>
+
+<h3><span class="zh">Scaled Flow Control</span><span class="en">Scaled Flow Control</span></h3>
+<p class="zh">速度越高，Link 來回延遲期間能塞進的資料越多，127 個 Header / 2047 個 Data 的上限會變成瓶頸。<b>Scaled Flow Control</b>（§3.4.2）讓 HdrScale/DataScale 選擇 1、4 或 16 倍的單位（Table 3-4），對應的 [Field Size] 變成 8/10/12（Header）與 12/14/16（Data），最多可有 2,032 個 Header 與 32,752 個 Data Credit 未使用。支援 16.0 GT/s 以上的 Port 必須支援它，並且透過 Data Link Feature Exchange（第 4 章）在兩端都支援時才啟用。</p>
+<p class="en">At higher speeds more data is in flight during one link round trip, and the 127-header / 2047-data limit becomes a bottleneck. <b>Scaled Flow Control</b> (§3.4.2) lets HdrScale/DataScale select units of 1, 4 or 16 credits (Table 3-4). [Field Size] becomes 8/10/12 for headers and 12/14/16 for data, allowing up to 2,032 header and 32,752 data credits outstanding. Ports that support 16.0 GT/s or higher must support it; it is activated only when both ends advertise it through the Data Link Feature Exchange (Chapter 4).</p>
+
+<h2 id="sim"><span class="zh">5. 互動：Credit 模擬器</span><span class="en">5. Interactive: credit simulator</span></h2>
+<p class="zh">這是一條 Non-Flit Mode、只有 VC0、未啟用 Scaled FC 的 Link。上方設定接收端要宣告多少 Credit（0 代表「無限」），按「重新初始化」後會跑一次 InitFC。接著從傳送端送出 TLP，觀察 CREDIT_LIMIT、CREDITS_CONSUMED 與閘門算式；再讓接收端處理 TLP，看 UpdateFC 如何解除卡住的封包。勾選「預測模式」會在每次送出前先問你：它會立刻送出嗎？</p>
+<p class="en">This is a Non-Flit Mode link with only VC0 and no Scaled FC. Set how many credits the receiver advertises (0 means "infinite"), then press "Re-initialize" to run InitFC. Send TLPs from the transmitter and watch CREDIT_LIMIT, CREDITS_CONSUMED and the gate equation; then let the receiver process TLPs and see how UpdateFC unblocks stalled packets. Tick "Predict mode" to be asked, before each send, whether the TLP will go out immediately.</p>
+
+<div class="widget" id="fc-sim">
+  <div class="w-head">🚦 <span class="zh">Credit 模擬器</span><span class="en">Credit simulator</span><span class="hint" id="fc-hint"></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <b><span class="zh">接收端宣告：</span><span class="en">Receiver advertises:</span></b>
+      <label>PH <input type="number" id="fc-adv-PH" min="0" max="127" style="width:4.2em"></label>
+      <label>PD <input type="number" id="fc-adv-PD" min="0" max="2047" style="width:4.8em"></label>
+      <label>NPH <input type="number" id="fc-adv-NPH" min="0" max="127" style="width:4.2em"></label>
+      <label>NPD <input type="number" id="fc-adv-NPD" min="0" max="2047" style="width:4.8em"></label>
+      <label>CplH <input type="number" id="fc-adv-CplH" min="0" max="127" style="width:4.2em"></label>
+      <label>CplD <input type="number" id="fc-adv-CplD" min="0" max="2047" style="width:4.8em"></label>
+    </div>
+    <div class="w-controls">
+      <span class="zh">預設組合：</span><span class="en">Presets:</span>
+      <button class="btn" id="fc-p-pred"><span class="zh">開頭的預測情境</span><span class="en">Opening prediction</span></button>
+      <button class="btn" id="fc-p-min"><span class="zh">Switch 最小值（MPS 256 B）</span><span class="en">Switch minimum (MPS 256 B)</span></button>
+      <button class="btn" id="fc-p-ep"><span class="zh">Endpoint（Cpl 無限）</span><span class="en">Endpoint (infinite Cpl)</span></button>
+      <button class="btn primary" id="fc-reset">↺ <span class="zh">重新初始化（InitFC）</span><span class="en">Re-initialize (InitFC)</span></button>
+    </div>
+    <div class="w-controls">
+      <b><span class="zh">傳送端送出：</span><span class="en">Transmitter sends:</span></b>
+      <label><span class="zh">資料長度</span><span class="en">Payload</span>
+        <select id="fc-len"><option value="4">4 B</option><option value="64">64 B</option><option value="128" selected>128 B</option><option value="256">256 B</option></select></label>
+      <button class="btn" data-k="MWr">MWr</button>
+      <button class="btn" data-k="Msg">Msg</button>
+      <button class="btn" data-k="MRd">MRd</button>
+      <button class="btn" data-k="CfgWr">CfgWr</button>
+      <button class="btn" data-k="CplD">CplD</button>
+      <button class="btn" data-k="Cpl">Cpl</button>
+      <label style="margin-left:auto"><input type="checkbox" id="fc-predict"> <span class="zh">預測模式</span><span class="en">Predict mode</span></label>
+    </div>
+    <div id="fc-pred" class="box predict" style="display:none; margin:6px 0 10px"></div>
+    <div class="fc-grid">
+      <div>
+        <div class="table-wrap"><table id="fc-table" class="fc-table"></table></div>
+      </div>
+      <div>
+        <div class="fc-lane"><b><span class="zh">傳送端等待佇列</span><span class="en">Transmitter queue (stalled)</span></b><div id="fc-txq" class="fc-chips"></div></div>
+        <div class="fc-lane"><b><span class="zh">接收端 Buffer（尚未處理）</span><span class="en">Receiver buffers (not yet processed)</span></b><div id="fc-rxq" class="fc-chips"></div></div>
+        <div class="w-controls" style="margin-top:8px">
+          <button class="btn primary" id="fc-drain"><span class="zh">接收端處理 1 個 TLP</span><span class="en">Receiver processes 1 TLP</span></button>
+          <button class="btn" id="fc-drainall"><span class="zh">全部處理</span><span class="en">Process all</span></button>
+          <button class="btn" id="fc-wrap" title="wrap"><span class="zh">⏩ 快轉：讓計數器繞一圈</span><span class="en">⏩ Fast-forward: wrap the counters</span></button>
+        </div>
+      </div>
+    </div>
+    <div class="w-log" id="fc-log" style="max-height:260px; margin-top:10px"></div>
+  </div>
+</div>
+
+<div class="box ok">
+  <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
+  <p class="zh">每個 128-byte MWr 消耗 1 PH + 8 PD。前兩個用掉 PH 2/2、PD 16/16，<b>立刻送出</b>；第三個缺 PH（也缺 PD），<b>卡在 Credit</b>。MRd 只需要 1 NPH，而 NPH 是夠的——但它<b>仍然被卡住</b>，原因是排序規則：Read Request 不得超越先前的 Posted Request（Table 2-42 的 B2a）。所以答案是 2 個；MRd 等的是「排序」而不是 Credit。在模擬器中處理掉一個 TLP，UpdateFC 回來後第三個 MWr 送出，MRd 才跟著放行。</p>
+  <p class="en">Each 128-byte MWr consumes 1 PH + 8 PD. The first two use PH 2/2 and PD 16/16 and <b>go immediately</b>; the third lacks PH (and PD) and is <b>stuck on credits</b>. The MRd needs only 1 NPH, which is available, yet it <b>is still stuck</b>, because of ordering: a read request must not pass an earlier posted request (entry B2a of Table 2-42). So the answer is 2, and the MRd is waiting on ordering, not credits. Process one TLP in the simulator: when the UpdateFC returns, the third MWr goes out and only then is the MRd released.</p>
+</div>
+
+<h2 id="flit"><span class="zh">6. Flit Mode 的改變：Shared、Dedicated 與 Merged Credit</span><span class="en">6. What Flit Mode changes: shared, dedicated and merged credits</span></h2>
+<p class="zh">在 Non-Flit Mode，每個 VC 都有一套完全獨立的 Credit。速度到 64 GT/s 後，若每個 VC 都要各自準備能跑滿頻寬的 Buffer，成本會很高。因此 <span class="g">Flit Mode</span> 引入 <b>Shared Flow Control</b>（§2.5、§2.6.1）：</p>
+<p class="en">In Non-Flit Mode every VC has its own completely independent credit pool. At 64 GT/s, giving every VC enough buffer to run at full bandwidth gets expensive, so <span class="g">Flit Mode</span> introduces <b>Shared Flow Control</b> (§2.5, §2.6.1):</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 230" role="img" aria-label="Dedicated and shared credit pools in Flit Mode">
+  <text x="390" y="22" text-anchor="middle" class="txt" font-weight="700" font-size="14">Receiver buffers in Flit Mode (one credit type, e.g. PH)</text>
+  <g font-size="12" text-anchor="middle">
+    <rect x="40" y="50" width="120" height="44" rx="6" class="tl" stroke-width="1.5"/><text x="100" y="77" class="txt">VC0 dedicated</text>
+    <rect x="180" y="50" width="120" height="44" rx="6" class="dll" stroke-width="1.5"/><text x="240" y="77" class="txt">VC1 dedicated</text>
+    <rect x="320" y="50" width="120" height="44" rx="6" class="phy" stroke-width="1.5"/><text x="380" y="77" class="txt">VC3 dedicated</text>
+    <rect x="40" y="110" width="400" height="60" rx="8" class="acc" stroke-width="1.5"/>
+    <text x="240" y="137" class="txt" font-weight="700">Shared pool (sum of all VCs' shared advertisements)</text>
+    <text x="240" y="156" class="txt-muted" font-size="11">allocated in credit blocks of 4 · usable by any VC</text>
+  </g>
+  <g font-size="12">
+    <text x="470" y="62" class="txt">• small, per VC: guarantees each VC</text>
+    <text x="482" y="78" class="txt">can always move at least one TLP</text>
+    <text x="470" y="104" class="txt">• TLP marked with Flit Mode Local TLP</text>
+    <text x="482" y="120" class="txt">Prefix "TLP Uses Dedicated Credits"</text>
+    <text x="470" y="146" class="txt">• shared credits are the common case</text>
+    <text x="470" y="172" class="txt">• [Merged]: shared Cpl credits come</text>
+    <text x="482" y="188" class="txt">out of the shared Posted pool</text>
+  </g>
+  <text x="240" y="205" text-anchor="middle" class="txt-muted" font-size="11">single VC, not merged → zero dedicated credits, everything shared</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 3-4　Flit Mode 的 Credit：每個 VC 一小塊 Dedicated，加上一大塊所有 VC 共用的 Shared。</span><span class="en">Figure 3-4. Flit Mode credits: a small dedicated pool per VC plus a large shared pool used by all VCs.</span></figcaption>
+</figure>
+
+<ul class="zh">
+  <li><b>Dedicated + Shared</b>：每個 VC 每種類型有一小份 Dedicated Credit（確保這個 VC 至少能動一個 TLP，不會被別的 VC 用光共享池而餓死），再加上一大份所有 VC 共用的 Shared Credit。使用 Dedicated Credit 的 TLP 要加上 Flit Mode Local TLP Prefix 並設定 <i>TLP Uses Dedicated Credits</i> 位元（多花 1 DW），所以 Shared 才是常態。</li>
+  <li><b>初始化變成 6 個 DLLP</b>：FC_INIT1 依序送 InitFC1-P/NP/Cpl [Dedicated]，再送 InitFC1-P/NP/Cpl [Shared]；InitFC2 亦同。DLLP 第一個 byte 的 bit 3 區分 Shared(0) / Dedicated(1)。</li>
+  <li><b>只有一個 VC 且不 Merged 時</b>：沒有 Dedicated Credit，全部都是 Shared（Table 3-3 Note 3）。</li>
+  <li><b>[Merged]</b>：接收端可以選擇把 Shared Completion Credit 併入 Shared Posted Credit（傳送端必須支援）。Dedicated Credit 永遠不 merge；UpdateFC 歸還時仍分開標示是 P 還是 Cpl。</li>
+  <li><b>特殊編碼</b>：HdrFC/DataFC = 0 時，Scale 欄位 00b = [Infinite.3]、01b = [Zero]、10b = [Merged]。Flit Mode 也必須啟用 Scaled FC（Table 3-1）。</li>
+  <li><b>其他</b>：Shared Credit 以 4 個為一個 credit block 配置；新增的 <code>Optimized_Update_FC</code> 放在 Flit 的 DLP bytes 中，一次回報一個 VC 的 Shared NPH、PH、PD；被 nullify 的 TLP 在 Flit Mode 仍要扣 Credit（Non-Flit Mode 不扣）。</li>
+</ul>
+<ul class="en">
+  <li><b>Dedicated + shared</b>: each VC gets a small dedicated allotment per type (so it can always move at least one TLP and can't be starved when other VCs drain the shared pool) plus a large shared pool used by all VCs. A TLP that uses dedicated credits carries a Flit Mode Local TLP Prefix with the <i>TLP Uses Dedicated Credits</i> bit set (one extra DW), so shared is the common case.</li>
+  <li><b>Initialization uses six DLLPs</b>: FC_INIT1 sends InitFC1-P/NP/Cpl [Dedicated], then InitFC1-P/NP/Cpl [Shared]; InitFC2 likewise. Bit 3 of the DLLP's first byte distinguishes shared (0) from dedicated (1).</li>
+  <li><b>One VC and not merged</b>: there are no dedicated credits at all; everything is shared (Table 3-3 Note 3).</li>
+  <li><b>[Merged]</b>: a receiver may merge its shared completion credits into its shared posted credits (transmitters must support this). Dedicated credits are never merged, and UpdateFCs still say whether P or Cpl space was freed.</li>
+  <li><b>Special encodings</b>: with HdrFC/DataFC = 0, a Scale value of 00b = [Infinite.3], 01b = [Zero], 10b = [Merged]. Flit Mode also requires Scaled FC to be active (Table 3-1).</li>
+  <li><b>Also</b>: shared credits are handled in credit blocks of 4; the new <code>Optimized_Update_FC</code> rides in the flit's DLP bytes and returns one VC's shared NPH, PH and PD at once; and a nullified TLP still consumes credits in Flit Mode (it does not in Non-Flit Mode).</li>
+</ul>
+
+<h2 id="order"><span class="zh">7. 排序規則：誰可以超車？</span><span class="en">7. Ordering rules: who may overtake whom?</span></h2>
+<p class="zh">TLP 在 Switch、Root Complex 的佇列中可能被卡住（最常見的原因就是上一節的 Credit 不足）。卡住時，後面的 TLP 能不能繞過去？§2.4.1 的 <b>Table 2-42</b> 給出答案。它的讀法是：<b>列（row）是後來的 TLP，欄（column）是先來的 TLP，格子回答「列能不能超越欄？」</b></p>
+<p class="en">TLPs can get stuck in switch and root complex queues (most often because of the credit shortage from the previous sections). When one is stuck, may the ones behind it go around? <b>Table 2-42</b> in §2.4.1 answers this. Read it as: <b>the row is the later TLP, the column is the earlier TLP, and each cell answers "may the row pass the column?"</b></p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">表中的值</span><span class="en">Entry</span></th><th><span class="zh">意義</span><span class="en">Meaning</span></th><th><span class="zh">目的</span><span class="en">Purpose</span></th></tr>
+<tr><td><b>Yes</b></td><td><span class="zh">後者<b>必須能夠</b>超越前者（前者被卡住時一定要讓路）</span><span class="en">The later one <b>must be allowed</b> to pass (when the earlier one blocks, it must get by)</span></td><td><span class="zh">避免死結（deadlock）</span><span class="en">Deadlock avoidance</span></td></tr>
+<tr><td><b>Y/N</b></td><td><span class="zh">沒有要求：可以超越，也可以被擋住</span><span class="en">No requirement: may pass or may be blocked</span></td><td><span class="zh">留給實作彈性</span><span class="en">Implementation freedom</span></td></tr>
+<tr><td><b>No</b></td><td><span class="zh">後者<b>不得</b>超越前者</span><span class="en">The later one <b>must not</b> pass</span></td><td><span class="zh">維持生產者/消費者（producer/consumer）強排序</span><span class="en">Producer/consumer strong ordering</span></td></tr>
+</table></div>
+<p class="zh">表中的四種 TLP：<b>Posted Request</b>（Memory Write、Message）、<b>Read Request</b>（Memory / I/O / Configuration Read）、<b>NPR with Data</b>（Configuration Write、I/O Write、AtomicOp、DMWr）、<b>Completion</b>。排序只在<b>同一個 TC</b> 內有意義；不同 TC（以及不同 VC）之間沒有任何排序要求。另外 No Snoop 屬性不影響排序。</p>
+<p class="en">The four TLP kinds in the table: <b>Posted Request</b> (memory writes, messages), <b>Read Request</b> (memory / I/O / configuration reads), <b>NPR with Data</b> (configuration writes, I/O writes, AtomicOps, DMWr) and <b>Completion</b>. Ordering applies only <b>within one TC</b>; there is no ordering requirement between different TCs (or different VCs). The No Snoop attribute does not affect ordering either.</p>
+
+<h3><span class="zh">「No」的理由：生產者/消費者模型</span><span class="en">Why "No": the producer/consumer model</span></h3>
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 250" role="img" aria-label="Producer consumer ordering example">
+  <defs>
+    <marker id="f35a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-sw"/></marker>
+    <marker id="f35b" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-tl"/></marker>
+  </defs>
+  <rect x="20" y="70" width="130" height="80" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/>
+  <text x="85" y="102" text-anchor="middle" class="txt" font-size="13" font-weight="700">Endpoint</text>
+  <text x="85" y="122" text-anchor="middle" class="txt-muted" font-size="11">(producer: NIC)</text>
+  <rect x="620" y="70" width="140" height="80" rx="8" class="acc" stroke-width="1.5"/>
+  <text x="690" y="98" text-anchor="middle" class="txt" font-size="13" font-weight="700">Root Complex</text>
+  <text x="690" y="118" text-anchor="middle" class="txt-muted" font-size="11">memory + CPU</text>
+  <text x="690" y="134" text-anchor="middle" class="txt-muted" font-size="11">(consumer: driver)</text>
+  <line x1="150" y1="110" x2="615" y2="110" class="s-tl" stroke-width="2.5" marker-end="url(#f35b)"/>
+  <text x="385" y="40" text-anchor="middle" class="txt" font-size="12" font-weight="700">upstream queue, oldest first →</text>
+  <g font-size="11" text-anchor="middle">
+    <rect x="470" y="94" width="110" height="32" rx="6" class="tl" stroke-width="1.5"/><text x="525" y="114" class="txt">① MWr data[0]</text>
+    <rect x="350" y="94" width="110" height="32" rx="6" class="tl" stroke-width="1.5"/><text x="405" y="114" class="txt">② MWr data[1]</text>
+    <rect x="200" y="94" width="130" height="32" rx="6" class="sw" stroke-width="1.5"/><text x="265" y="114" class="txt">④ CplD "DONE"</text>
+  </g>
+  <path d="M 265 92 C 300 50, 520 50, 560 88" fill="none" class="s-sw" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f35a)"/>
+  <text x="412" y="62" text-anchor="middle" class="txt" font-size="12">✗ overtaking forbidden (D2a)</text>
+  <line x1="615" y1="180" x2="150" y2="180" class="s-tl" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#f35b)"/>
+  <text x="385" y="172" text-anchor="middle" class="txt" font-size="11">③ driver reads the status register: MRd (downstream)</text>
+  <text x="385" y="210" text-anchor="middle" class="txt-muted" font-size="11">If ④ could pass ① ②, the driver would see "DONE" and read memory before the data had arrived.</text>
+  <text x="385" y="230" text-anchor="middle" class="txt-muted" font-size="11">Same idea: an MSI (also a posted write) must not pass the data writes before it (A2a).</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 3-5　生產者/消費者：裝置先以 Posted Write 把資料寫進記憶體，驅動程式讀狀態暫存器得到「DONE」。狀態的 Completion 不能超越前面的資料寫入。</span><span class="en">Figure 3-5. Producer/consumer: the device posts data writes into memory, then the driver reads a status register and gets "DONE". The status completion must not overtake the earlier data writes.</span></figcaption>
+</figure>
+<p class="zh">表中第 2 欄（先來的是 Posted Request）幾乎全是 <b>No</b>：寫入彼此不可亂序（A2a）、讀取不可超越寫入（B2a，所以「寫完再讀一次」可以把先前的寫入「沖刷」出去）、Completion 也不可超越寫入（D2a，如圖 3-5）。這些規則讓軟體可以依賴一個簡單的模型：<b>先寫資料、再發旗標或中斷，消費者看到旗標時資料一定已經在前面</b>。</p>
+<p class="en">Column 2 (the earlier TLP is a posted request) is almost all <b>No</b>: writes must not reorder (A2a), reads must not pass writes (B2a, which is why "write, then read back" flushes earlier writes), and completions must not pass writes (D2a, Figure 3-5). These rules let software rely on a simple model: <b>write the data, then write a flag or raise an interrupt; by the time the consumer sees the flag, the data is already ahead of it</b>.</p>
+
+<h3><span class="zh">「Yes」的理由：避免死結</span><span class="en">Why "Yes": avoiding deadlock</span></h3>
+<p class="zh">Non-Posted Request 是唯一「可以合理地被擋很久」的類別：處理一個讀取需要資源來產生 Completion，接收端可能暫時不收新的 NP。若 Posted Request 或 Completion 被困在這些 NP 後面，而那些 NP 又正好（直接或間接）在等這筆寫入或 Completion 流過去才能前進，整個系統就永遠卡死。因此表中 <b>A3、A4（Posted 超越 NP）與 D3、D4（Completion 超越 NP）是 Yes</b>：Posted 與 Completion 必須有一條繞過 Non-Posted 的路。§2.4.1 也規定了相應的「接收依賴」限制，例如 Endpoint 永遠不得因為自己送不出東西就拒收 Completion。更多例子見 Appendix D。</p>
+<p class="en">Non-posted requests are the one class that can legitimately be held off for a long time: servicing a read needs resources to produce the completion, so a receiver may temporarily stop accepting new NPs. If a posted request or a completion were trapped behind those NPs, and the NPs were (directly or indirectly) waiting for that write or completion to move, the whole system would freeze forever. Hence <b>A3, A4 (posted passes NP) and D3, D4 (completion passes NP) are Yes</b>: posted requests and completions must have a way around non-posted ones. §2.4.1 adds matching "acceptance dependency" rules; for example, an endpoint may never refuse a completion because it cannot transmit something itself. Appendix D has more examples.</p>
+
+<h3><span class="zh">放寬排序：Relaxed Ordering 與 ID-Based Ordering</span><span class="en">Relaxing order: Relaxed Ordering and ID-Based Ordering</span></h3>
+<p class="zh">TLP Header 的 Attr 欄位（§2.2.6.3–2.2.6.4，Table 2-12）有兩個排序相關位元：</p>
+<p class="en">The TLP header's Attr field (§2.2.6.3–2.2.6.4, Table 2-12) has two ordering-related bits:</p>
+<ul class="zh">
+  <li><b>Relaxed Ordering（RO，Attr[1]）</b>：PCI-X 的寬鬆排序模型。設了 RO 的 Posted Request 可以超越先前的 Posted Request（A2b）；設了 RO 的 Completion 可以超越 Posted Request（D2b）；帶資料的 NPR 設 RO 也可（C2b）。但 <b>Read Request 設 RO 並不能超越 Posted Request</b>（B2b 只給 IDO 例外）。Configuration、I/O、MSI 與 Message 的 RO 必須為 0。Switch 必須原封不動轉送 RO 位元。</li>
+  <li><b>ID-Based Ordering（IDO，Attr[2]）</b>：不同 Requester（或同一 Requester 但不同 PASID）的流量彼此本來沒有依賴，所以設了 IDO 時，只要 ID 不同就可以互相超越（A2b、B2b、C2b、D2b）。須由 Device Control 2 的 IDO Request/Completion Enable 位元啟用；用法見 Appendix E。</li>
+</ul>
+<ul class="en">
+  <li><b>Relaxed Ordering (RO, Attr[1])</b>: the PCI-X relaxed model. A posted request with RO may pass earlier posted requests (A2b); a completion with RO may pass posted requests (D2b); so may an NPR with data that has RO (C2b). But <b>a read request with RO still may not pass a posted request</b> (B2b grants only the IDO exception). RO must be 0 for configuration, I/O, MSI and message requests. Switches must forward the RO bit unmodified.</li>
+  <li><b>ID-Based Ordering (IDO, Attr[2])</b>: traffic from different requesters (or the same requester with different PASIDs) has no dependency, so with IDO set, TLPs with different IDs may pass each other (A2b, B2b, C2b, D2b). It is enabled through the IDO Request/Completion Enable bits in Device Control 2; Appendix E discusses usage.</li>
+</ul>
+
+<p class="zh">現在用下面的測驗把整張表走一遍。先選情境（預設屬性、後到者設 RO、後到者設 IDO 且 ID 不同），點一格，預測 Yes / Y/N / No，再看解答。</p>
+<p class="en">Now walk the whole table with the quiz below. Pick a scenario (default attributes, later TLP has RO, later TLP has IDO with different IDs), click a cell, predict Yes / Y/N / No, then read the answer.</p>
+
+<div class="widget" id="ord-quiz">
+  <div class="w-head">🔀 <span class="zh">排序表測驗（Table 2-42）</span><span class="en">Ordering-table quiz (Table 2-42)</span><span class="hint" id="ord-score"></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <label><span class="zh">情境</span><span class="en">Scenario</span>
+        <select id="ord-scn">
+          <option value="def">RO = 0, IDO = 0</option>
+          <option value="ro">RO = 1 (later TLP)</option>
+          <option value="ido">IDO = 1, IDs differ</option>
+        </select></label>
+      <button class="btn" id="ord-reveal"><span class="zh">顯示全部答案</span><span class="en">Reveal all</span></button>
+      <button class="btn" id="ord-reset">↺</button>
+    </div>
+    <div class="table-wrap"><table id="ord-grid" class="ord-grid"></table></div>
+    <div id="ord-ask" class="ord-ask"></div>
+  </div>
+</div>
+
+<details class="reveal">
+  <summary><span class="zh">展開完整的 Table 2-42（做完測驗再看）</span><span class="en">Show the full Table 2-42 (after the quiz)</span></summary>
+  <div class="table-wrap"><table>
+    <tr><th><span class="zh">列超越欄？</span><span class="en">Row passes column?</span></th><th>Posted (Col 2)</th><th>Read Req (Col 3)</th><th>NPR w/ Data (Col 4)</th><th>Completion (Col 5)</th></tr>
+    <tr><th>Posted (Row A)</th><td>a) No · b) Y/N</td><td>Yes</td><td>Yes</td><td>a) Y/N · b) Yes</td></tr>
+    <tr><th>Read Req (Row B)</th><td>a) No · b) Y/N</td><td>Y/N</td><td>Y/N</td><td>Y/N</td></tr>
+    <tr><th>NPR w/ Data (Row C)</th><td>a) No · b) Y/N</td><td>Y/N</td><td>Y/N</td><td>Y/N</td></tr>
+    <tr><th>Completion (Row D)</th><td>a) No · b) Y/N</td><td>Yes</td><td>Yes</td><td>a) Y/N · b) No</td></tr>
+  </table></div>
+  <p class="zh">a/b 的條件：A2b/C2b/D2b 是 RO 或 IDO 例外，B2b 只有 IDO；A5b 是 PCIe-to-PCI/PCI-X Bridge 的特例；D5a 是不同 Transaction ID、D5b 是相同 Transaction ID（同一個讀取的多個 Completion 必須依位址順序）。</p>
+  <p class="en">Conditions for a/b: A2b/C2b/D2b are the RO or IDO exceptions, B2b is IDO only; A5b is a PCIe-to-PCI/PCI-X bridge special case; D5a covers different Transaction IDs, D5b the same Transaction ID (multiple completions of one read must stay in address order).</p>
+</details>
+
+<h2 id="vc"><span class="zh">8. TC 與 VC：多條車道</span><span class="en">8. TC and VC: multiple lanes of traffic</span></h2>
+<p class="zh"><b>Traffic Class（TC）</b>是 TLP Header 中的 3-bit 標籤（TC0–TC7，§2.2.6.6），由發出者決定、端到端不變。<b>Virtual Channel（VC）</b>則是 Port 上的實體資源：獨立的佇列、Buffer 與一套獨立的 Flow Control Credit。每個 Port 可支援 1 到 8 個 VC（§2.5.1）。兩者的關係由軟體設定的 <b>TC→VC 對映</b>決定（§2.5.2）：</p>
+<p class="en">A <b>Traffic Class (TC)</b> is a 3-bit label in the TLP header (TC0–TC7, §2.2.6.6), chosen by the originator and carried unchanged end to end. A <b>Virtual Channel (VC)</b> is a physical resource on a port: its own queues, buffers and its own set of flow-control credits. A port supports 1 to 8 VCs (§2.5.1). Software-programmed <b>TC→VC mapping</b> connects the two (§2.5.2):</p>
+<ul class="zh">
+  <li>TC0/VC0 固定對映、所有元件都必須支援；不支援 VC Capability 的 Switch 必須把所有 TC 對到 VC0。</li>
+  <li>多個 TC 可以共用一個 VC，但<b>一個 TC 不得同時對映到多個 VC</b>；Link 兩端的對映必須相同。</li>
+  <li>每個 VC 有獨立的 Flow Control，所以一個 VC 的 Credit 用完不會擋住另一個 VC——這就是 VC 存在的主要理由（避免 head-of-line blocking）。</li>
+  <li>不同 TC、不同 VC 之間<b>沒有排序關係</b>。DLLP 帶有 VC ID，TLP 只帶 TC。</li>
+</ul>
+<ul class="en">
+  <li>TC0/VC0 is a fixed mapping that every component must support; a switch without VC capabilities must map all TCs to VC0.</li>
+  <li>Several TCs may share a VC, but <b>one TC must not map to more than one VC</b>, and both ends of a link must use the same mapping.</li>
+  <li>Each VC has independent flow control, so running out of credits on one VC never blocks another. That is the main reason VCs exist (avoiding head-of-line blocking).</li>
+  <li>There is <b>no ordering relationship</b> between different TCs or VCs. DLLPs carry a VC ID; TLPs carry only a TC.</li>
+</ul>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 260" role="img" aria-label="TC to VC mapping and VC arbitration">
+  <rect x="20" y="80" width="120" height="80" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/>
+  <text x="80" y="118" text-anchor="middle" class="txt" font-size="13" font-weight="700">Endpoint</text>
+  <text x="80" y="138" text-anchor="middle" class="txt-muted" font-size="11">VC0 only</text>
+  <line x1="140" y1="120" x2="290" y2="120" class="s-phy" stroke-width="6"/>
+  <text x="215" y="108" text-anchor="middle" class="txt" font-size="11">VC0 : TC0–7</text>
+  <rect x="290" y="50" width="220" height="150" rx="8" class="sw" stroke-width="1.5"/>
+  <text x="400" y="72" text-anchor="middle" class="txt" font-size="13" font-weight="700">Switch</text>
+  <text x="330" y="95" class="txt-muted" font-size="11">upstream egress port</text>
+  <rect x="320" y="104" width="80" height="26" rx="5" class="tl" stroke-width="1.2"/><text x="360" y="122" text-anchor="middle" class="txt" font-size="11">VC0 queue</text>
+  <rect x="320" y="140" width="80" height="26" rx="5" class="dll" stroke-width="1.2"/><text x="360" y="158" text-anchor="middle" class="txt" font-size="11">VC1 queue</text>
+  <polygon points="430,104 470,118 470,152 430,166" class="acc" stroke-width="1.5"/>
+  <text x="450" y="139" text-anchor="middle" class="txt" font-size="10" font-weight="700">ARB</text>
+  <line x1="400" y1="117" x2="430" y2="120" class="s-muted" stroke-width="1.5"/>
+  <line x1="400" y1="153" x2="430" y2="150" class="s-muted" stroke-width="1.5"/>
+  <text x="400" y="188" text-anchor="middle" class="txt-muted" font-size="10">VC arbitration: strict / RR / WRR</text>
+  <line x1="510" y1="135" x2="640" y2="135" class="s-phy" stroke-width="6"/>
+  <text x="575" y="112" text-anchor="middle" class="txt" font-size="11">VC0 : TC0–6</text>
+  <text x="575" y="160" text-anchor="middle" class="txt" font-size="11">VC1 : TC7</text>
+  <rect x="640" y="80" width="120" height="110" rx="8" class="acc" stroke-width="1.5"/>
+  <text x="700" y="128" text-anchor="middle" class="txt" font-size="13" font-weight="700">Root</text>
+  <text x="700" y="146" text-anchor="middle" class="txt" font-size="13" font-weight="700">Complex</text>
+  <text x="400" y="232" text-anchor="middle" class="txt-muted" font-size="11">A TC7 TLP from the endpoint rides VC0 on the first link and VC1 on the second (spec Figure 6-5).</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 3-6　TC→VC 對映是「每條 Link」設定的；在 Egress Port 上，多個 VC 透過 VC 仲裁共用同一條 Link。</span><span class="en">Figure 3-6. TC→VC mapping is configured per link; at an egress port, the VCs share the link through VC arbitration.</span></figcaption>
+</figure>
+<p class="zh"><b>仲裁</b>（§6.3.3）分兩層：先是 <b>Port Arbitration</b>——同一個 Egress Port、同一個 VC，來自不同 Ingress Port 的流量誰先（硬體 Round Robin、可程式 WRR、或 Time-based WRR）；再是 <b>VC Arbitration</b>——同一個 Egress Port 的不同 VC 誰先用 Link（預設以 VC ID 為優先順序的 Strict Priority、Round Robin 或 Weighted Round Robin）。VC 的控制邏輯只有在 Credit 足夠、且符合排序規則時，才會讓封包參與仲裁。大多數 PC 系統只用 TC0/VC0，所以第一次讀規格時這部分略讀即可。</p>
+<p class="en"><b>Arbitration</b> (§6.3.3) has two levels. <b>Port arbitration</b> decides, within one VC at an egress port, which ingress port's traffic goes first (hardware round robin, programmable WRR, or time-based WRR). <b>VC arbitration</b> decides which VC at that egress port uses the link (strict priority by VC ID by default, round robin, or weighted round robin). A VC's control logic only lets a packet compete once it has enough credits and the ordering rules allow it. Most PCs use only TC0/VC0, so skim this part on a first read.</p>
+
+<h2 id="pitfalls"><span class="zh">9. 常見誤解</span><span class="en">9. Common misconceptions</span></h2>
+<div class="box warn">
+<ul class="zh">
+  <li><b>「收到 UpdateFC 代表我的寫入已經寫進記憶體了」</b>：不是。Credit 只代表對面那個 Port 的 Buffer 空出來了，§2.6.1 明確禁止用它判斷交易是否完成。</li>
+  <li><b>「Credit 是端到端的」</b>：Flow Control 逐 Link 運作。經過 Switch 的 TLP 在每一段 Link 上各自扣、各自還。</li>
+  <li><b>「讀 4 KB 要 256 個 NPD Credit」</b>：Read Request 只消耗 1 NPH；資料在回程的 Completion 中，消耗的是對方方向的 CplH/CplD（Endpoint 宣告的是無限）。</li>
+  <li><b>「CREDIT_LIMIT 比 CREDITS_CONSUMED 小，代表沒 Credit」</b>：計數器會繞回，要用模數運算比較差值。</li>
+  <li><b>「設了 Relaxed Ordering，讀取就可以超越寫入」</b>：不行。B2b 只給 IDO 例外，RO 對 Read Request 超越 Posted Request 沒有作用。</li>
+  <li><b>「Yes 代表一定會超越」</b>：Yes 的意思是「必須<b>允許</b>超越」（前面被擋住時要能繞過），不是每次都要超越。</li>
+  <li><b>「TLP 上有 VC 編號」</b>：TLP 只帶 TC；VC 是各 Port 依 TC→VC 對映決定的，同一個 TLP 在不同 Link 上可能走不同的 VC。</li>
+</ul>
+<ul class="en">
+  <li><b>"An UpdateFC means my write has reached memory."</b> No. Credits only mean the port across the link freed buffer space; §2.6.1 explicitly forbids inferring completion from them.</li>
+  <li><b>"Credits are end to end."</b> Flow control works per link. A TLP crossing a switch is charged and refunded separately on each link.</li>
+  <li><b>"Reading 4 KB costs 256 NPD credits."</b> A read request consumes just 1 NPH; the data comes back in completions, which use CplH/CplD in the other direction (and an endpoint advertises those as infinite).</li>
+  <li><b>"CREDIT_LIMIT is smaller than CREDITS_CONSUMED, so there's no credit."</b> The counters wrap; compare the difference with modular arithmetic.</li>
+  <li><b>"With Relaxed Ordering a read may pass a write."</b> It may not. B2b grants only the IDO exception; RO does nothing for a read request passing a posted request.</li>
+  <li><b>"Yes means it always passes."</b> Yes means it must be <b>allowed</b> to pass (it must be able to get around a blocked one), not that it always does.</li>
+  <li><b>"TLPs carry a VC number."</b> TLPs carry only a TC. Each port picks the VC from its TC→VC mapping, so the same TLP can use different VCs on different links.</li>
+</ul>
+</div>
+
+<h2 id="spec"><span class="zh">10. 規格導讀</span><span class="en">10. Reading the spec</span></h2>
+<p class="zh">對應 <i>PCI Express Base Specification Rev 6.4</i>。<span class="read-1">必讀</span>＝第一次就讀；<span class="read-2">略讀</span>／<span class="read-2">查閱</span>＝知道有這回事、需要時再查；<span class="read-3">先跳過</span>＝之後再說。</p>
+<p class="en">Refers to <i>PCI Express Base Specification Rev 6.4</i>. <span class="read-1">Read</span> = first pass; <span class="read-2">Skim</span> / <span class="read-2">Look up</span> = know it exists, consult when needed; <span class="read-3">Skip</span> = later.</p>
+<div class="table-wrap"><table class="specmap">
+<tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr>
+<tr><td>§2.6 (intro), §2.6.1</td><td><span class="zh">Flow Control 規則；<b>Table 2-48</b>（六種 Credit）、<b>2-49</b>（各 TLP 消耗）、<b>2-50</b>（最小宣告值、無限 Credit）。Shared/Merged 的部分第一次可跳過。</span><span class="en">Flow-control rules; <b>Table 2-48</b> (six types), <b>2-49</b> (consumption per TLP), <b>2-50</b> (minimum advertisements, infinite credits). Skip the shared/merged parts on a first pass.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§2.6.1.1–2.6.1.2</td><td><span class="zh">傳送端/接收端計數器、<b>Equation 2-12/2-13</b> 閘門、UpdateFC 排程規則與 30 μs / 200 μs 時間。先讀 Non-Flit Mode 的部分。</span><span class="en">Transmitter/receiver counters, the gate in <b>Equations 2-12/2-13</b>, UpdateFC scheduling and the 30 μs / 200 μs timers. Read the Non-Flit Mode parts first.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§3.4.1</td><td><span class="zh">FC_INIT1 / FC_INIT2 規則、<b>Figure 3-3</b> 初始化實例。Table 3-3（Flit Mode 選項）可之後再查。</span><span class="en">FC_INIT1 / FC_INIT2 rules and the <b>Figure 3-3</b> example trace. Look up Table 3-3 (Flit Mode options) later.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§3.4.2</td><td><span class="zh">Scaled Flow Control 與 <b>Table 3-4</b>。</span><span class="en">Scaled Flow Control and <b>Table 3-4</b>.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§3.5.1</td><td><span class="zh">InitFC1/InitFC2/UpdateFC 的格式（Figure 3-9 ~ 3-11）與 Table 3-5 類型編碼。</span><span class="en">InitFC1/InitFC2/UpdateFC formats (Figures 3-9 to 3-11) and the Table 3-5 type encodings.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§2.4.1</td><td><span class="zh"><b>Table 2-42</b> 與每格的 a/b 解釋、後面的 Additional Rules（RO 轉送、禁止寫入合併、接收依賴規則）。</span><span class="en"><b>Table 2-42</b> with the per-entry a/b explanations and the Additional Rules that follow (RO forwarding, no write combining, acceptance dependencies).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§2.2.6.3–2.2.6.4</td><td><span class="zh">Attr 欄位、Table 2-12（RO / IDO 的組合）。</span><span class="en">The Attr field and Table 2-12 (RO / IDO combinations).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§2.4.2, §2.4.3–2.4.4</td><td><span class="zh">UIO 的排序規則；讀寫的更新順序與粒度。</span><span class="en">UIO ordering; update ordering and granularity of reads and writes.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+<tr><td>§2.5–2.5.3</td><td><span class="zh">VC 機制、VC ID 規則、TC/VC 對映（Table 2-47、Figure 2-96）與 VC/TC 規則摘要。</span><span class="en">VC mechanism, VC ID rules, TC/VC mapping (Table 2-47, Figure 2-96) and the summary of VC/TC rules.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§6.3.3</td><td><span class="zh">VC Arbitration 與 Port Arbitration。</span><span class="en">VC arbitration and port arbitration.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>Appendix D, E</td><td><span class="zh">請求依賴與死結的討論；IDO 用法。</span><span class="en">Request dependencies and deadlock; IDO usage.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+</table></div>
+
+<h2 id="quiz"><span class="zh">11. 自我檢測</span><span class="en">11. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">1. 一個 128-byte payload 的 Memory Write 會消耗哪些 Credit？</span><span class="en">1. Which credits does a memory write with a 128-byte payload consume?</span></div>
+    <label><input type="radio" value="a">1 PH + 128 PD</label>
+    <label><input type="radio" value="b">1 PH + 32 PD</label>
+    <label><input type="radio" value="c">1 PH + 8 PD</label>
+    <label><input type="radio" value="d">1 NPH + 8 NPD</label>
+    <div class="explain"><span class="zh">128 bytes = 32 DW，一個 Data Credit = 4 DW，所以 n = 32 / 4 = 8 PD，再加 1 個 PH（Table 2-49）。Memory Write 是 Posted。</span><span class="en">128 bytes = 32 DW and one data credit = 4 DW, so n = 32 / 4 = 8 PD, plus 1 PH (Table 2-49). A memory write is posted.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. Header Credit 欄位為 8 bit。傳送端 CREDIT_LIMIT = 0x05、CREDITS_CONSUMED = 0xFE，要送一個需要 1 PH 的 TLP。結果？</span><span class="en">2. Header credit fields are 8 bits. The transmitter has CREDIT_LIMIT = 0x05 and CREDITS_CONSUMED = 0xFE and wants to send a TLP needing 1 PH. What happens?</span></div>
+    <label><input type="radio" value="a"><span class="zh">不能送，因為 0x05 &lt; 0xFE</span><span class="en">It can't, because 0x05 &lt; 0xFE</span></label>
+    <label><input type="radio" value="b"><span class="zh">可以送：(0x05 − 0xFF) mod 256 = 6 ≤ 128</span><span class="en">It can: (0x05 − 0xFF) mod 256 = 6 ≤ 128</span></label>
+    <label><input type="radio" value="c"><span class="zh">要先等 UpdateFC 把計數器歸零</span><span class="en">It must wait for an UpdateFC to reset the counters</span></label>
+    <div class="explain"><span class="zh">CUMULATIVE_CREDITS_REQUIRED = (0xFE + 1) mod 256 = 0xFF；(0x05 − 0xFF) mod 256 = 6 ≤ 128，所以可以送（Equation 2-13）。CREDIT_LIMIT 只是先繞過了 0；可用 Credit 其實是 7。計數器不會被「歸零」。</span><span class="en">CUMULATIVE_CREDITS_REQUIRED = (0xFE + 1) mod 256 = 0xFF; (0x05 − 0xFF) mod 256 = 6 ≤ 128, so it may send (Equation 2-13). CREDIT_LIMIT simply wrapped past 0 first; 7 credits are actually available. Counters are never "reset".</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span><span class="zh">3. 根據 §3.4.2 的 Table 3-4，啟用 Scaled Flow Control 且 DataScale = 10b 時，最多可以有多少個未使用的 Data Credit？</span><span class="en">3. According to Table 3-4 in §3.4.2, with Scaled Flow Control active and DataScale = 10b, what is the maximum number of outstanding data credits?</span></div>
+    <label><input type="radio" value="a">2,047</label>
+    <label><input type="radio" value="b">4,095</label>
+    <label><input type="radio" value="c">8,188</label>
+    <label><input type="radio" value="d">32,752</label>
+    <div class="explain"><span class="zh">10b 的比例是 4：DataFC 欄位代表 DataFC[13:2]，[Field Size] 為 14 bit，最小 4、最多 8,188。11b（比例 16）才是 32,752。</span><span class="en">10b means a scale of 4: the DataFC field carries DataFC[13:2], [Field Size] is 14 bits, minimum 4 and maximum 8,188. 32,752 is for 11b (scale 16).</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">4. 在 FC_INIT2 狀態，下列哪一個事件<b>不會</b>讓初始化完成（設定 FI2）？</span><span class="en">4. In FC_INIT2, which of these does <b>not</b> complete initialization (set FI2)?</span></div>
+    <label><input type="radio" value="a"><span class="zh">收到一個 InitFC1 DLLP</span><span class="en">Receiving an InitFC1 DLLP</span></label>
+    <label><input type="radio" value="b"><span class="zh">收到一個 InitFC2 DLLP</span><span class="en">Receiving an InitFC2 DLLP</span></label>
+    <label><input type="radio" value="c"><span class="zh">收到這個 VC 的 TLP</span><span class="en">Receiving a TLP on this VC</span></label>
+    <label><input type="radio" value="d"><span class="zh">收到這個 VC 的 UpdateFC</span><span class="en">Receiving an UpdateFC for this VC</span></label>
+    <div class="explain"><span class="zh">§3.4.1：FI2 在收到任何 InitFC2，或該 VC 的任何 TLP、UpdateFC 時設定。InitFC1 只代表對方還在 FC_INIT1，其數值在 FC_INIT2 會被忽略。</span><span class="en">§3.4.1: FI2 is set on any InitFC2, or any TLP or UpdateFC for the VC. An InitFC1 only shows the partner is still in FC_INIT1; its values are ignored in FC_INIT2.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">5. 一個 Memory Read Request 設了 Relaxed Ordering（IDO = 0）。它能不能超越同一 TC 中先前被卡住的 Memory Write？</span><span class="en">5. A memory read request has Relaxed Ordering set (IDO = 0). May it pass an earlier, blocked memory write in the same TC?</span></div>
+    <label><input type="radio" value="a"><span class="zh">可以，RO 就是為此而設</span><span class="en">Yes, that is what RO is for</span></label>
+    <label><input type="radio" value="b"><span class="zh">不可以（B2a），RO 對此無效</span><span class="en">No (B2a); RO does not help here</span></label>
+    <label><input type="radio" value="c"><span class="zh">必須超越以避免死結</span><span class="en">It must pass, to avoid deadlock</span></label>
+    <div class="explain"><span class="zh">B2b 只允許設了 IDO 且 Requester ID（或 PASID）不同的 Read 超越 Posted Request。RO 能放寬的是 Posted 之間（A2b）、Completion 對 Posted（D2b）與 NPR with Data（C2b）。</span><span class="en">B2b only lets a read with IDO set and a different Requester ID (or PASID) pass a posted request. RO relaxes posted vs posted (A2b), completion vs posted (D2b) and NPR with data (C2b).</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">6. 為什麼 Endpoint 必須宣告「無限」的 CplH / CplD Credit？</span><span class="en">6. Why must an endpoint advertise "infinite" CplH / CplD credits?</span></div>
+    <label><input type="radio" value="a"><span class="zh">因為 Completion 不經過 Transaction Layer</span><span class="en">Because completions bypass the Transaction Layer</span></label>
+    <label><input type="radio" value="b"><span class="zh">因為 Endpoint 沒有接收 Buffer</span><span class="en">Because endpoints have no receive buffers</span></label>
+    <label><input type="radio" value="c"><span class="zh">因為 Requester 發出請求前就該預留好回應的空間，Completion 不應被節流</span><span class="en">Because a requester reserves room for the response before issuing the request, so completions should never be throttled</span></label>
+    <label><input type="radio" value="d"><span class="zh">只是為了省下 UpdateFC DLLP</span><span class="en">Only to save UpdateFC DLLPs</span></label>
+    <div class="explain"><span class="zh">Table 2-50 要求 Endpoint（以及不支援 Root Port 間 peer-to-peer 的 RC）宣告無限 Completion Credit。空間早已在發出請求時預留；同時，Completion 必須能一直前進才能避免死結。省下 UpdateFC 只是附帶效果。</span><span class="en">Table 2-50 requires endpoints (and root complexes without root-port peer-to-peer) to advertise infinite completion credits. The space was reserved when the request was issued, and completions must always be able to make progress to avoid deadlock. Saving UpdateFCs is only a side effect.</span></div>
+  </div>
+</div>
+
+<h2 id="media"><span class="zh">12. 投影片與教學影片</span><span class="en">12. Slides &amp; video</span></h2>
+<div class="media" data-slug="03-flow-control-ordering"></div>
+
+</main>
+<nav class="toc"></nav>
+</div>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+<script>
+/* ---------- Credit simulator (Non-Flit Mode, VC0, no Scaled FC) ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const T = ['PH', 'PD', 'NPH', 'NPD', 'CplH', 'CplD'];
+  const isH = (t) => t.endsWith('H');
+  const MOD = (t) => (isH(t) ? 256 : 4096);
+  const HALF = (t) => MOD(t) / 2;
+  const MAXADV = (t) => (isH(t) ? 127 : 2047);
+  const CLS = { MWr: 'P', Msg: 'P', MRd: 'NP', CfgWr: 'NP', CplD: 'Cpl', Cpl: 'Cpl' };
+  const PAIR = { P: ['PH', 'PD'], NP: ['NPH', 'NPD'], Cpl: ['CplH', 'CplD'] };
+  const hex = (v, t) => '0x' + v.toString(16).toUpperCase().padStart(isH(t) ? 2 : 3, '0');
+  const md = (v, t) => ((v % MOD(t)) + MOD(t)) % MOD(t);
+  const usage = (k, len) => {
+    const d = Math.ceil(len / 16);
+    return { MWr: { PH: 1, PD: d }, Msg: { PH: 1 }, MRd: { NPH: 1 }, CfgWr: { NPH: 1, NPD: 1 }, CplD: { CplH: 1, CplD: d }, Cpl: { CplH: 1 } }[k];
+  };
+  const label = (it) => (it.kind === 'MWr' || it.kind === 'CplD') ? `${it.kind}#${it.id} ${it.len}B` : (it.kind === 'CfgWr' ? `CfgWr#${it.id} 4B` : `${it.kind}#${it.id}`);
+  const useTxt = (u) => Object.entries(u).map(([t, n]) => `${n} ${t}`).join(' + ');
+  const PRESETS = {
+    pred: { PH: 2, PD: 16, NPH: 1, NPD: 1, CplH: 1, CplD: 16, len: 128 },
+    min: { PH: 1, PD: 16, NPH: 1, NPD: 1, CplH: 1, CplD: 16, len: 128 },
+    ep: { PH: 4, PD: 32, NPH: 2, NPD: 2, CplH: 0, CplD: 0, len: 64 }
+  };
+  let S;
+  const log = (zh, en, cls) => { S.log.push({ zh, en, cls }); };
+
+  function init() {
+    const adv = {};
+    T.forEach(t => {
+      let v = parseInt($('fc-adv-' + t).value, 10);
+      if (isNaN(v) || v < 0) v = 0;
+      if (v > MAXADV(t)) v = MAXADV(t);
+      $('fc-adv-' + t).value = v; adv[t] = v;
+    });
+    S = { adv, inf: {}, limit: {}, cons: {}, alloc: {}, recv: {}, txq: [], rxq: [], log: [], n: 0, pend: null, score: [0, 0], lastGate: null };
+    T.forEach(t => {
+      S.inf[t] = adv[t] === 0;
+      S.limit[t] = S.inf[t] ? 0 : adv[t];
+      S.alloc[t] = S.limit[t];
+      S.cons[t] = 0; S.recv[t] = 0;
+    });
+    const v = (t) => S.inf[t] ? '0 (∞)' : hex(adv[t], t);
+    const fc = (c) => `HdrFC=${v(PAIR[c][0])} DataFC=${v(PAIR[c][1])}`;
+    log('DL_Init / FC_INIT1：雙方交換 InitFC1-P (' + fc('P') + ')、InitFC1-NP (' + fc('NP') + ')、InitFC1-Cpl (' + fc('Cpl') + ')。',
+        'DL_Init / FC_INIT1: both sides exchange InitFC1-P (' + fc('P') + '), InitFC1-NP (' + fc('NP') + '), InitFC1-Cpl (' + fc('Cpl') + ').', 'd');
+    log('FC_INIT2：交換 InitFC2-P/NP/Cpl → FI2 設定，VC0 初始化完成，DL_Active。傳送端 CREDIT_LIMIT = 宣告值，CREDITS_CONSUMED = 0。',
+        'FC_INIT2: InitFC2-P/NP/Cpl exchanged → FI2 set, VC0 initialized, DL_Active. Transmitter: CREDIT_LIMIT = advertised value, CREDITS_CONSUMED = 0.', 'd');
+    render();
+  }
+
+  function gate(t, need) {
+    if (S.inf[t]) return { ok: true, txt: `${t}: ∞ (infinite) ✓` };
+    const ccr = md(S.cons[t] + need, t);
+    const diff = md(S.limit[t] - ccr, t);
+    const ok = diff <= HALF(t);
+    return { ok, txt: `${t}: CCR=(${hex(S.cons[t], t)}+${need}) mod ${MOD(t)}=${hex(ccr, t)}; (LIMIT ${hex(S.limit[t], t)} − ${hex(ccr, t)}) mod ${MOD(t)} = ${diff} ${ok ? '≤' : '>'} ${HALF(t)} ${ok ? '✓' : '✗'}` };
+  }
+  const blocker = (i) => { for (let j = 0; j < i; j++) if (CLS[S.txq[j].kind] === 'P') return S.txq[j]; return null; };
+  const wouldGo = (it) => !S.txq.some(x => CLS[x.kind] === 'P') && Object.entries(it.use).every(([t, n]) => gate(t, n).ok);
+
+  function pump() {
+    let progress = true;
+    while (progress) {
+      progress = false;
+      for (let i = 0; i < S.txq.length; i++) {
+        const it = S.txq[i];
+        const b = blocker(i);
+        if (b) {
+          if (!it.noteOrd) {
+            it.noteOrd = true;
+            const rule = { P: 'A2a', NP: (it.kind === 'MRd' ? 'B2a' : 'C2a'), Cpl: 'D2a' }[CLS[it.kind]];
+            log(`⏸ ${label(it)} 等待：不得超越仍卡住的 ${label(b)}（排序規則 ${rule}）。`, `⏸ ${label(it)} waits: it must not pass the still-blocked ${label(b)} (ordering rule ${rule}).`, 'w');
+          }
+          continue;
+        }
+        const g = Object.entries(it.use).map(([t, n]) => gate(t, n));
+        if (g.every(x => x.ok)) {
+          Object.entries(it.use).forEach(([t, n]) => { if (!S.inf[t]) { S.cons[t] = md(S.cons[t] + n, t); S.recv[t] = md(S.recv[t] + n, t); } });
+          S.txq.splice(i, 1); S.rxq.push(it);
+          log(`▶ 送出 ${label(it)}（${useTxt(it.use)}）\n   ${g.map(x => x.txt).join('\n   ')}`, `▶ Sent ${label(it)} (${useTxt(it.use)})\n   ${g.map(x => x.txt).join('\n   ')}`, 's');
+          progress = true; break;
+        } else if (!it.noteCred) {
+          it.noteCred = true;
+          const bad = g.filter(x => !x.ok).map(x => x.txt).join('\n   ');
+          log(`⏸ ${label(it)} 卡住：Credit 不足\n   ${bad}`, `⏸ ${label(it)} stalled: not enough credit\n   ${bad}`, 'w');
+        }
+      }
+    }
+  }
+
+  function send(kind) {
+    const len = (kind === 'MWr' || kind === 'CplD') ? parseInt($('fc-len').value, 10) : (kind === 'CfgWr' ? 4 : 0);
+    const it = { kind, len, use: usage(kind, len), id: ++S.n };
+    S.txq.push(it); pump(); render();
+  }
+
+  function ask(kind) {
+    S.pend = kind; render();
+  }
+  function answer(yes) {
+    const kind = S.pend; S.pend = null;
+    const len = (kind === 'MWr' || kind === 'CplD') ? parseInt($('fc-len').value, 10) : (kind === 'CfgWr' ? 4 : 0);
+    const go = wouldGo({ kind, use: usage(kind, len) });
+    S.score[1]++; if (go === yes) S.score[0]++;
+    log(go === yes ? `✔ 預測正確：${kind} ${go ? '立刻送出' : '會被卡住'}。` : `✘ 預測錯誤：${kind} 其實${go ? '可以立刻送出' : '會被卡住'}。`,
+        go === yes ? `✔ Correct: the ${kind} ${go ? 'goes out immediately' : 'gets stuck'}.` : `✘ Wrong: the ${kind} actually ${go ? 'goes out immediately' : 'gets stuck'}.`, go === yes ? 's' : 'e');
+    send(kind);
+  }
+
+  function drain() {
+    if (!S.rxq.length) { log('接收端沒有待處理的 TLP。', 'The receiver has no unprocessed TLP.', 'd'); render(); return; }
+    const it = S.rxq.shift();
+    const c = CLS[it.kind];
+    Object.entries(it.use).forEach(([t, n]) => { if (!S.inf[t]) S.alloc[t] = md(S.alloc[t] + n, t); });
+    const [h, d] = PAIR[c];
+    if (S.inf[h] && S.inf[d]) {
+      log(`✓ 接收端處理完 ${label(it)}。${c} Credit 宣告為無限，不需要 UpdateFC。`, `✓ Receiver processed ${label(it)}. ${c} credits are infinite, so no UpdateFC is needed.`, 'd');
+    } else {
+      const hv = S.inf[h] ? 0 : S.alloc[h], dv = S.inf[d] ? 0 : S.alloc[d];
+      log(`✓ 接收端處理完 ${label(it)}，CREDITS_ALLOCATED 增加 → 送出 UpdateFC-${c}（HdrFC=${hex(hv, h)}, DataFC=${hex(dv, d)}）。傳送端把 CREDIT_LIMIT 更新為這兩個值。`,
+          `✓ Receiver processed ${label(it)}; CREDITS_ALLOCATED grows → UpdateFC-${c} (HdrFC=${hex(hv, h)}, DataFC=${hex(dv, d)}). The transmitter sets CREDIT_LIMIT to these values.`, 'u');
+      if (!S.inf[h]) S.limit[h] = S.alloc[h];
+      if (!S.inf[d]) S.limit[d] = S.alloc[d];
+      S.txq.forEach(x => { x.noteCred = false; x.noteOrd = false; });
+      pump();
+    }
+    render();
+  }
+
+  function wrap() {
+    T.forEach(t => {
+      if (S.inf[t]) return;
+      const k = isH(t) ? 250 : 4090;
+      S.cons[t] = md(S.cons[t] + k, t); S.recv[t] = md(S.recv[t] + k, t);
+      S.limit[t] = md(S.limit[t] + k, t); S.alloc[t] = md(S.alloc[t] + k, t);
+    });
+    log('⏩ 快轉：假設又有 250 個 Header 與 4090 個 Data Credit 的流量送出並歸還。計數器都繞過了 0，但「可用量」完全不變——閘門只看模數差值。',
+        '⏩ Fast-forward: pretend another 250 header and 4090 data credits worth of traffic went out and came back. The counters wrapped past 0, yet "available" is unchanged; the gate only looks at the modular difference.', 'd');
+    render();
+  }
+
+  function render() {
+    const L = Site.lang;
+    const rows = T.map(t => {
+      const avail = S.inf[t] ? null : md(S.limit[t] - S.cons[t], t);
+      const pct = S.inf[t] ? 100 : Math.min(100, Math.round(100 * avail / Math.max(1, S.adv[t])));
+      const bar = `<div class="fc-bar"><i style="width:${pct}%" class="${S.inf[t] ? 'inf' : (avail === 0 ? 'zero' : '')}"></i></div>`;
+      return `<tr><td><b>${t}</b></td><td>${S.inf[t] ? '∞' : S.adv[t]}</td><td class="mono">${S.inf[t] ? '0 (∞)' : hex(S.limit[t], t)}</td><td class="mono">${S.inf[t] ? '—' : hex(S.cons[t], t)}</td><td>${S.inf[t] ? '∞' : avail}${bar}</td></tr>`;
+    }).join('');
+    const head = L === 'zh' ? ['類型', '宣告', 'CREDIT_LIMIT', 'CREDITS_CONSUMED', '可用'] : ['Type', 'Advertised', 'CREDIT_LIMIT', 'CREDITS_CONSUMED', 'Available'];
+    $('fc-table').innerHTML = `<tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>${rows}`;
+    const chip = (it) => `<span class="fc-chip c-${CLS[it.kind]}">${label(it)}</span>`;
+    const none = L === 'zh' ? '（空）' : '(empty)';
+    $('fc-txq').innerHTML = S.txq.length ? S.txq.map(chip).join('') : `<span class="fc-empty">${none}</span>`;
+    $('fc-rxq').innerHTML = S.rxq.length ? S.rxq.map(chip).join('') : `<span class="fc-empty">${none}</span>`;
+    const lg = $('fc-log');
+    lg.innerHTML = S.log.map(e => `<div class="fc-l ${e.cls || ''}">${e[L].replace(/&/g, '&amp;').replace(/</g, '&lt;')}</div>`).join('');
+    lg.scrollTop = lg.scrollHeight;
+    $('fc-hint').textContent = S.score[1] ? (L === 'zh' ? `預測 ${S.score[0]} / ${S.score[1]} 正確` : `predictions ${S.score[0]} / ${S.score[1]} correct`) : '';
+    const pd = $('fc-pred');
+    if (S.pend) {
+      const len = (S.pend === 'MWr' || S.pend === 'CplD') ? $('fc-len').value + ' B ' : '';
+      const u = useTxt(usage(S.pend, parseInt($('fc-len').value, 10) || 4));
+      pd.style.display = '';
+      pd.innerHTML = (L === 'zh'
+        ? `<b>預測：</b>${len}${S.pend}（需要 ${u}）按下後會<b>立刻送出</b>嗎？ `
+        : `<b>Predict:</b> will this ${len}${S.pend} (needs ${u}) go out <b>immediately</b>? `) +
+        `<button class="btn" id="fc-yes">${L === 'zh' ? '會送出' : 'Goes out'}</button> <button class="btn" id="fc-no">${L === 'zh' ? '會卡住' : 'Gets stuck'}</button>`;
+      $('fc-yes').onclick = () => answer(true);
+      $('fc-no').onclick = () => answer(false);
+    } else { pd.style.display = 'none'; pd.innerHTML = ''; }
+  }
+
+  function preset(p) {
+    const P = PRESETS[p];
+    T.forEach(t => { $('fc-adv-' + t).value = P[t]; });
+    $('fc-len').value = String(P.len);
+    init();
+  }
+  document.querySelectorAll('#fc-sim [data-k]').forEach(b => b.onclick = () => {
+    if ($('fc-predict').checked) ask(b.dataset.k); else send(b.dataset.k);
+  });
+  $('fc-reset').onclick = init;
+  $('fc-p-pred').onclick = () => preset('pred');
+  $('fc-p-min').onclick = () => preset('min');
+  $('fc-p-ep').onclick = () => preset('ep');
+  $('fc-drain').onclick = drain;
+  $('fc-drainall').onclick = () => { let k = 0; while (S.rxq.length && k++ < 50) drain(); };
+  $('fc-wrap').onclick = wrap;
+  T.forEach(t => { $('fc-adv-' + t).value = PRESETS.pred[t]; });
+  init();
+  Site.onLang(render);
+})();
+
+/* ---------- Ordering table quiz ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const ROWS = [
+    { id: 'A', zh: 'Posted Request', en: 'Posted Request', s: 'MWr, Msg' },
+    { id: 'B', zh: 'Read Request', en: 'Read Request', s: 'MRd, IORd, CfgRd' },
+    { id: 'C', zh: 'NPR with Data', en: 'NPR with Data', s: 'CfgWr, IOWr, AtomicOp, DMWr' },
+    { id: 'D', zh: 'Completion', en: 'Completion', s: 'Cpl, CplD' }
+  ];
+  const COLS = [
+    { id: 2, zh: 'Posted Request', en: 'Posted Request' },
+    { id: 3, zh: 'Read Request', en: 'Read Request' },
+    { id: 4, zh: 'NPR with Data', en: 'NPR with Data' },
+    { id: 5, zh: 'Completion', en: 'Completion' }
+  ];
+  const NPNP = { a: 'Y/N', zh: 'Y/N（B3、B4、C3、C4）。Non-Posted Request 之間可以互相超越：每個請求各自拿回 Completion，用 Tag 配對，不需要依序。', en: 'Y/N (B3, B4, C3, C4). Non-posted requests may pass each other: each gets its own completion, matched by Tag, so no order is needed.' };
+  const NPCPL = { a: 'Y/N', zh: 'Y/N（B5、C5）。Non-Posted Request 可以超越 Completion，但不要求。', en: 'Y/N (B5, C5). A non-posted request may pass a completion, but is not required to.' };
+  const PNP = { a: 'Yes', zh: 'Yes（A3、A4）。Posted Request 必須能超越被卡住的 Non-Posted Request，否則可能死結：NP 可能要等很久，而它等的資源也許正要靠這筆寫入流過去才會釋放。「Yes」是「必須允許」，不是「每次都要」。', en: 'Yes (A3, A4). A posted request must be able to pass a blocked non-posted request, or the system can deadlock: the NP may wait a long time for resources that only free up once this write moves. "Yes" means "must be allowed", not "always does".' };
+  const CNP = { a: 'Yes', zh: 'Yes（D3、D4）。Completion 必須能超越被卡住的 Non-Posted Request 以避免死結：NP 正在等的資源，可能正要靠這個 Completion 被消化才能釋放。', en: 'Yes (D3, D4). A completion must be able to pass a blocked non-posted request to avoid deadlock: the resources the NP is waiting for may only free up once this completion is consumed.' };
+  const ANS = {
+    A2: {
+      def: { a: 'No', zh: 'No（A2a）。寫入之間不可亂序，否則「先寫資料、再寫旗標（或送 MSI）」的生產者/消費者模型就會壞掉。', en: 'No (A2a). Writes must not reorder, otherwise "write the data, then write a flag (or send an MSI)" breaks the producer/consumer model.' },
+      ro: { a: 'Y/N', zh: 'Y/N（A2b）。設了 RO 的 Posted Request 允許（但不要求）超越先前的 Posted Request。Switch 必須原封不動轉送 RO 位元。', en: 'Y/N (A2b). A posted request with RO set is permitted (not required) to pass an earlier posted request. Switches must forward the RO bit unmodified.' },
+      ido: { a: 'Y/N', zh: 'Y/N（A2b）。設了 IDO 且兩者 Requester ID 不同（或同 ID 但 PASID 不同）時允許超越：不同來源的寫入之間本來就沒有依賴。', en: 'Y/N (A2b). With IDO set and different Requester IDs (or the same ID but different PASIDs) it may pass: writes from different sources have no dependency.' } },
+    A3: PNP, A4: PNP,
+    A5: { a: 'Y/N', zh: 'Y/N（A5a）。Posted 可以超越 Completion，但不要求。例外 A5b：在 PCIe-to-PCI/PCI-X Bridge 內、往傳統 PCI 方向時，必須能超越以避免死結。', en: 'Y/N (A5a). A posted request may pass a completion but need not. Exception A5b: inside a PCIe-to-PCI/PCI-X bridge, in the PCIe-to-PCI direction, it must be able to pass to avoid deadlock.' },
+    B2: {
+      def: { a: 'No', zh: 'No（B2a）。讀取不能超越先前的寫入，讀到的必須是寫入後的值。這也是驅動程式「寫完讀一次」能把寫入沖刷（flush）出去的原因。', en: 'No (B2a). A read must not pass an earlier write; it must return the written value. This is why a driver can "read back" to flush earlier writes.' },
+      ro: { a: 'No', zh: '仍然是 No！B2b 只給 IDO 例外；Read Request 設 RO 不能超越 Posted Request（對照 C2b：帶資料的 NPR 設 RO 才可以）。', en: 'Still No! B2b grants only the IDO exception; a read request with RO set may not pass a posted request (compare C2b, where an NPR with data and RO may).' },
+      ido: { a: 'Y/N', zh: 'Y/N（B2b）。設了 IDO 且 Requester ID 不同（或 PASID 不同）時允許超越。', en: 'Y/N (B2b). With IDO set and a different Requester ID (or PASID) it may pass.' } },
+    B3: NPNP, B4: NPNP, B5: NPCPL,
+    C2: {
+      def: { a: 'No', zh: 'No（C2a）。CfgWr、IOWr、AtomicOp 這類帶資料的 Non-Posted 一樣不能超越先前的寫入。', en: 'No (C2a). Non-posted requests with data (CfgWr, IOWr, AtomicOp…) may not pass an earlier write either.' },
+      ro: { a: 'Y/N', zh: 'Y/N（C2b）。帶資料的 NPR 設了 RO 可以超越 Posted Request。注意並非所有 NPR with Data 都能設 RO：Configuration 與 I/O Request 的 RO 必須為 0。', en: 'Y/N (C2b). An NPR with data and RO set may pass posted requests. Not every NPR with data may set RO: configuration and I/O requests must have RO clear.' },
+      ido: { a: 'Y/N', zh: 'Y/N（C2b）。設了 IDO 且 Requester ID（或 PASID）不同時允許超越。', en: 'Y/N (C2b). With IDO set and a different Requester ID (or PASID) it may pass.' } },
+    C3: NPNP, C4: NPNP, C5: NPCPL,
+    D2: {
+      def: { a: 'No', zh: 'No（D2a）。這是生產者/消費者模型的核心：裝置先 DMA 寫資料、CPU 再讀狀態暫存器，狀態的 Completion 不能比資料先到。', en: 'No (D2a). This is the heart of producer/consumer: the device DMA-writes data, the CPU reads a status register, and the status completion must not arrive before the data.' },
+      ro: { a: 'Y/N', zh: 'Y/N（D2b）。設了 RO 的 Completion 允許超越 Posted Request。（另外，I/O 或 Configuration Write 的 Completion 也允許，但前提是確定 Request 類型。）', en: 'Y/N (D2b). A completion with RO set may pass a posted request. (I/O or configuration write completions may too, if the request type is known for certain.)' },
+      ido: { a: 'Y/N', zh: 'Y/N（D2b）。設了 IDO 且這個 Completion 的 Completer ID 不同於該 Posted Request 的 Requester ID 時允許超越。', en: 'Y/N (D2b). With IDO set, a completion may pass a posted request if its Completer ID differs from the posted request\'s Requester ID.' } },
+    D3: CNP, D4: CNP,
+    D5: { a: 'Y/N', zh: 'Y/N（D5a）：Transaction ID 不同的 Completion 可以互相超越。但同一個 Transaction ID（一個讀取拆成的多個 Completion）不得互相超越（D5b），以保證資料依位址遞增回來。', en: 'Y/N (D5a): completions with different Transaction IDs may pass each other. Completions with the same Transaction ID (several completions for one read) must not (D5b), so data returns in increasing address order.' }
+  };
+  const get = (k, scn) => (ANS[k].a ? ANS[k] : ANS[k][scn]);
+  let scn = 'def', st = {}, sel = null;
+  const cls = (a) => (a === 'Yes' ? 'oy' : a === 'No' ? 'on' : 'om');
+
+  function render() {
+    const L = Site.lang;
+    const corner = L === 'zh' ? '列（後到）能否超越欄（先到）？' : 'Row (later) passes column (earlier)?';
+    let h = `<tr><th>${corner}</th>${COLS.map(c => `<th>${c[L]}<br><small>Col ${c.id}</small></th>`).join('')}</tr>`;
+    ROWS.forEach(r => {
+      h += `<tr><th>${r[L]}<br><small>Row ${r.id} · ${r.s}</small></th>`;
+      COLS.forEach(c => {
+        const k = r.id + c.id, s = st[k];
+        const a = get(k, scn).a;
+        let txt = '?', cl = '';
+        if (s) { txt = a; cl = cls(a) + (s.rev ? '' : (s.ok ? ' ok' : ' bad')); }
+        h += `<td><button class="ord-cell ${cl}${sel === k ? ' sel' : ''}" data-k="${k}">${k}<br><b>${txt}</b>${s && !s.rev ? (s.ok ? ' ✓' : ' ✗') : ''}</button></td>`;
+      });
+      h += '</tr>';
+    });
+    $('ord-grid').innerHTML = h;
+    $('ord-grid').querySelectorAll('.ord-cell').forEach(b => b.onclick = () => { sel = b.dataset.k; render(); });
+    const done = Object.values(st).filter(x => !x.rev).length, ok = Object.values(st).filter(x => x.ok && !x.rev).length;
+    $('ord-score').textContent = L === 'zh' ? `答對 ${ok} / 已作答 ${done}（共 16 格）` : `${ok} correct / ${done} answered (16 cells)`;
+    const box = $('ord-ask');
+    if (!sel) {
+      box.innerHTML = L === 'zh' ? '點表格中的一格開始。<b>Yes</b> = 必須允許超越（避免死結）；<b>Y/N</b> = 可以但不要求；<b>No</b> = 不得超越（生產者/消費者）。'
+        : 'Click a cell to start. <b>Yes</b> = must be allowed to pass (deadlock avoidance); <b>Y/N</b> = may, not required; <b>No</b> = must not pass (producer/consumer).';
+      return;
+    }
+    const r = ROWS.find(x => x.id === sel[0]), c = COLS.find(x => x.id === +sel.slice(1));
+    const scnTxt = { def: 'RO = 0, IDO = 0', ro: L === 'zh' ? '後到的 TLP 設 RO = 1' : 'later TLP has RO = 1', ido: L === 'zh' ? '後到的 TLP 設 IDO = 1，且兩者 ID 不同' : 'later TLP has IDO = 1, IDs differ' }[scn];
+    const q = L === 'zh' ? `<b>${sel}</b>：<b>${r.zh}</b>（後到）能否超越先前的 <b>${c.zh}</b>？<span class="muted">［情境：${scnTxt}］</span>`
+      : `<b>${sel}</b>: may a later <b>${r.en}</b> pass an earlier <b>${c.en}</b>? <span class="muted">[scenario: ${scnTxt}]</span>`;
+    const e = get(sel, scn);
+    const s = st[sel];
+    let body = `<div>${q}</div>`;
+    if (!s) {
+      body += `<div class="w-controls" style="margin-top:8px">${['Yes', 'Y/N', 'No'].map(a => `<button class="btn" data-a="${a}">${a}</button>`).join('')}</div>`;
+    } else {
+      const verdict = s.rev ? '' : (s.ok ? (L === 'zh' ? '✅ 答對！' : '✅ Correct! ') : (L === 'zh' ? `❌ 你選了 ${s.pick}。` : `❌ You chose ${s.pick}. `));
+      body += `<div class="ord-exp ${cls(e.a)}"><b>${verdict}</b> ${e[L]}</div>`;
+    }
+    box.innerHTML = body;
+    box.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { st[sel] = { pick: b.dataset.a, ok: b.dataset.a === e.a }; render(); });
+  }
+  $('ord-scn').onchange = (ev) => { scn = ev.target.value; st = {}; sel = null; render(); };
+  $('ord-reset').onclick = () => { st = {}; sel = null; render(); };
+  $('ord-reveal').onclick = () => { ROWS.forEach(r => COLS.forEach(c => { const k = r.id + c.id; if (!st[k]) st[k] = { rev: true }; })); render(); };
+  Site.onLang(render);
+})();
+</script>
+<style>
+.fc-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; }
+@media (max-width: 860px) { .fc-grid { grid-template-columns: 1fr; } }
+.fc-table { font-size: 0.86rem; margin: 0; }
+.fc-table td, .fc-table th { padding: 4px 7px; }
+.fc-bar { height: 5px; background: var(--line); border-radius: 3px; margin-top: 3px; overflow: hidden; }
+.fc-bar i { display: block; height: 100%; background: var(--l-dll); }
+.fc-bar i.zero { background: var(--warn); }
+.fc-bar i.inf { background: var(--accent); }
+.fc-lane { margin-bottom: 8px; font-size: 0.9rem; }
+.fc-chips { display: flex; flex-wrap: wrap; gap: 5px; min-height: 30px; padding: 5px; border: 1px dashed var(--line); border-radius: 8px; margin-top: 4px; }
+.fc-chip { font-family: var(--mono); font-size: 0.78rem; padding: 2px 8px; border-radius: 999px; border: 1px solid; }
+.fc-chip.c-P { color: var(--l-tl); background: var(--l-tl-soft); }
+.fc-chip.c-NP { color: var(--accent); background: var(--accent-soft); }
+.fc-chip.c-Cpl { color: var(--l-sw); background: var(--l-sw-soft); }
+.fc-empty { color: var(--muted); font-size: 0.82rem; }
+.fc-l { padding: 2px 0; border-bottom: 1px dotted var(--line); }
+.fc-l.s { color: var(--ok); } .fc-l.w { color: var(--l-phy); } .fc-l.e { color: var(--warn); } .fc-l.u { color: var(--l-dll); }
+.ord-grid { font-size: 0.85rem; margin: 0; }
+.ord-grid th small { color: var(--muted); font-weight: 400; }
+.ord-grid td { padding: 3px; text-align: center; }
+.ord-cell { width: 100%; min-width: 78px; font: inherit; font-size: 0.85rem; padding: 6px 4px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--text); cursor: pointer; }
+.ord-cell:hover, .ord-cell.sel { border-color: var(--accent); outline: 2px solid var(--accent-soft); }
+.ord-cell.oy { background: var(--ok-soft); } .ord-cell.on { background: var(--warn-soft); } .ord-cell.om { background: var(--bg-soft); }
+.ord-cell.bad { outline: 2px solid var(--warn); }
+.ord-ask { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-soft); min-height: 64px; }
+.ord-ask .muted { color: var(--muted); font-size: 0.88rem; }
+.ord-exp { margin-top: 8px; padding: 8px 10px; border-radius: 6px; border-left: 4px solid var(--muted); background: var(--panel); }
+.ord-exp.oy { border-left-color: var(--ok); } .ord-exp.on { border-left-color: var(--warn); }
+</style>
+</body>
+</html>

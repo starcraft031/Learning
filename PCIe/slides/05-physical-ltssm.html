@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Physical Layer 與 LTSSM</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="05">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">PCIe · Base 6.4 · 05</div>
+  <h1><span class="zh">Physical Layer 與 LTSSM</span><span class="en">Physical Layer &amp; LTSSM</span></h1>
+  <div class="sub"><span class="zh">Lane/Link、8b/10b → 128b/130b → PAM4+FEC、Ordered Sets、LTSSM 狀態機與等化（Equalization）。</span><span class="en">Lanes, 8b/10b → 128b/130b → PAM4+FEC, ordered sets, the LTSSM and equalization.</span></div>
+  <aside class="notes"><p class="zh">這一章來看Physical Layer 與 LTSSM。Lane/Link、8b/10b → 128b/130b → PAM4+FEC、Ordered Sets、LTSSM 狀態機與等化（Equalization）。</p><p class="en">This chapter looks at physical Layer &amp; LTSSM. Lanes, 8b/10b → 128b/130b → PAM4+FEC, ordered sets, the LTSSM and equalization.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">一張支援 x16 的裝置最後只跑 x8。要先查 BAR 或 Link 訓練結果？</p><p class="en">An x16-capable device comes up at x8. Should you inspect the BAR or the link training result first?</p></div>
+  <aside class="notes"><p class="zh">一張支援 x16 的裝置最後只跑 x8。要先查 BAR 或 Link 訓練結果？</p><p class="en">An x16-capable device comes up at x8. Should you inspect the BAR or the link training result first?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">Lane 提供雙向實體通道</span><span class="en">A lane provides two physical directions</span></h2>
+  <div class="card tl"><p class="zh">每條 Lane 有各自的發送與接收差動對。Link 寬度代表使用的 Lane 數，速率代表每條 Lane 的速率。需要頻寬時先指定方向。</p><p class="en">Each lane has separate differential transmit and receive pairs. Width is the number of active lanes and speed gives the rate per lane. Specify direction before quoting bandwidth.</p></div>
+  <aside class="notes"><p class="zh">每條 Lane 有各自的發送與接收差動對。Link 寬度代表使用的 Lane 數，速率代表每條 Lane 的速率。需要頻寬時先指定方向。</p><p class="en">Each lane has separate differential transmit and receive pairs. Width is the number of active lanes and speed gives the rate per lane. Specify direction before quoting bandwidth.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">從 Detect 走到 L0</span><span class="en">Follow Detect through L0</span></h2>
+  <div class="card dll"><p class="zh">簡化來看，Detect 找出對端，Polling 交換訓練序列，Configuration 建立 Lane 等參數，L0 才開始正常傳輸。遇到重複進入 Recovery，要用記錄找出回退條件。</p><p class="en">In a simplified trace, Detect finds the partner, Polling exchanges training sequences, and Configuration establishes lane parameters. Normal traffic starts in L0. If Recovery keeps recurring, look for the condition that caused the fallback.</p></div>
+  <aside class="notes"><p class="zh">簡化來看，Detect 找出對端，Polling 交換訓練序列，Configuration 建立 Lane 等參數，L0 才開始正常傳輸。遇到重複進入 Recovery，要用記錄找出回退條件。</p><p class="en">In a simplified trace, Detect finds the partner, Polling exchanges training sequences, and Configuration establishes lane parameters. Normal traffic starts in L0. If Recovery keeps recurring, look for the condition that caused the fallback.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">等化改善接收品質</span><span class="en">Equalization improves receiver margin</span></h2>
+  <div class="card phy"><p class="zh">高速通道的損耗會讓接收波形變差。等化會調整傳送端及接收端條件。觀察訓練是否能在要求的速率完成，並確認是否回落到較低速率。</p><p class="en">Loss in a high-speed channel distorts the received signal. Equalization adjusts transmit and receive behavior. Check whether training finishes at the requested rate and whether the link falls back to a lower rate.</p></div>
+  <aside class="notes"><p class="zh">高速通道的損耗會讓接收波形變差。等化會調整傳送端及接收端條件。觀察訓練是否能在要求的速率完成，並確認是否回落到較低速率。</p><p class="en">Loss in a high-speed channel distorts the received signal. Equalization adjusts transmit and receive behavior. Check whether training finishes at the requested rate and whether the link falls back to a lower rate.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">編碼隨世代演進</span><span class="en">Coding changes across generations</span></h2>
+  <div class="card sw"><p class="zh">較早速率使用 8b/10b，後續一段速率採 128b/130b。64 GT/s 引入 PAM4、Flit、CRC 與 FEC。先找出實際運作模式，再比較線速及可用頻寬。</p><p class="en">The earliest rates use 8b/10b, later rates use 128b/130b, and 64 GT/s introduces PAM4 along with flits, CRC, and FEC. Identify the active mode before deriving usable bandwidth from line rate.</p></div>
+  <aside class="notes"><p class="zh">較早速率使用 8b/10b，後續一段速率採 128b/130b。64 GT/s 引入 PAM4、Flit、CRC 與 FEC。先找出實際運作模式，再比較線速及可用頻寬。</p><p class="en">The earliest rates use 8b/10b, later rates use 128b/130b, and 64 GT/s introduces PAM4 along with flits, CRC, and FEC. Identify the active mode before deriving usable bandwidth from line rate.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">先比較兩端的 Link 能力、實際協商寬度及速率，再沿著 LTSSM 觀察 Detect、Polling、Configuration 到 L0 的過程。插槽接線與訊號品質也可能限制寬度。</p><p class="en">First compare each end&#x27;s capabilities with the negotiated width and speed. Trace the LTSSM through Detect, Polling, Configuration, and L0. Slot wiring and signal quality can also limit width.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">Detect / Polling</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Detect / Polling</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">找到對端</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Find partner</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">Configuration</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Configuration</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">協商寬度</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Set width</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">L0</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">L0</text></svg></div>
+  <aside class="notes"><p class="zh">先比較兩端的 Link 能力、實際協商寬度及速率，再沿著 LTSSM 觀察 Detect、Polling、Configuration 到 L0 的過程。插槽接線與訊號品質也可能限制寬度。</p><p class="en">First compare each end&#x27;s capabilities with the negotiated width and speed. Trace the LTSSM through Detect, Polling, Configuration, and L0. Slot wiring and signal quality can also limit width.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">x8 與 x16 首先描述什麼？</p><p class="en">What do x8 and x16 describe first?</p></div>
+  <p class="zh">Link 的最大能力、當下速率和實際協商寬度是不同資訊，排錯時應分欄記錄。</p><p class="en">Maximum capability, current speed, and negotiated width are separate observations. Record each when troubleshooting.</p>
+  <aside class="notes"><p class="zh">x8 與 x16 首先描述什麼？Link 的最大能力、當下速率和實際協商寬度是不同資訊，排錯時應分欄記錄。這一題的答案是協商使用的 Lane 數。</p><p class="en">What do x8 and x16 describe first? Maximum capability, current speed, and negotiated width are separate observations. Record each when troubleshooting. The answer is The number of lanes in use.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
+  <ul><li><span class="mono">第 4 章 / Ch 4</span> <span class="zh">沿著 LTSSM 與 Ordered Set 章節查訓練過程。</span><span class="en">Follow the LTSSM and ordered-set descriptions.</span></li><li><span class="mono">§1.2</span> <span class="zh">查速率、調變、編碼與 Lane 的關係。</span><span class="en">Look up data rates, modulation, encoding, and lanes.</span></li></ul>
+  <p class="zh">接著閱讀第 06 章。</p><p class="en">Continue with Chapter 6.</p>
+  <aside class="notes"><p class="zh">沿著 LTSSM 與 Ordered Set 章節查訓練過程。查速率、調變、編碼與 Lane 的關係。接著閱讀第 06 章。</p><p class="en">Follow the LTSSM and ordered-set descriptions. Look up data rates, modulation, encoding, and lanes. Continue with Chapter 6.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

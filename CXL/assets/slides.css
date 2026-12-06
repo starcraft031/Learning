@@ -1,0 +1,95 @@
+/* Slide deck styles — fixed 1920x1080 canvas, scaled to the window by slides.js */
+:root {
+  --bg: #ffffff; --soft: #f3f5f4; --text: #1b1f24; --muted: #5d656e; --line: #d9ddda;
+  --accent: #2f5fd0; --accent-soft: #e6edfb;
+  --l-tl: #2f6fdb; --l-tl-soft: #e3ecfb;
+  --l-dll: #1f9a6a; --l-dll-soft: #def3ea;
+  --l-phy: #d9761c; --l-phy-soft: #fbeedd;
+  --l-sw: #8a4fc9; --l-sw-soft: #efe5fa;
+  --warn: #b5402c; --warn-soft: #fbe7e3; --ok: #1f8a4c; --ok-soft: #e0f3e7;
+  --panel: #ffffff; --bg-soft: #f3f5f4; --code-bg: #f1f3f5;
+  --font: "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", system-ui, sans-serif;
+  --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+}
+html[data-lang="zh"] .en, html[data-lang="en"] .zh { display: none !important; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #2a2e33; overflow: hidden; font-family: var(--font); }
+.stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+body.with-notes .stage { right: 34%; }
+.deck { width: 1920px; height: 1080px; position: relative; transform-origin: center center; flex: none; }
+.slide {
+  position: absolute; inset: 0; display: none; background: var(--bg); color: var(--text);
+  padding: 90px 120px 110px; overflow: hidden;
+  font-size: 40px; line-height: 1.5;
+}
+.slide.active { display: flex; flex-direction: column; }
+.slide::after { /* top accent rule */
+  content: ""; position: absolute; left: 0; top: 0; right: 0; height: 12px;
+  background: linear-gradient(90deg, var(--l-tl) 0 33%, var(--l-dll) 33% 66%, var(--l-phy) 66%);
+}
+.slide .foot {
+  position: absolute; left: 120px; right: 120px; bottom: 36px; display: flex; justify-content: space-between;
+  font-size: 24px; color: var(--muted); border-top: 2px solid var(--line); padding-top: 14px;
+}
+.slide h1 { font-size: 92px; line-height: 1.15; margin: 0 0 24px; letter-spacing: -0.5px; }
+.slide h2 { font-size: 64px; line-height: 1.2; margin: 0 0 40px; }
+.slide h3 { font-size: 44px; margin: 0 0 16px; }
+.slide .kicker { font-family: var(--mono); color: var(--accent); font-size: 34px; font-weight: 700; margin-bottom: 18px; }
+.slide .sub { font-size: 44px; color: var(--muted); }
+.slide ul { margin: 0; padding-left: 1.1em; }
+.slide li { margin: 0 0 22px; }
+.slide li::marker { color: var(--accent); }
+.slide p { margin: 0 0 24px; }
+.slide code, .slide .mono { font-family: var(--mono); font-size: 0.88em; }
+.slide code { background: var(--code-bg); padding: 2px 10px; border-radius: 8px; }
+.slide .muted { color: var(--muted); }
+.slide .small { font-size: 32px; }
+.slide .big { font-size: 56px; font-weight: 700; }
+.slide .center { margin: auto 0; }
+.slide .grow { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; }
+.slide .grow svg { max-height: 100%; width: 100%; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 70px; align-items: start; flex: 1; min-height: 0; }
+.cols.c37 { grid-template-columns: 3fr 7fr; } .cols.c73 { grid-template-columns: 7fr 3fr; } .cols.c3 { grid-template-columns: 1fr 1fr 1fr; gap: 40px; align-items: stretch; }
+.cols.c3 .card p.small { font-size: 36px; line-height: 1.55; }
+.card { background: var(--soft); border-radius: 24px; padding: 34px 40px; border-left: 12px solid var(--accent); }
+.card.tl { border-left-color: var(--l-tl); background: var(--l-tl-soft); }
+.card.dll { border-left-color: var(--l-dll); background: var(--l-dll-soft); }
+.card.phy { border-left-color: var(--l-phy); background: var(--l-phy-soft); }
+.card.sw { border-left-color: var(--l-sw); background: var(--l-sw-soft); }
+.card.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+.card.ok { border-left-color: var(--ok); background: var(--ok-soft); }
+.card h3 { margin-top: 0; }
+.lt { font-weight: 700; padding: 0 12px; border-radius: 10px; }
+.lt.tl { color: var(--l-tl); background: var(--l-tl-soft); }
+.lt.dll { color: var(--l-dll); background: var(--l-dll-soft); }
+.lt.phy { color: var(--l-phy); background: var(--l-phy-soft); }
+.lt.sw { color: var(--l-sw); background: var(--l-sw-soft); }
+table { border-collapse: collapse; width: 100%; font-size: 32px; }
+th, td { border: 2px solid var(--line); padding: 12px 18px; text-align: left; }
+th { background: var(--soft); }
+.title-slide { justify-content: center; background: linear-gradient(135deg, #ffffff 55%, var(--accent-soft)); }
+.title-slide .meta { margin-top: 40px; font-size: 32px; color: var(--muted); }
+svg text { font-family: var(--font); }
+svg .t-mono { font-family: var(--mono); }
+svg .txt { fill: var(--text); } svg .txt-muted { fill: var(--muted); }
+svg .fill-panel { fill: var(--bg); } svg .fill-soft { fill: var(--soft); } svg .stroke-line { stroke: var(--line); }
+svg .tl { fill: var(--l-tl-soft); stroke: var(--l-tl); } svg .dll { fill: var(--l-dll-soft); stroke: var(--l-dll); }
+svg .phy { fill: var(--l-phy-soft); stroke: var(--l-phy); } svg .sw { fill: var(--l-sw-soft); stroke: var(--l-sw); }
+svg .acc { fill: var(--accent-soft); stroke: var(--accent); }
+svg .c-tl { fill: var(--l-tl); } svg .c-dll { fill: var(--l-dll); } svg .c-phy { fill: var(--l-phy); } svg .c-sw { fill: var(--l-sw); } svg .c-acc { fill: var(--accent); }
+svg .s-tl { stroke: var(--l-tl); } svg .s-dll { stroke: var(--l-dll); } svg .s-phy { stroke: var(--l-phy); } svg .s-sw { stroke: var(--l-sw); } svg .s-acc { stroke: var(--accent); } svg .s-muted { stroke: var(--muted); }
+.notes { display: none; }
+
+/* controls */
+.ctrl { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center;
+  background: rgba(20,22,26,.75); color: #fff; padding: 6px 10px; border-radius: 12px; font-size: 14px; z-index: 10; opacity: .25; transition: opacity .2s; }
+.ctrl:hover { opacity: 1; }
+.ctrl button, .ctrl a { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.3); border-radius: 8px; padding: 4px 10px; cursor: pointer; font: inherit; text-decoration: none; }
+.ctrl button.active { background: #fff; color: #222; }
+body.capture .ctrl { display: none; }
+body.capture { background: #fff; }
+/* presenter notes panel */
+#notesPanel { display: none; position: fixed; right: 0; top: 0; bottom: 0; width: 34%; background: #1d2126; color: #e8eaed;
+  padding: 24px 28px; overflow-y: auto; font-size: 17px; line-height: 1.8; border-left: 1px solid #3a4048; }
+body.with-notes #notesPanel { display: block; }
+#notesPanel h4 { margin: 0 0 10px; color: #9fb7ef; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; }

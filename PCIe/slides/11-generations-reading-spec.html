@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>世代演進與如何閱讀規格</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="11">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">PCIe · Base 6.4 · 11</div>
+  <h1><span class="zh">世代演進與如何閱讀規格</span><span class="en">Generations &amp; how to read the spec</span></h1>
+  <div class="sub"><span class="zh">Gen1→Gen8 速度與編碼對照、電氣子區塊概觀，以及閱讀 2000 頁規格的方法。</span><span class="en">Gen1→Gen8 speeds and encodings, electrical overview, and how to navigate a 2000-page spec.</span></div>
+  <aside class="notes"><p class="zh">這一章來看世代演進與如何閱讀規格。Gen1→Gen8 速度與編碼對照、電氣子區塊概觀，以及閱讀 2000 頁規格的方法。</p><p class="en">This chapter looks at generations &amp; how to read the spec. Gen1→Gen8 speeds and encodings, electrical overview, and how to navigate a 2000-page spec.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">兩張卡都標為 PCIe 6.0。如何判斷插到同一台主機時會用同一個速率和頻寬？</p><p class="en">Two cards advertise PCIe 6.0. How do you tell whether they will run at the same speed and bandwidth in one host?</p></div>
+  <aside class="notes"><p class="zh">兩張卡都標為 PCIe 6.0。如何判斷插到同一台主機時會用同一個速率和頻寬？</p><p class="en">Two cards advertise PCIe 6.0. How do you tell whether they will run at the same speed and bandwidth in one host?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">分開版本與協商結果</span><span class="en">Distinguish spec revision from negotiation</span></h2>
+  <div class="card tl"><p class="zh">Base Specification 版本描述一套規則。Link Status 顯示目前協商到的速率及寬度，部署時兩者都應記錄。</p><p class="en">A Base Specification revision identifies a rule set. Link Status reports the trained speed and width. Record both for a deployment.</p></div>
+  <aside class="notes"><p class="zh">Base Specification 版本描述一套規則。Link Status 顯示目前協商到的速率及寬度，部署時兩者都應記錄。</p><p class="en">A Base Specification revision identifies a rule set. Link Status reports the trained speed and width. Record both for a deployment.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">從線速估算單向上限</span><span class="en">Estimate a one-way line-rate bound</span></h2>
+  <div class="card dll"><p class="zh">用 32 GT/s、x4、128b/130b 做例子。乘上四條 Lane 和 128 除以 130 的比例，再除以 8，可得約 15.75 GB/s 的單向編碼後上限。</p><p class="en">For 32 GT/s, x4, and 128b/130b, multiply by four lanes and the ratio 128 over 130, then divide by eight. The one-way upper bound after line coding is about 15.75 gigabytes per second.</p></div>
+  <aside class="notes"><p class="zh">用 32 GT/s、x4、128b/130b 做例子。乘上四條 Lane 和 128 除以 130 的比例，再除以 8，可得約 15.75 GB/s 的單向編碼後上限。</p><p class="en">For 32 GT/s, x4, and 128b/130b, multiply by four lanes and the ratio 128 over 130, then divide by eight. The one-way upper bound after line coding is about 15.75 gigabytes per second.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">量測時把開銷列出</span><span class="en">Account for overhead in measurements</span></h2>
+  <div class="card phy"><p class="zh">實際有效負載還受到 Header、Completion 形態、封包尺寸、Credit、平台路徑及軟體影響。先固定方向與工作負載，再做公平比較。</p><p class="en">Actual payload rate also depends on headers, completion shape, packet size, credits, the platform path, and software. Hold direction and workload constant when comparing results.</p></div>
+  <aside class="notes"><p class="zh">實際有效負載還受到 Header、Completion 形態、封包尺寸、Credit、平台路徑及軟體影響。先固定方向與工作負載，再做公平比較。</p><p class="en">Actual payload rate also depends on headers, completion shape, packet size, credits, the platform path, and software. Hold direction and workload constant when comparing results.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">依問題選規格入口</span><span class="en">Choose the spec entry by question</span></h2>
+  <div class="card sw"><p class="zh">拓樸先回第 1 章，交易從第 2 章，重送翻第 3 章，訓練看第 4 章，暫存器查第 7 章。切換規格版本時先看 Revision History 與適用的勘誤。</p><p class="en">Start with Chapter 1 for topology, 2 for transactions, 3 for replay, 4 for training, and 7 for registers. Review revision history and relevant errata when changing baselines.</p></div>
+  <aside class="notes"><p class="zh">拓樸先回第 1 章，交易從第 2 章，重送翻第 3 章，訓練看第 4 章，暫存器查第 7 章。切換規格版本時先看 Revision History 與適用的勘誤。</p><p class="en">Start with Chapter 1 for topology, 2 for transactions, 3 for replay, 4 for training, and 7 for registers. Review revision history and relevant errata when changing baselines.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">同時確認兩端的能力、實際訓練得到的速率與寬度、運作模式和應用封包。測量時分清單方向、雙方向總和及有效資料量。</p><p class="en">Confirm both ends&#x27; capabilities, the trained speed and width, the active mode, and the workload packet mix. Distinguish one-way throughput, bidirectional total, and useful payload.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">32 GT/s × 4 Lane</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">32 GT/s × four lanes</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">確認鏈路</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Confirm link</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">128b/130b 編碼</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">128b/130b coding</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">單方向上限</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">One-way bound</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">約 15.75 GB/s</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">About 15.75 GB/s</text></svg></div>
+  <aside class="notes"><p class="zh">同時確認兩端的能力、實際訓練得到的速率與寬度、運作模式和應用封包。測量時分清單方向、雙方向總和及有效資料量。</p><p class="en">Confirm both ends&#x27; capabilities, the trained speed and width, the active mode, and the workload packet mix. Distinguish one-way throughput, bidirectional total, and useful payload.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">x4 的上限應先指定什麼條件？</p><p class="en">What should a quoted x4 bandwidth bound first specify?</p></div>
+  <p class="zh">GT/s 表示每條 Lane 的傳輸速率。把它換成有效 GB/s 前，先確定編碼、方向、Lane 數與封包開銷。</p><p class="en">GT/s expresses a transfer rate per lane. Before estimating useful GB/s, identify encoding, direction, lane count, and protocol overhead.</p>
+  <aside class="notes"><p class="zh">x4 的上限應先指定什麼條件？GT/s 表示每條 Lane 的傳輸速率。把它換成有效 GB/s 前，先確定編碼、方向、Lane 數與封包開銷。這一題的答案是方向、速率及編碼。</p><p class="en">What should a quoted x4 bandwidth bound first specify? GT/s expresses a transfer rate per lane. Before estimating useful GB/s, identify encoding, direction, lane count, and protocol overhead. The answer is Direction, rate, and encoding.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
+  <ul><li><span class="mono">§1.2、Table 1-1</span> <span class="zh">查速率、調變與編碼關係。</span><span class="en">Compare transfer rates, modulation, and coding.</span></li><li><span class="mono">第 8 章、Revision History</span> <span class="zh">在相同基準版本下核對電氣條件和版本差異。</span><span class="en">Check electrical conditions and revision changes against a pinned baseline.</span></li></ul>
+  <p class="zh">完成後，回到課程首頁複習關聯章節。</p><p class="en">Return to the course home to revisit related chapters.</p>
+  <aside class="notes"><p class="zh">查速率、調變與編碼關係。在相同基準版本下核對電氣條件和版本差異。完成後，回到課程首頁複習關聯章節。</p><p class="en">Compare transfer rates, modulation, and coding. Check electrical conditions and revision changes against a pinned baseline. Return to the course home to revisit related chapters.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

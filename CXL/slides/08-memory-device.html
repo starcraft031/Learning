@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Type 3 記憶體裝置管理</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="08">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">CXL · Rev 3.2 · 08</div>
+  <h1><span class="zh">Type 3 記憶體裝置管理</span><span class="en">Managing Type 3 memory devices</span></h1>
+  <div class="sub"><span class="zh">Mailbox 與命令集、CDAT、事件紀錄、Poison 管理與 Dynamic Capacity Device（DCD）。</span><span class="en">Mailboxes and command sets, CDAT, event records, poison management and Dynamic Capacity Devices (DCD).</span></div>
+  <aside class="notes"><p class="zh">這一章來看Type 3 記憶體裝置管理。Mailbox 與命令集、CDAT、事件紀錄、Poison 管理與 Dynamic Capacity Device（DCD）。</p><p class="en">This chapter looks at managing Type 3 memory devices. Mailboxes and command sets, CDAT, event records, poison management and Dynamic Capacity Devices (DCD).</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">一張 Type 3 卡回報 volatile 和 persistent 容量。何時能把這些容量視為可供核心使用的 region？</p><p class="en">A Type 3 card advertises both volatile and persistent capacity. When is that capacity usable by the OS as a region?</p></div>
+  <aside class="notes"><p class="zh">一張 Type 3 卡回報 volatile 和 persistent 容量。何時能把這些容量視為可供核心使用的 region？</p><p class="en">A Type 3 card advertises both volatile and persistent capacity. When is that capacity usable by the OS as a region?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">Identify 先釐清資源</span><span class="en">Identify the available resources</span></h2>
+  <div class="card tl"><p class="zh">讀取裝置類型、支援的容量與配置，再確認軟體可用的命令及限制。規格版本和實際韌體能力需要一起記錄。</p><p class="en">Read device type, capacity, and configuration, then check available commands and limitations. Record both the specification baseline and actual firmware capabilities.</p></div>
+  <aside class="notes"><p class="zh">讀取裝置類型、支援的容量與配置，再確認軟體可用的命令及限制。規格版本和實際韌體能力需要一起記錄。</p><p class="en">Read device type, capacity, and configuration, then check available commands and limitations. Record both the specification baseline and actual firmware capabilities.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">分割與 Region 是不同層設定</span><span class="en">Partitions and regions are distinct settings</span></h2>
+  <div class="card dll"><p class="zh">在支援分割的裝置上，partition 決定容量如何提供。Region 則將裝置的可用容量對映到主機位址空間。</p><p class="en">On a device with partitioning support, the partition controls how capacity is offered. A region maps usable device capacity into host address space.</p></div>
+  <aside class="notes"><p class="zh">在支援分割的裝置上，partition 決定容量如何提供。Region 則將裝置的可用容量對映到主機位址空間。</p><p class="en">On a device with partitioning support, the partition controls how capacity is offered. A region maps usable device capacity into host address space.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">事件記錄補足健康資訊</span><span class="en">Event records add health information</span></h2>
+  <div class="card phy"><p class="zh">分析容量及錯誤時，從 event logs、健康狀態及相關記錄找到症狀。命令完成碼可區分資料已傳回、尚待處理或未能完成。</p><p class="en">Inspect event logs, health status, and related records when diagnosing capacity or errors. Command return status helps distinguish completed, pending, and failed operations.</p></div>
+  <aside class="notes"><p class="zh">分析容量及錯誤時，從 event logs、健康狀態及相關記錄找到症狀。命令完成碼可區分資料已傳回、尚待處理或未能完成。</p><p class="en">Inspect event logs, health status, and related records when diagnosing capacity or errors. Command return status helps distinguish completed, pending, and failed operations.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">媒體語意影響部署</span><span class="en">Media semantics affect deployment</span></h2>
+  <div class="card sw"><p class="zh">Volatile 容量的內容會受失去供電影響。Persistent memory 的持久性還需要依平台持久化域、flush 規則和軟體配置判斷。</p><p class="en">Volatile memory loses data when power is removed. Persistence also depends on the platform persistence domain, flush rules, and software configuration.</p></div>
+  <aside class="notes"><p class="zh">Volatile 容量的內容會受失去供電影響。Persistent memory 的持久性還需要依平台持久化域、flush 規則和軟體配置判斷。</p><p class="en">Volatile memory loses data when power is removed. Persistence also depends on the platform persistence domain, flush rules, and software configuration.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">先確認裝置容量、目前 partition 與健康狀態，接著建立相符的 decoder 和 region，再用該類型的系統流程上線。支援的裝置才有對應的容量或持久化能力。</p><p class="en">Confirm available capacity, current partitioning, and health first. Then program matching decoders and a region and bring it online through the workflow for that memory type. Availability depends on device support.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">Mailbox Identify</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Mailbox Identify</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">確認容量</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Confirm capacity</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">可用 Capacity</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Available capacity</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">配置 Decoder</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Program decoder</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">主機 Region</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Host region</text></svg></div>
+  <aside class="notes"><p class="zh">先確認裝置容量、目前 partition 與健康狀態，接著建立相符的 decoder 和 region，再用該類型的系統流程上線。支援的裝置才有對應的容量或持久化能力。</p><p class="en">Confirm available capacity, current partitioning, and health first. Then program matching decoders and a region and bring it online through the workflow for that memory type. Availability depends on device support.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">哪項資料可用於判斷裝置健康狀態？</p><p class="en">What helps assess device health?</p></div>
+  <p class="zh">有 Mailbox 代表有命令介面。每個命令是否存在、能否執行以及結果，仍由裝置能力和當下狀態決定。</p><p class="en">A mailbox provides a command interface. Device capabilities and current state determine whether each command exists, can run, and succeeds.</p>
+  <aside class="notes"><p class="zh">哪項資料可用於判斷裝置健康狀態？有 Mailbox 代表有命令介面。每個命令是否存在、能否執行以及結果，仍由裝置能力和當下狀態決定。這一題的答案是Event logs 及 Health 資料。</p><p class="en">What helps assess device health? A mailbox provides a command interface. Device capabilities and current state determine whether each command exists, can run, and succeeds. The answer is Event logs and health data.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+  <ul><li><span class="mono">§8.2.8–8.2.10</span> <span class="zh">查 CHMU、CXL Device Register Interface 與 Component Command Interface。</span><span class="en">Find CHMU, the CXL Device Register Interface, and the Component Command Interface.</span></li><li><span class="mono">§9.13、§9.20</span> <span class="zh">依任務查 HDM 軟體視圖及 Component Command Interface。</span><span class="en">Use the software view of HDM and component command interface as needed.</span></li></ul>
+  <p class="zh">接著閱讀第 09 章。</p><p class="en">Continue with Chapter 9.</p>
+  <aside class="notes"><p class="zh">查 CHMU、CXL Device Register Interface 與 Component Command Interface。依任務查 HDM 軟體視圖及 Component Command Interface。接著閱讀第 09 章。</p><p class="en">Find CHMU, the CXL Device Register Interface, and the Component Command Interface. Use the software view of HDM and component command interface as needed. Continue with Chapter 9.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

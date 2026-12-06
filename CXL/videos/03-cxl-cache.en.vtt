@@ -1,0 +1,76 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:05.429
+This chapter looks at cXL.cache: devices caching host memory.
+
+00:00:05.512 --> 00:00:13.095
+D2H/H2D channels, MESI and snoops: how a device coherently caches host memory.
+
+00:00:13.600 --> 00:00:17.614
+An accelerator has a cached copy of a host cache line.
+
+00:00:17.697 --> 00:00:20.081
+The CPU wants to write it.
+
+00:00:20.164 --> 00:00:22.644
+Who coordinates the copies?
+
+00:00:23.200 --> 00:00:27.439
+An accelerator sends a device-to-host request to host memory.
+
+00:00:27.522 --> 00:00:33.165
+The host arranges the response and data and grants permissions appropriate to the operation.
+
+00:00:33.600 --> 00:00:39.793
+When another agent acts on a cached address, the host can send a request to query or revoke the
+
+00:00:39.877 --> 00:00:41.706
+device's copy.
+
+00:00:41.789 --> 00:00:46.408
+The device responds with state and, if required, data.
+
+00:00:47.000 --> 00:00:53.383
+Start a trace with direction and message class, then use the protocol identifiers to follow
+
+00:00:53.467 --> 00:00:56.561
+requests, responses, and data.
+
+00:00:56.644 --> 00:01:01.068
+Data arrival and permission grant each have protocol conditions.
+
+00:01:01.600 --> 00:01:06.384
+Track each agent's cache state, current permissions, and data source.
+
+00:01:06.467 --> 00:01:12.625
+Mark required invalidations or writebacks separately from the point when the next agent receives
+
+00:01:12.708 --> 00:01:14.278
+permission.
+
+00:01:14.800 --> 00:01:19.658
+Host coherence logic coordinates ownership and copies for the address.
+
+00:01:19.742 --> 00:01:27.185
+When needed, it issues a CXL.cache snoop so the device can respond, invalidate, or return data.
+
+00:01:27.800 --> 00:01:31.389
+What should you consult for ordering across addresses?
+
+00:01:31.472 --> 00:01:35.691
+Coherence governs copies and ownership for a memory address.
+
+00:01:35.774 --> 00:01:39.103
+Ordering across addresses has its own rules.
+
+00:01:39.186 --> 00:01:41.955
+The answer is Transaction ordering.
+
+00:01:42.400 --> 00:01:46.638
+Start with device-to-host and host-to-device message directions.
+
+00:01:46.722 --> 00:01:50.770
+Look up ordering requirements for different transaction pairs.
+
+00:01:50.854 --> 00:01:53.198
+Continue with Chapter 4.

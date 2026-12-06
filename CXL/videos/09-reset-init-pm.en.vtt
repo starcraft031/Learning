@@ -1,0 +1,73 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:05.474
+This chapter looks at boot, reset, GPF & power management.
+
+00:00:05.557 --> 00:00:12.556
+CXL boot flow, resets, Global Persistent Flush, hot-plug and power states.
+
+00:00:13.000 --> 00:00:18.418
+Firmware is about to reset a CXL card that currently provides system memory.
+
+00:00:18.502 --> 00:00:20.691
+What should it check first?
+
+00:00:21.200 --> 00:00:27.333
+Establish the link, then validate capabilities, protocols, and control registers.
+
+00:00:27.417 --> 00:00:32.805
+Software builds the memory path using platform information and decoder state.
+
+00:00:33.400 --> 00:00:38.139
+FLR and CXL Reset have distinct scopes and use cases.
+
+00:00:38.222 --> 00:00:44.455
+The active mode, device type, and software use determine whether regions need to be offlined and
+
+00:00:44.539 --> 00:00:46.773
+configuration restored.
+
+00:00:47.200 --> 00:00:51.879
+Follow platform requirements for caches and outstanding requests.
+
+00:00:51.962 --> 00:00:58.430
+If persistent memory is involved, look up the scope and completion conditions for mechanisms such
+
+00:00:58.513 --> 00:01:00.298
+as GPF.
+
+00:01:00.800 --> 00:01:04.419
+CXL.io and cachemem share a link.
+
+00:01:04.502 --> 00:01:10.875
+Entry and wake behavior must account for protocol states, link state, and device capabilities.
+
+00:01:11.400 --> 00:01:17.858
+Identify affected address ranges, software users, and upstream or downstream dependencies.
+
+00:01:17.942 --> 00:01:24.320
+Quiesce access and handle cache and persistence requirements under platform policy before applying
+
+00:01:24.403 --> 00:01:26.797
+reset or power management.
+
+00:01:27.400 --> 00:01:30.684
+What should you also check for persistent memory?
+
+00:01:30.767 --> 00:01:35.121
+Re-enumerating the PCIe function is one recovery step.
+
+00:01:35.204 --> 00:01:40.263
+Continued memory access requires decoder, region, and media checks.
+
+00:01:40.346 --> 00:01:44.070
+The answer is Applicable GPF and flush rules.
+
+00:01:44.600 --> 00:01:50.464
+Locate boot, reset, FLR, cache management, GPF, and hot plug.
+
+00:01:50.547 --> 00:01:55.171
+Compare CXL.io and cachemem power-management rules.
+
+00:01:55.254 --> 00:01:57.568
+Continue with Chapter 10.

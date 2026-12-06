@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HDM Decoder 與 Interleave</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-root="../" data-page="chapter" data-ch="05">
+
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+<header class="ch-head">
+  <div class="kicker">CXL · CHAPTER 05</div>
+  <h1><span class="zh">HDM Decoder 與 Interleave</span><span class="en">HDM decoders &amp; interleaving</span></h1>
+  <div class="ch-meta"><span class="pill">Rev 3.2</span><span class="pill spec">§9.13, 8.2.4</span></div>
+</header>
+<div class="box goals">
+  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
+  <ul>
+    <li><span class="zh">解釋「先檢查位址視窗」與「由粒度算條帶編號」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
+    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
+    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  </ul>
+</div>
+<div class="box tldr"><p class="zh">從 HPA 到 DPA：CFMWS、Host Bridge/Switch/Device 三級解碼與交錯（interleave）計算。</p><p class="en">From HPA to DPA: CFMWS, host-bridge/switch/device decoding and interleave arithmetic.</p></div>
+<div class="box predict">
+  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">兩個 Type 3 裝置以 256 bytes 為粒度交錯，區域起點對齊。從起點偏移 768 bytes 會選哪個 target？</p><p class="en">Two Type 3 devices interleave at 256-byte granularity with an aligned region base. Which target receives an access 768 bytes from that base?</p>
+</div>
+<h2 id="concept-1"><span class="zh">1. 先檢查位址視窗</span><span class="en">1. Check the address window first</span></h2>
+<p class="zh">先確認 HPA 是否落在已啟用區域的 Base 與 Size 範圍內。只有落入視窗的存取才依已配置的 target 及 interleave 設定往下走。</p><p class="en">Check whether the HPA is inside the enabled region&#x27;s base and size. An in-range access follows the configured targets and interleave parameters.</p>
+<h2 id="concept-2"><span class="zh">2. 由粒度算條帶編號</span><span class="en">2. Granularity gives the stripe number</span></h2>
+<p class="zh">在單層 round-robin 模型中，先以 HPA 減去區域起點，再除以粒度。整數商是條帶編號，餘數是條帶內的位移。</p><p class="en">In a single-stage round-robin model, subtract region base from HPA and divide by granularity. The quotient is the stripe number and the remainder is the offset within that stripe.</p>
+<h2 id="concept-3"><span class="zh">3. Ways 決定 Target</span><span class="en">3. Ways determine the target</span></h2>
+<p class="zh">用條帶編號對 Ways 取餘數選 target。依本例，偏移 0、256、512、768 bytes 依序對應 0、1、0、1。先確認裝置列表與 Ways 的順序。</p><p class="en">Take the stripe number modulo the number of ways. In this example, offsets 0, 256, 512, and 768 bytes select 0, 1, 0, and 1. Check the configured target order.</p>
+<h2 id="concept-4"><span class="zh">4. Endpoint 將 HPA 轉成 DPA</span><span class="en">4. The endpoint translates HPA to DPA</span></h2>
+<p class="zh">上游 decoder 將請求送往下游，端點 decoder 找到裝置的位址。實際平台還要考慮多層 interleave、DPA base 及裝置支援的配置。</p><p class="en">Upstream decoders route a request downstream. An endpoint decoder determines its device address. Real platforms also require checking multilevel interleave, DPA base, and device-specific capabilities.</p>
+<h3><span class="zh">把 CEDT 視窗與各級 Decoder 放在同一張圖</span><span class="en">Draw the CEDT window and decoder hierarchy together</span></h3>
+<p class="zh">以常見 ACPI 平台為例，CEDT 的 CFMWS 描述固定記憶體視窗與目標主機橋，Host Bridge 和 Switch decoders 再沿拓樸提供路由，Endpoint 端才轉到裝置位址。§9.18.1 是韌體表格的入口。</p><p class="en">On a typical ACPI platform, the CFMWS in the CEDT describes a fixed memory window and target host bridges. Host-bridge and switch decoders route traffic and the endpoint resolves the device address. Start with §9.18.1 for firmware tables.</p>
+<p><a href="https://docs.kernel.org/driver-api/cxl/platform/acpi/cedt.html">Linux CXL Early Discovery Table</a></p>
+<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
+<div class="widget lesson-trace" data-lesson-trace>
+  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
+  <div class="w-body">
+    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
+    <div class="w-controls">
+      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
+      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
+      <span class="hint" data-trace-progress aria-live="polite"></span>
+    </div>
+    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">先檢查位址視窗</span><span class="en">Check the address window first</span></span></h3><p class="zh">先確認 HPA 是否落在已啟用區域的 Base 與 Size 範圍內。只有落入視窗的存取才依已配置的 target 及 interleave 設定往下走。</p><p class="en">Check whether the HPA is inside the enabled region&#x27;s base and size. An in-range access follows the configured targets and interleave parameters.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">由粒度算條帶編號</span><span class="en">Granularity gives the stripe number</span></span></h3><p class="zh">在單層 round-robin 模型中，先以 HPA 減去區域起點，再除以粒度。整數商是條帶編號，餘數是條帶內的位移。</p><p class="en">In a single-stage round-robin model, subtract region base from HPA and divide by granularity. The quotient is the stripe number and the remainder is the offset within that stripe.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">Ways 決定 Target</span><span class="en">Ways determine the target</span></span></h3><p class="zh">用條帶編號對 Ways 取餘數選 target。依本例，偏移 0、256、512、768 bytes 依序對應 0、1、0、1。先確認裝置列表與 Ways 的順序。</p><p class="en">Take the stripe number modulo the number of ways. In this example, offsets 0, 256, 512, and 768 bytes select 0, 1, 0, and 1. Check the configured target order.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">Endpoint 將 HPA 轉成 DPA</span><span class="en">The endpoint translates HPA to DPA</span></span></h3><p class="zh">上游 decoder 將請求送往下游，端點 decoder 找到裝置的位址。實際平台還要考慮多層 interleave、DPA base 及裝置支援的配置。</p><p class="en">Upstream decoders route a request downstream. An endpoint decoder determines its device address. Real platforms also require checking multilevel interleave, DPA base, and device-specific capabilities.</p></div>
+    <div data-trace-step class="lesson-step" hidden><p class="zh">用偏移除以 256 並無條件捨去得到條帶編號 3。再取 3 除以 2 的餘數得到 target 1。這是單層、等粒度的簡化 round-robin 例子。</p><p class="en">Integer division by 256 gives stripe 3. The remainder after dividing 3 by two selects target 1. This is a simplified single-stage, equal-granularity round-robin example.</p></div>
+  </div>
+</div>
+<div class="widget">
+  <div class="w-head"><span class="zh">計算 2-way 交錯的目標</span><span class="en">Calculate a two-way interleave target</span></div>
+  <div class="w-body" data-hdm-calculator>
+    <label><span class="zh">區域起點偏移量（bytes）</span><span class="en">Offset from region base in bytes</span>
+      <input type="number" value="768" min="0" max="4095" step="1">
+    </label>
+    <p><output aria-live="polite"></output></p>
+  </div>
+</div>
+<div class="box ok">
+  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
+  <p class="zh">用偏移除以 256 並無條件捨去得到條帶編號 3。再取 3 除以 2 的餘數得到 target 1。這是單層、等粒度的簡化 round-robin 例子。</p><p class="en">Integer division by 256 gives stripe 3. The remainder after dividing 3 by two selects target 1. This is a simplified single-stage, equal-granularity round-robin example.</p>
+</div>
+<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
+<div class="box warn"><p class="zh">HPA 屬於主機實體位址空間，DPA 屬於裝置。兩者由已配置的 decoder 路徑關聯，且同一 region 可能包含多個裝置。</p><p class="en">HPA is in the host physical address space and DPA is local to the device. Configured decoders connect them, and one region can span several devices.</p></div>
+<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
+<p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+<div class="table-wrap"><table class="specmap">
+  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
+  <tbody>
+<tr><th scope="row">§9.13</th><td><span class="zh">從軟體視角畫出 HDM 路由與位址映射。</span><span class="en">Draw HDM routing and address mapping from the software view.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><th scope="row">§8.2.4</th><td><span class="zh">查 HDM Decoder 能力與控制暫存器。</span><span class="en">Find HDM decoder capabilities and control registers.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
+  </tbody>
+</table></div>
+<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">1. 2-way、256-byte 交錯時，偏移 512 bytes 選誰？</span><span class="en">1. With two ways and 256-byte stripes, what owns offset 512 bytes?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Target 0</span><span class="en">Target 0</span></label>
+    <label><input type="radio" value="b"><span class="zh">Target 1</span><span class="en">Target 1</span></label>
+    <div class="explain"><span class="zh">答案為「Target 0」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Target 0.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. 哪個 decoder 類型確定裝置本地位址？</span><span class="en">2. Which decoder type resolves the local device address?</span></div>
+    <label><input type="radio" value="a"><span class="zh">僅負責上游選路的 switch decoder</span><span class="en">An upstream routing-only switch decoder</span></label>
+    <label><input type="radio" value="b"><span class="zh">Endpoint decoder</span><span class="en">Endpoint decoder</span></label>
+    <div class="explain"><span class="zh">答案為「Endpoint decoder」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Endpoint decoder.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？先確認 HPA 是否落在已啟用區域的 Base 與 Size 範圍內。只有落入視窗的存取才依已配置的 target 及 interleave 設定往下走。</span><span class="en">3. Which concept explains the following? Check whether the HPA is inside the enabled region&#x27;s base and size. An in-range access follows the configured targets and interleave parameters.</span></div>
+    <label><input type="radio" value="a"><span class="zh">先檢查位址視窗</span><span class="en">Check the address window first</span></label>
+    <label><input type="radio" value="b"><span class="zh">Ways 決定 Target</span><span class="en">Ways determine the target</span></label>
+    <div class="explain"><span class="zh">先確認 HPA 是否落在已啟用區域的 Base 與 Size 範圍內。只有落入視窗的存取才依已配置的 target 及 interleave 設定往下走。</span><span class="en">Check whether the HPA is inside the enabled region&#x27;s base and size. An in-range access follows the configured targets and interleave parameters.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？用條帶編號對 Ways 取餘數選 target。依本例，偏移 0、256、512、768 bytes 依序對應 0、1、0、1。先確認裝置列表與 Ways 的順序。</span><span class="en">4. Which concept explains the following? Take the stripe number modulo the number of ways. In this example, offsets 0, 256, 512, and 768 bytes select 0, 1, 0, and 1. Check the configured target order.</span></div>
+    <label><input type="radio" value="a"><span class="zh">由粒度算條帶編號</span><span class="en">Granularity gives the stripe number</span></label>
+    <label><input type="radio" value="b"><span class="zh">Ways 決定 Target</span><span class="en">Ways determine the target</span></label>
+    <div class="explain"><span class="zh">用條帶編號對 Ways 取餘數選 target。依本例，偏移 0、256、512、768 bytes 依序對應 0、1、0、1。先確認裝置列表與 Ways 的順序。</span><span class="en">Take the stripe number modulo the number of ways. In this example, offsets 0, 256, 512, and 768 bytes select 0, 1, 0, and 1. Check the configured target order.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. CXL 3.2 §9.13 中，哪一節集中介紹 Memory Interleaving？</span><span class="en">5. Which CXL 3.2 §9.13 subsection is dedicated to memory interleaving?</span></div>
+    <label><input type="radio" value="a">§9.13.3</label>
+    <label><input type="radio" value="b">§9.13.1</label>
+    <div class="explain"><span class="zh">答案是 §9.13.1。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §9.13.1. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+  </div>
+</div>
+<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+<div class="media" data-slug="05-hdm-decoders"></div>
+</main>
+<nav class="toc"></nav>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+</body>
+</html>

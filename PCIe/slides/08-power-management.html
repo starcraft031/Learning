@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>電源管理</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="08">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">PCIe · Base 6.4 · 08</div>
+  <h1><span class="zh">電源管理</span><span class="en">Power management</span></h1>
+  <div class="sub"><span class="zh">D-states 與 L-states、ASPM（L0s/L1）、L1 PM Substates、L2/L3 與 LTR。</span><span class="en">D-states vs L-states, ASPM (L0s/L1), L1 PM substates, L2/L3 and LTR.</span></div>
+  <aside class="notes"><p class="zh">這一章來看電源管理。D-states 與 L-states、ASPM（L0s/L1）、L1 PM Substates、L2/L3 與 LTR。</p><p class="en">This chapter looks at power management. D-states vs L-states, ASPM (L0s/L1), L1 PM substates, L2/L3 and LTR.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">裝置保持 D0，但量到 Link 在閒置期間進入 L1。這個組合可能出現嗎？</p><p class="en">A device stays in D0 while its idle link enters L1. Can those states coexist?</p></div>
+  <aside class="notes"><p class="zh">裝置保持 D0，但量到 Link 在閒置期間進入 L1。這個組合可能出現嗎？</p><p class="en">A device stays in D0 while its idle link enters L1. Can those states coexist?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">D-state 屬於功能</span><span class="en">D-states describe functions</span></h2>
+  <div class="card tl"><p class="zh">D0 表示 Function 正常工作。進入 D3 之後，恢復流程取決於 D3hot、D3cold 與平台供電方式。</p><p class="en">D0 is the normal operating state. Recovery from D3 depends on D3hot, D3cold, and the platform&#x27;s power arrangement.</p></div>
+  <aside class="notes"><p class="zh">D0 表示 Function 正常工作。進入 D3 之後，恢復流程取決於 D3hot、D3cold 與平台供電方式。</p><p class="en">D0 is the normal operating state. Recovery from D3 depends on D3hot, D3cold, and the platform&#x27;s power arrangement.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">L-state 屬於 Link</span><span class="en">L-states describe links</span></h2>
+  <div class="card dll"><p class="zh">L0 是正常傳輸狀態。ASPM 讓 Link 在符合能力、配置與閒置條件時進入 L0s 或 L1 等狀態。分析時把兩端的能力和啟用設定一起看。</p><p class="en">L0 is the active transfer state. ASPM can enter states such as L0s or L1 when the capabilities, configuration, and idle conditions allow. Check capability and enable settings on both ends.</p></div>
+  <aside class="notes"><p class="zh">L0 是正常傳輸狀態。ASPM 讓 Link 在符合能力、配置與閒置條件時進入 L0s 或 L1 等狀態。分析時把兩端的能力和啟用設定一起看。</p><p class="en">L0 is the active transfer state. ASPM can enter states such as L0s or L1 when the capabilities, configuration, and idle conditions allow. Check capability and enable settings on both ends.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">L1 Substates 延伸節能</span><span class="en">L1 substates extend savings</span></h2>
+  <div class="card phy"><p class="zh">L1.1 與 L1.2 涉及更細的 Link 電源管理，需符合裝置、Clock Request 和平台時序設計。將退出時間與裝置可容忍延遲對照。</p><p class="en">L1.1 and L1.2 add finer link power control subject to device capabilities, clock request behavior, and platform timing. Compare exit latency with the device&#x27;s latency tolerance.</p></div>
+  <aside class="notes"><p class="zh">L1.1 與 L1.2 涉及更細的 Link 電源管理，需符合裝置、Clock Request 和平台時序設計。將退出時間與裝置可容忍延遲對照。</p><p class="en">L1.1 and L1.2 add finer link power control subject to device capabilities, clock request behavior, and platform timing. Compare exit latency with the device&#x27;s latency tolerance.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">以 LTR 指引平台策略</span><span class="en">LTR informs platform policy</span></h2>
+  <div class="card sw"><p class="zh">Latency Tolerance Reporting 讓裝置回報可等待的服務時間。主機可把它和其他電源及效能約束合併，決定允許多深的省電狀態。</p><p class="en">Latency Tolerance Reporting tells the host how long service may be delayed. The host combines it with other power and performance constraints to choose how deeply to save power.</p></div>
+  <aside class="notes"><p class="zh">Latency Tolerance Reporting 讓裝置回報可等待的服務時間。主機可把它和其他電源及效能約束合併，決定允許多深的省電狀態。</p><p class="en">Latency Tolerance Reporting tells the host how long service may be delayed. The host combines it with other power and performance constraints to choose how deeply to save power.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">可以。D0 描述裝置功能具備正常運作能力。若兩端和平台允許，ASPM 可使閒置 Link 進入較低功耗的 L-state，待流量到來再恢復。</p><p class="en">Yes. D0 describes the function&#x27;s operational state. When both ends and platform policy allow, ASPM can move an idle link into a low-power state and wake it when traffic returns.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">Link L0</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Link L0</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">閒置</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Idle</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">Link L1</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Link L1</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">新流量</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">New traffic</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">Link L0</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Link L0</text></svg></div>
+  <aside class="notes"><p class="zh">可以。D0 描述裝置功能具備正常運作能力。若兩端和平台允許，ASPM 可使閒置 Link 進入較低功耗的 L-state，待流量到來再恢復。</p><p class="en">Yes. D0 describes the function&#x27;s operational state. When both ends and platform policy allow, ASPM can move an idle link into a low-power state and wake it when traffic returns.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">哪個功能回報裝置可容忍的延遲？</p><p class="en">Which feature reports tolerated service delay?</p></div>
+  <p class="zh">低功耗狀態應配合延遲預算。深入省電可節省更多能量，也常帶來較長的退出時間。</p><p class="en">Match the power state to the latency budget. A deeper state can save more energy and can take longer to exit.</p>
+  <aside class="notes"><p class="zh">哪個功能回報裝置可容忍的延遲？低功耗狀態應配合延遲預算。深入省電可節省更多能量，也常帶來較長的退出時間。這一題的答案是LTR。</p><p class="en">Which feature reports tolerated service delay? Match the power state to the latency budget. A deeper state can save more energy and can take longer to exit. The answer is LTR.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
+  <ul><li><span class="mono">第 5 章 / Ch 5</span> <span class="zh">分別讀裝置電源狀態與 Link 電源狀態。</span><span class="en">Study device and link power states separately.</span></li><li><span class="mono">§6.18</span> <span class="zh">查 Latency Tolerance Reporting 的用途。</span><span class="en">Look up the purpose of Latency Tolerance Reporting.</span></li></ul>
+  <p class="zh">接著閱讀第 09 章。</p><p class="en">Continue with Chapter 9.</p>
+  <aside class="notes"><p class="zh">分別讀裝置電源狀態與 Link 電源狀態。查 Latency Tolerance Reporting 的用途。接著閱讀第 09 章。</p><p class="en">Study device and link power states separately. Look up the purpose of Latency Tolerance Reporting. Continue with Chapter 9.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

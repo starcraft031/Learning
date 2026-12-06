@@ -1,0 +1,85 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.754
+This chapter looks at tLP: Transaction Layer Packets.
+
+00:00:04.837 --> 00:00:13.060
+Requests vs Completions, posted vs non-posted, header fields, three routing methods, Flit Mode
+
+00:00:13.143 --> 00:00:14.538
+headers.
+
+00:00:15.000 --> 00:00:20.234
+A CPU issues a four-byte MMIO read to a NIC and then an MMIO write.
+
+00:00:20.317 --> 00:00:23.106
+Which transaction needs a completion?
+
+00:00:23.600 --> 00:00:29.058
+Memory, configuration, I/O, and message requests have distinct semantics.
+
+00:00:29.142 --> 00:00:35.670
+Identify the request class before deciding whether to expect a completion, a payload, or
+
+00:00:35.753 --> 00:00:38.287
+specialized header fields.
+
+00:00:38.800 --> 00:00:42.464
+A requester can have several requests outstanding.
+
+00:00:42.547 --> 00:00:47.751
+It uses requester ID and tag to associate each completion with a request.
+
+00:00:47.834 --> 00:00:52.352
+A read split across several completions also needs data assembly.
+
+00:00:52.800 --> 00:00:59.878
+A memory request normally routes by address, a configuration request by ID, and a completion by
+
+00:00:59.961 --> 00:01:01.761
+requester ID.
+
+00:01:01.844 --> 00:01:05.043
+A message follows its encoded routing rule.
+
+00:01:05.600 --> 00:01:09.509
+Fmt and Type are the starting point in non-Flit Mode.
+
+00:01:09.592 --> 00:01:16.610
+Flit Mode organizes TLP fields differently and can pack several TLPs into a fixed-size flit.
+
+00:01:16.694 --> 00:01:20.062
+Confirm the active mode before reading a trace.
+
+00:01:20.600 --> 00:01:23.654
+A memory read is a non-posted request.
+
+00:01:23.737 --> 00:01:30.921
+In this example, the requester identifies it by requester ID and tag, then obtains the data from
+
+00:01:31.004 --> 00:01:33.563
+the matching completion with data.
+
+00:01:33.646 --> 00:01:36.375
+An ordinary memory write is posted.
+
+00:01:36.800 --> 00:01:41.019
+Which operation normally has no transaction-layer completion?
+
+00:01:41.102 --> 00:01:45.940
+Link reliability and transaction completion operate at different scopes.
+
+00:01:46.024 --> 00:01:50.202
+An ACK covers one link and a completion returns to the requester.
+
+00:01:50.285 --> 00:01:53.184
+The answer is An ordinary memory write.
+
+00:01:53.800 --> 00:01:57.874
+Identify packet classes and non-Flit Mode formats.
+
+00:01:57.957 --> 00:02:03.231
+Read receive and transaction handling rules and compare the Flit Mode header discussion.
+
+00:02:03.314 --> 00:02:05.668
+Continue with Chapter 3.

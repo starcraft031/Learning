@@ -1,0 +1,76 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:05.319
+This chapter looks at cXL.io, enumeration & registers.
+
+00:00:05.402 --> 00:00:08.546
+CXL.io is PCIe;
+
+00:00:08.629 --> 00:00:13.893
+DVSECs, the Register Locator, component registers;
+
+00:00:13.976 --> 00:00:17.510
+RCD vs VH enumeration models.
+
+00:00:18.000 --> 00:00:24.918
+Linux enumerates a Type 3 device over PCIe, but no CXL memory region is available.
+
+00:00:25.002 --> 00:00:27.236
+What should you check next?
+
+00:00:27.800 --> 00:00:33.623
+PCIe enumeration finds the BDF, BARs, and extended capabilities.
+
+00:00:33.707 --> 00:00:39.430
+CXL DVSECs describe capabilities and help locate register blocks.
+
+00:00:40.000 --> 00:00:45.368
+Use the register locator and BARs to find component and device register blocks.
+
+00:00:45.452 --> 00:00:51.600
+Read capabilities and status, then program control fields according to the specification.
+
+00:00:52.200 --> 00:00:57.328
+A supporting memory device uses its mailbox for commands such as Identify.
+
+00:00:57.412 --> 00:01:03.765
+The driver checks available commands, payload length, completion status, and the device's return
+
+00:01:03.848 --> 00:01:05.063
+code.
+
+00:01:05.600 --> 00:01:12.788
+The OS also uses platform descriptions to connect CXL roots, ports, and endpoints.
+
+00:01:12.872 --> 00:01:18.985
+A memory region becomes usable only after the required topology and decode path are in place.
+
+00:01:19.600 --> 00:01:27.413
+Confirm CXL capabilities and register access, then inspect firmware topology, host-to-endpoint
+
+00:01:27.496 --> 00:01:31.050
+decoders, the aperture, and region creation.
+
+00:01:31.133 --> 00:01:35.427
+Reading PCIe configuration space is the first step.
+
+00:01:36.000 --> 00:01:40.499
+Which interface commonly carries memory-device discovery commands?
+
+00:01:40.582 --> 00:01:46.606
+DVSECs, MMIO registers, and mailboxes give different evidence.
+
+00:01:46.689 --> 00:01:51.252
+Identify which interface is working before deciding what to inspect.
+
+00:01:51.336 --> 00:01:53.580
+The answer is Mailbox.
+
+00:01:54.000 --> 00:01:59.984
+Locate CXL.io, DVSECs, and memory-mapped registers.
+
+00:02:00.067 --> 00:02:03.716
+Read enumeration and the software view of HDM.
+
+00:02:03.799 --> 00:02:06.153
+Continue with Chapter 3.

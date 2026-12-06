@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAS：錯誤處理、Viral 與 Poison</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="10">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">CXL · Rev 3.2 · 10</div>
+  <h1><span class="zh">RAS：錯誤處理、Viral 與 Poison</span><span class="en">RAS: errors, viral &amp; poison</span></h1>
+  <div class="sub"><span class="zh">CXL 錯誤分類與回報、Viral 與 Poison 的差別、Isolation 與錯誤注入。</span><span class="en">CXL error classes and reporting, viral vs poison, isolation and error injection.</span></div>
+  <aside class="notes"><p class="zh">這一章來看RAS：錯誤處理、Viral 與 Poison。CXL 錯誤分類與回報、Viral 與 Poison 的差別、Isolation 與錯誤注入。</p><p class="en">This chapter looks at rAS: errors, viral &amp; poison. CXL error classes and reporting, viral vs poison, isolation and error injection.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">媒體回報一條 Cache Line 的資料無法修正。這是要限制一筆有問題的資料，還是宣布系統進入更廣的錯誤圍堵狀態？</p><p class="en">Media reports uncorrectable data for one cache line. Is the goal to mark the affected data or signal a wider containment state?</p></div>
+  <aside class="notes"><p class="zh">媒體回報一條 Cache Line 的資料無法修正。這是要限制一筆有問題的資料，還是宣布系統進入更廣的錯誤圍堵狀態？</p><p class="en">Media reports uncorrectable data for one cache line. Is the goal to mark the affected data or signal a wider containment state?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">錯誤層級決定線索的位置</span><span class="en">Error scope determines where evidence appears</span></h2>
+  <div class="card tl"><p class="zh">CXL.io 可沿 PCIe 錯誤模型上報。cachemem、裝置媒體和記憶體事件另有相關狀態及日誌，讀取時需要用位址和拓樸比對。</p><p class="en">CXL.io can report through the PCIe error model. Cachemem, device media, and memory events have related status or logs. Compare them by address and topology.</p></div>
+  <aside class="notes"><p class="zh">CXL.io 可沿 PCIe 錯誤模型上報。cachemem、裝置媒體和記憶體事件另有相關狀態及日誌，讀取時需要用位址和拓樸比對。</p><p class="en">CXL.io can report through the PCIe error model. Cachemem, device media, and memory events have related status or logs. Compare them by address and topology.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">Poison 標出受影響資料</span><span class="en">Poison marks affected data</span></h2>
+  <div class="card dll"><p class="zh">當資料無法安全使用時，路徑中的有關層可依規定標記 Poison 或傳遞其狀態。處理端應根據位址、資料來源及清除條件執行恢復。</p><p class="en">When data cannot be safely consumed, relevant layers can tag or propagate poison according to the rules. Recovery uses address, origin, and the applicable clear conditions.</p></div>
+  <aside class="notes"><p class="zh">當資料無法安全使用時，路徑中的有關層可依規定標記 Poison 或傳遞其狀態。處理端應根據位址、資料來源及清除條件執行恢復。</p><p class="en">When data cannot be safely consumed, relevant layers can tag or propagate poison according to the rules. Recovery uses address, origin, and the applicable clear conditions.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">Viral 與 Isolation 各有條件</span><span class="en">Viral and isolation apply under defined conditions</span></h2>
+  <div class="card phy"><p class="zh">Viral 用來限制更廣泛的嚴重錯誤影響。Isolation 的目的是處理裝置無回應等狀況並維持系統可處理性，必須確認裝置與平台支援。</p><p class="en">Viral is for wider propagation or containment of serious conditions. Isolation addresses conditions such as nonresponsive devices and requires support in the device and platform path.</p></div>
+  <aside class="notes"><p class="zh">Viral 用來限制更廣泛的嚴重錯誤影響。Isolation 的目的是處理裝置無回應等狀況並維持系統可處理性，必須確認裝置與平台支援。</p><p class="en">Viral is for wider propagation or containment of serious conditions. Isolation addresses conditions such as nonresponsive devices and requires support in the device and platform path.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">恢復流程需要可觀測資料</span><span class="en">Recovery depends on observable evidence</span></h2>
+  <div class="card sw"><p class="zh">同時保存裝置錯誤日誌、上游 Port 紀錄、地址區域、時間及復原結果。以可重現的受控案例檢查是否收到預期通報和恢復動作。</p><p class="en">Save device errors, upstream port records, affected address ranges, timing, and recovery outcomes. Use a controlled scenario to check for the expected reporting and recovery behavior.</p></div>
+  <aside class="notes"><p class="zh">同時保存裝置錯誤日誌、上游 Port 紀錄、地址區域、時間及復原結果。以可重現的受控案例檢查是否收到預期通報和恢復動作。</p><p class="en">Save device errors, upstream port records, affected address ranges, timing, and recovery outcomes. Use a controlled scenario to check for the expected reporting and recovery behavior.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">Poison 可以標示問題資料，讓使用端依錯誤流程處理。Viral 是特定條件下的圍堵機制，影響範圍較大。遇到實際事件要對照錯誤來源與平台策略。</p><p class="en">Poison marks affected data so its consumer can follow the error-handling path. Viral is a wider containment mechanism under specific conditions. For a real incident, check the source and platform policy.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">裝置讀取媒體</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Device reads media</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">遇不可修正</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Uncorrectable data</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">標記受損資料</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Mark affected data</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">傳遞 Poison</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Propagate poison</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">主機處理錯誤</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Host error handling</text></svg></div>
+  <aside class="notes"><p class="zh">Poison 可以標示問題資料，讓使用端依錯誤流程處理。Viral 是特定條件下的圍堵機制，影響範圍較大。遇到實際事件要對照錯誤來源與平台策略。</p><p class="en">Poison marks affected data so its consumer can follow the error-handling path. Viral is a wider containment mechanism under specific conditions. For a real incident, check the source and platform policy.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">錯誤紀錄應搭配什麼資訊定位？</p><p class="en">What helps correlate separate error records?</p></div>
+  <p class="zh">主機收到上報時，應區分錯誤記錄、資料受損及圍堵措施，再選擇恢復路徑。</p><p class="en">When an event is reported, identify the log entry, affected data, and containment action before choosing a recovery path.</p>
+  <aside class="notes"><p class="zh">錯誤紀錄應搭配什麼資訊定位？主機收到上報時，應區分錯誤記錄、資料受損及圍堵措施，再選擇恢復路徑。這一題的答案是時間、路徑與位址範圍。</p><p class="en">What helps correlate separate error records? When an event is reported, identify the log entry, affected data, and containment action before choosing a recovery path. The answer is Time, path, and address range.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+  <ul><li><span class="mono">§12.1–12.3</span> <span class="zh">先判斷 RAS、錯誤記錄和 Isolation 的適用範圍。</span><span class="en">Identify applicable RAS features, error logging, and isolation.</span></li><li><span class="mono">§12.4–12.6</span> <span class="zh">查 Viral、維護以及具備支援的測試功能。</span><span class="en">Look up Viral, maintenance, and supported test facilities.</span></li></ul>
+  <p class="zh">接著閱讀第 11 章。</p><p class="en">Continue with Chapter 11.</p>
+  <aside class="notes"><p class="zh">先判斷 RAS、錯誤記錄和 Isolation 的適用範圍。查 Viral、維護以及具備支援的測試功能。接著閱讀第 11 章。</p><p class="en">Identify applicable RAS features, error logging, and isolation. Look up Viral, maintenance, and supported test facilities. Continue with Chapter 11.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

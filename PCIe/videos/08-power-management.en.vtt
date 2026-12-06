@@ -1,0 +1,82 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:02.949
+This chapter looks at power management.
+
+00:00:03.032 --> 00:00:13.390
+D-states vs L-states, ASPM (L0s/L1), L1 PM substates, L2/L3 and LTR.
+
+00:00:14.000 --> 00:00:18.214
+A device stays in D0 while its idle link enters L1.
+
+00:00:18.297 --> 00:00:20.646
+Can those states coexist?
+
+00:00:21.200 --> 00:00:24.139
+D0 is the normal operating state.
+
+00:00:24.222 --> 00:00:31.770
+Recovery from D3 depends on D3hot, D3cold, and the platform's power arrangement.
+
+00:00:32.200 --> 00:00:35.239
+L0 is the active transfer state.
+
+00:00:35.322 --> 00:00:42.760
+ASPM can enter states such as L0s or L1 when the capabilities, configuration, and idle conditions
+
+00:00:42.844 --> 00:00:44.038
+allow.
+
+00:00:44.121 --> 00:00:47.715
+Check capability and enable settings on both ends.
+
+00:00:48.200 --> 00:00:56.578
+L1.1 and L1.2 add finer link power control subject to device capabilities, clock request behavior,
+
+00:00:56.661 --> 00:00:58.850
+and platform timing.
+
+00:00:58.934 --> 00:01:03.052
+Compare exit latency with the device's latency tolerance.
+
+00:01:03.600 --> 00:01:08.439
+Latency Tolerance Reporting tells the host how long service may be delayed.
+
+00:01:08.522 --> 00:01:14.090
+The host combines it with other power and performance constraints to choose how deeply to save
+
+00:01:14.174 --> 00:01:15.473
+power.
+
+00:01:16.000 --> 00:01:17.339
+Yes.
+
+00:01:17.423 --> 00:01:21.042
+D0 describes the function's operational state.
+
+00:01:21.125 --> 00:01:28.023
+When both ends and platform policy allow, ASPM can move an idle link into a low-power state and
+
+00:01:28.106 --> 00:01:30.630
+wake it when traffic returns.
+
+00:01:31.200 --> 00:01:34.514
+Which feature reports tolerated service delay?
+
+00:01:34.597 --> 00:01:37.706
+Match the power state to the latency budget.
+
+00:01:37.789 --> 00:01:42.148
+A deeper state can save more energy and can take longer to exit.
+
+00:01:42.231 --> 00:01:44.471
+The answer is LTR.
+
+00:01:45.000 --> 00:01:48.414
+Study device and link power states separately.
+
+00:01:48.497 --> 00:01:52.056
+Look up the purpose of Latency Tolerance Reporting.
+
+00:01:52.139 --> 00:01:54.483
+Continue with Chapter 9.

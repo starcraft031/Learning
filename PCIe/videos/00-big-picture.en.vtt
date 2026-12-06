@@ -1,0 +1,202 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.879
+Welcome to chapter zero of the PCIe spec guide.
+
+00:00:03.962 --> 00:00:06.646
+We won't dive into details yet.
+
+00:00:06.729 --> 00:00:14.533
+Instead we'll build a map: why PCIe exists, what its three layers are, and what actually happens on
+
+00:00:14.616 --> 00:00:18.410
+the wires when a CPU reads a single device register.
+
+00:00:18.493 --> 00:00:23.376
+After this, you'll always know where you are on the map in later chapters.
+
+00:00:23.800 --> 00:00:31.253
+Conventional PCI was a shared parallel bus: thirty-two or sixty-four data wires, every device on
+
+00:00:31.336 --> 00:00:35.135
+the same wires, and only one talking at a time.
+
+00:00:35.219 --> 00:00:40.077
+As clocks got faster, skew between wires became unmanageable.
+
+00:00:40.161 --> 00:00:45.069
+PCIe switched to serial differential signalling with an embedded clock.
+
+00:00:45.152 --> 00:00:50.201
+Each link joins exactly two components, so bandwidth isn't shared.
+
+00:00:50.284 --> 00:00:57.003
+And every access becomes a packet, which makes CRCs, replay and flow control possible.
+
+00:00:57.600 --> 00:01:01.884
+One thing PCIe deliberately kept is the software model.
+
+00:01:01.967 --> 00:01:10.360
+Section 1.1 requires that existing PCI configuration software can enumerate PCIe hardware, and that
+
+00:01:10.443 --> 00:01:14.052
+operating systems and drivers work unmodified.
+
+00:01:14.135 --> 00:01:21.179
+That's why lspci on Linux still shows bus, device and function numbers, even though no physical bus
+
+00:01:21.262 --> 00:01:22.991
+exists.
+
+00:01:23.075 --> 00:01:29.723
+Remember this line: it looks like PCI to software, but it's a packet network in hardware.
+
+00:01:30.200 --> 00:01:37.013
+A lane is one transmit differential pair plus one receive pair, so both directions run at once.
+
+00:01:37.097 --> 00:01:41.615
+Lanes are grouped into a link, written x1 through x16.
+
+00:01:41.699 --> 00:01:47.052
+More lanes means more bandwidth, but a single packet's latency doesn't shrink.
+
+00:01:47.136 --> 00:01:51.559
+Also, GT/s is not the usable data rate.
+
+00:01:51.643 --> 00:02:02.240
+An x8 link at 2.5 GT/s carries 20 GT/s raw, but after 8b/10b encoding that's 16 gigabits per second
+
+00:02:02.324 --> 00:02:03.678
+each way.
+
+00:02:03.761 --> 00:02:08.010
+Link width and speed are negotiated by the hardware at both ends;
+
+00:02:08.093 --> 00:02:10.308
+the OS isn't involved.
+
+00:02:10.800 --> 00:02:14.299
+PCIe divides the work into three layers.
+
+00:02:14.382 --> 00:02:21.445
+The Transaction Layer on top turns software reads and writes into TLPs, matches requests with
+
+00:02:21.529 --> 00:02:25.572
+completions, and handles flow control and ordering.
+
+00:02:25.656 --> 00:02:32.044
+The Data Link Layer in the middle cares about one thing: getting each TLP across this one link
+
+00:02:32.127 --> 00:02:33.552
+intact.
+
+00:02:33.635 --> 00:02:40.123
+It adds a sequence number and an LCRC, and uses ACK and NAK to decide when to replay.
+
+00:02:40.206 --> 00:02:47.380
+The Physical Layer at the bottom handles encoding, scrambling, striping across lanes, and link
+
+00:02:47.463 --> 00:02:48.997
+training.
+
+00:02:49.081 --> 00:02:54.474
+Throughout this course, blue, green and orange stand for these three layers.
+
+00:02:55.000 --> 00:03:00.528
+There are three kinds of packets on the wire, and the key difference is how far they travel.
+
+00:03:00.612 --> 00:03:06.510
+A TLP is end to end: it goes from the requester through any switches to the completer.
+
+00:03:06.594 --> 00:03:14.321
+A DLLP lives only between the two ends of one link, for example ACKs and flow-control updates, and
+
+00:03:14.405 --> 00:03:16.814
+a switch never forwards one.
+
+00:03:16.897 --> 00:03:23.205
+Ordered sets belong to the physical layer, sent on every lane for training and clock compensation.
+
+00:03:23.800 --> 00:03:27.694
+Now let's tie it together and trace one MMIO read.
+
+00:03:27.777 --> 00:03:32.351
+The CPU reads address F7C0_0010.
+
+00:03:32.434 --> 00:03:37.688
+The Root Complex's Transaction Layer builds a memory read request with tag 5.
+
+00:03:37.771 --> 00:03:44.439
+On link A, the Data Link Layer adds a sequence number and an LCRC and keeps a copy for replay;
+
+00:03:44.522 --> 00:03:47.441
+the switch checks it and sends back an ACK.
+
+00:03:47.525 --> 00:03:51.504
+The switch then routes by address to the right downstream port.
+
+00:03:51.587 --> 00:03:59.245
+On link B, the same TLP gets a new sequence number and a new LCRC, because the Data Link Layer
+
+00:03:59.328 --> 00:04:01.058
+works per link.
+
+00:04:01.141 --> 00:04:06.669
+Finally, the endpoint sees the address hits BAR0 and reads the register.
+
+00:04:07.200 --> 00:04:12.063
+On the way back, the endpoint builds a successful completion with data.
+
+00:04:12.147 --> 00:04:16.850
+It includes the completer ID and the original requester ID and tag.
+
+00:04:16.934 --> 00:04:21.067
+The switch forwards the completion upstream by requester ID.
+
+00:04:21.151 --> 00:04:26.054
+The root complex uses that ID and tag to find the original request.
+
+00:04:26.137 --> 00:04:31.736
+Two TLPs cross two links each, giving four TLP transmissions.
+
+00:04:31.820 --> 00:04:35.313
+The example draws one ACK for each transmission.
+
+00:04:35.397 --> 00:04:40.610
+On a real link, an ACK can cumulatively acknowledge earlier TLPs.
+
+00:04:41.200 --> 00:04:44.979
+Finally, some common beginner misconceptions.
+
+00:04:45.062 --> 00:04:48.606
+First, an ACK doesn't mean the read is done;
+
+00:04:48.690 --> 00:04:52.538
+it only means the TLP crossed one link safely.
+
+00:04:52.622 --> 00:04:56.581
+Second, switches don't forward DLLPs.
+
+00:04:56.664 --> 00:05:01.263
+Third, more lanes add bandwidth, not lower latency.
+
+00:05:01.346 --> 00:05:06.225
+Fourth, a spec footnote warns that "Gen3" is ambiguous;
+
+00:05:06.308 --> 00:05:13.232
+say 8.0 GT/s, or Base 3.0 specification, instead.
+
+00:05:13.800 --> 00:05:16.769
+Now you can return to the spec with a map.
+
+00:05:16.852 --> 00:05:22.101
+Start with Documentation Conventions to learn what must, should and may mean.
+
+00:05:22.184 --> 00:05:30.527
+Then read section 1.2 with Table 1-1, the topology figure in section 1.3, and the layering overview
+
+00:05:30.610 --> 00:05:35.639
+in section 1.5, which is effectively a map of the whole spec.
+
+00:05:35.722 --> 00:05:43.001
+In the next chapter, we'll see how software discovers the PCIe tree: BDFs and enumeration.

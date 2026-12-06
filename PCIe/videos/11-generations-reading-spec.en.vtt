@@ -1,0 +1,79 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.024
+This chapter looks at generations & how to read the spec.
+
+00:00:04.107 --> 00:00:11.450
+Gen1→Gen8 speeds and encodings, electrical overview, and how to navigate a 2000-page spec.
+
+00:00:12.000 --> 00:00:16.019
+Two cards advertise PCIe 6.0.
+
+00:00:16.102 --> 00:00:20.916
+How do you tell whether they will run at the same speed and bandwidth in one host?
+
+00:00:21.400 --> 00:00:25.434
+A Base Specification revision identifies a rule set.
+
+00:00:25.517 --> 00:00:29.036
+Link Status reports the trained speed and width.
+
+00:00:29.119 --> 00:00:31.448
+Record both for a deployment.
+
+00:00:32.000 --> 00:00:45.192
+For 32 GT/s, x4, and 128b/130b, multiply by four lanes and the ratio 128 over 130, then divide by
+
+00:00:45.276 --> 00:00:46.445
+eight.
+
+00:00:46.528 --> 00:00:52.677
+The one-way upper bound after line coding is about 15.75 gigabytes per second.
+
+00:00:53.200 --> 00:01:01.318
+Actual payload rate also depends on headers, completion shape, packet size, credits, the platform
+
+00:01:01.401 --> 00:01:03.921
+path, and software.
+
+00:01:04.004 --> 00:01:08.123
+Hold direction and workload constant when comparing results.
+
+00:01:08.600 --> 00:01:17.128
+Start with Chapter 1 for topology, 2 for transactions, 3 for replay, 4 for training, and 7 for
+
+00:01:17.211 --> 00:01:18.821
+registers.
+
+00:01:18.904 --> 00:01:23.433
+Review revision history and relevant errata when changing baselines.
+
+00:01:24.000 --> 00:01:30.913
+Confirm both ends' capabilities, the trained speed and width, the active mode, and the workload
+
+00:01:30.997 --> 00:01:32.691
+packet mix.
+
+00:01:32.774 --> 00:01:37.593
+Distinguish one-way throughput, bidirectional total, and useful payload.
+
+00:01:38.200 --> 00:01:42.259
+What should a quoted x4 bandwidth bound first specify?
+
+00:01:42.342 --> 00:01:46.291
+GT/s expresses a transfer rate per lane.
+
+00:01:46.374 --> 00:01:55.152
+Before estimating useful GB/s, identify encoding, direction, lane count, and protocol overhead.
+
+00:01:55.235 --> 00:01:58.674
+The answer is Direction, rate, and encoding.
+
+00:01:59.200 --> 00:02:03.064
+Compare transfer rates, modulation, and coding.
+
+00:02:03.147 --> 00:02:07.956
+Check electrical conditions and revision changes against a pinned baseline.
+
+00:02:08.039 --> 00:02:11.793
+Return to the course home to revisit related chapters.

@@ -1,0 +1,79 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:07.324
+This chapter looks at virtualization: SR-IOV, ATS, PASID, ACS.
+
+00:00:07.407 --> 00:00:16.170
+PF/VF, ARI, address translation, PASID and ACS: safely assigning devices to VMs.
+
+00:00:16.600 --> 00:00:21.668
+Two VMs need distinct queues on one NIC and isolated DMA addressing.
+
+00:00:21.752 --> 00:00:24.471
+What roles must the hardware provide?
+
+00:00:25.000 --> 00:00:29.674
+The physical function manages device resources and VF activation.
+
+00:00:29.757 --> 00:00:35.445
+A virtual function exposes an interface that can be assigned independently while sharing the
+
+00:00:35.528 --> 00:00:37.378
+physical device.
+
+00:00:37.800 --> 00:00:43.628
+The platform selects a DMA mapping according to the identity and context of the request.
+
+00:00:43.712 --> 00:00:50.445
+Driver setup must account for IOMMU groups, interrupt remapping, and reset scope.
+
+00:00:51.000 --> 00:00:55.609
+ATS lets a capable device obtain translations it can cache.
+
+00:00:55.692 --> 00:00:59.131
+PASID identifies a process address space.
+
+00:00:59.214 --> 00:01:03.148
+PRI can submit page requests in supported flows.
+
+00:01:03.231 --> 00:01:06.930
+Each has its own enable and invalidation requirements.
+
+00:01:07.400 --> 00:01:12.593
+ACS controls peer forwarding according to capabilities and configuration.
+
+00:01:12.677 --> 00:01:15.296
+ARI extends function numbering.
+
+00:01:15.379 --> 00:01:19.458
+Check each port on the path for support for the features in use.
+
+00:01:20.000 --> 00:01:24.979
+An SR-IOV physical function can enable separately assignable VFs.
+
+00:01:25.062 --> 00:01:32.040
+The platform uses the IOMMU for address translation and permission checks for each workload, then
+
+00:01:32.123 --> 00:01:35.667
+configures interrupts and reset handling as needed.
+
+00:01:36.200 --> 00:01:40.269
+What enforces DMA address translation and permissions?
+
+00:01:40.352 --> 00:01:43.726
+SR-IOV provides assignable functions.
+
+00:01:43.809 --> 00:01:50.287
+Isolation also depends on the IOMMU, topology, and system software configuration.
+
+00:01:50.371 --> 00:01:53.475
+The answer is The configured IOMMU.
+
+00:01:54.000 --> 00:01:57.989
+Begin with the SR-IOV and ATS architectures.
+
+00:01:58.072 --> 00:02:03.330
+Use the section headings to locate ACS, ARI, and related extensions.
+
+00:02:03.414 --> 00:02:05.728
+Continue with Chapter 10.

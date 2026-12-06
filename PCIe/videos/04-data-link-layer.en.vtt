@@ -1,0 +1,70 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.334
+This chapter looks at data Link Layer: reliable delivery.
+
+00:00:04.417 --> 00:00:11.620
+DLLPs, sequence numbers, LCRC, ACK/NAK and the replay buffer;
+
+00:00:11.704 --> 00:00:13.943
+what changes in Flit Mode.
+
+00:00:14.400 --> 00:00:18.359
+A brief error corrupts a packet between a switch and endpoint.
+
+00:00:18.442 --> 00:00:24.110
+Which side can replay it, and does the CPU need to reissue its MMIO read?
+
+00:00:24.600 --> 00:00:29.844
+In non-Flit Mode the link transmitter adds its own sequence number and LCRC.
+
+00:00:29.927 --> 00:00:34.610
+It keeps a copy for retry until the required acknowledgment arrives.
+
+00:00:35.200 --> 00:00:39.648
+The receiver checks packet integrity and the expected sequence number.
+
+00:00:39.732 --> 00:00:46.260
+The sequence check also identifies duplicates so replay does not deliver the same transaction twice.
+
+00:00:46.800 --> 00:00:50.284
+A NAK tells the sender that retry is needed.
+
+00:00:50.367 --> 00:00:55.396
+A replay timer can also trigger retry when acknowledgment does not arrive.
+
+00:00:55.479 --> 00:01:00.098
+Identify the failing link direction and the earliest unacknowledged unit.
+
+00:01:00.600 --> 00:01:06.038
+Flit Mode protects and retries flits, using FEC and CRC.
+
+00:01:06.122 --> 00:01:12.465
+Find the mode in a trace before looking for a TLP sequence number or flit acknowledgment state.
+
+00:01:13.000 --> 00:01:19.953
+In this recoverable non-Flit Mode example, the transmitting side of that link retains the TLP and
+
+00:01:20.036 --> 00:01:22.796
+replays it from its retry buffer.
+
+00:01:22.879 --> 00:01:27.222
+The original request remains outstanding at the transaction layer.
+
+00:01:27.800 --> 00:01:31.229
+Who holds a copy for replay in non-Flit Mode?
+
+00:01:31.312 --> 00:01:36.405
+An ACK can cover several TLPs cumulatively and applies to that one link.
+
+00:01:36.489 --> 00:01:40.158
+The answer is The transmitting side of the affected link.
+
+00:01:40.600 --> 00:01:46.349
+Read the DLLP, sequence number, LCRC, and replay rules first.
+
+00:01:46.432 --> 00:01:50.396
+Look up TLP format and ECRC as needed.
+
+00:01:50.479 --> 00:01:52.868
+Continue with Chapter 5.

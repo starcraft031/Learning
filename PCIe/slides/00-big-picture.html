@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>00 Slides</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="00">
+<div class="deck">
+
+<section class="slide title-slide">
+  <div class="kicker">PCIe · CHAPTER 00</div>
+  <h1><span class="zh">全貌：<br>一次 MMIO 讀取的旅程</span><span class="en">The Big Picture:<br>the Journey of One MMIO Read</span></h1>
+  <div class="sub"><span class="zh">PCIe 是什麼？三層架構如何合作？</span><span class="en">What is PCIe, and how do its three layers cooperate?</span></div>
+  <div class="meta">PCI Express Base Specification 6.4 · §1.1–1.5</div>
+  <aside class="notes">
+    <p class="zh">歡迎來到 PCIe 規格導讀的第零章。這一章我們不急著看細節，而是先建立整體地圖：PCIe 為什麼出現、它由哪三層組成，以及當 CPU 讀取一個裝置暫存器時，線路上究竟發生了哪些事。看完這一章，後面每一章你都會知道自己在地圖上的哪個位置。</p>
+    <p class="en">Welcome to chapter zero of the PCIe spec guide. We won't dive into details yet. Instead we'll build a map: why PCIe exists, what its three layers are, and what actually happens on the wires when a CPU reads a single device register. After this, you'll always know where you are on the map in later chapters.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">從共享匯流排到點對點 Link</span><span class="en">From a shared bus to point-to-point links</span></h2>
+  <div class="cols">
+    <div class="card warn">
+      <h3>PCI</h3>
+      <ul class="zh"><li>32/64 條並列線＋時脈</li><li>所有裝置共用，一次一個說話</li><li>時脈越快，skew 越難控制</li></ul>
+      <ul class="en"><li>32/64 parallel wires + clock</li><li>Shared: one talker at a time</li><li>Faster clock ⇒ unmanageable skew</li></ul>
+    </div>
+    <div class="card ok">
+      <h3>PCI Express</h3>
+      <ul class="zh"><li>序列差動訊號，時脈內嵌</li><li>每條 Link 只連兩端</li><li>封包化：可加 CRC、重送、流控</li></ul>
+      <ul class="en"><li>Serial differential, embedded clock</li><li>Each link joins exactly two ends</li><li>Packets: CRC, replay, flow control</li></ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">傳統 PCI 是一條共享的並列匯流排，三十二或六十四條資料線，所有裝置掛在同一組線上，一次只能一個裝置說話。時脈越快，線與線之間的時間差就越難控制，所以 PCI 很難再加速。PCIe 改用序列差動訊號，把時脈嵌在資料裡；每條 Link 只連接兩個元件，頻寬不共享；而且所有存取都變成封包，因此可以加上 CRC、重送和流量控制。</p>
+    <p class="en">Conventional PCI was a shared parallel bus: thirty-two or sixty-four data wires, every device on the same wires, and only one talking at a time. As clocks got faster, skew between wires became unmanageable. PCIe switched to serial differential signalling with an embedded clock. Each link joins exactly two components, so bandwidth isn't shared. And every access becomes a packet, which makes CRCs, replay and flow control possible.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">刻意不變的：軟體模型</span><span class="en">What deliberately did not change: the software model</span></h2>
+  <div class="center">
+    <p class="big"><span class="zh">軟體看起來像 PCI，硬體其實是封包網路。</span><span class="en">Looks like PCI to software; a packet network in hardware.</span></p>
+    <ul class="zh"><li>既有的 PCI 設定軟體可以列舉 PCIe 裝置（§1.1）</li><li>作業系統與驅動程式不需修改即可運作</li><li>所以 <code>lspci</code> 仍顯示 Bus / Device / Function</li></ul>
+    <ul class="en"><li>Existing PCI configuration software can enumerate PCIe (§1.1)</li><li>Operating systems and drivers work unmodified</li><li>So <code>lspci</code> still shows Bus / Device / Function</li></ul>
+  </div>
+  <aside class="notes">
+    <p class="zh">PCIe 有一件事刻意沒有改變，那就是軟體模型。規格第一點一節明確要求，既有的 PCI 設定軟體要能列舉 PCIe 硬體，作業系統和驅動程式也不需要修改。這就是為什麼在 Linux 用 lspci，依然會看到 Bus、Device、Function 編號，即使實體上已經沒有匯流排了。請記住這句話：軟體看起來像 PCI，硬體其實是封包網路。</p>
+    <p class="en">One thing PCIe deliberately kept is the software model. Section 1.1 requires that existing PCI configuration software can enumerate PCIe hardware, and that operating systems and drivers work unmodified. That's why lspci on Linux still shows bus, device and function numbers, even though no physical bus exists. Remember this line: it looks like PCI to software, but it's a packet network in hardware.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">Lane 與 Link</span><span class="en">Lanes and links</span></h2>
+  <div class="cols c73">
+    <div>
+      <ul class="zh">
+        <li><b>Lane</b> = 一對發送線 + 一對接收線，兩方向同時傳</li>
+        <li><b>Link</b> = x1、x2、x4、x8、x16 條 Lane</li>
+        <li>Lane 越多 → 頻寬越大，但<b>延遲不會變小</b></li>
+        <li><b>GT/s ≠ Gb/s</b>：要扣掉編碼負擔</li>
+        <li>寬度與速度由硬體自動協商，OS 不參與</li>
+      </ul>
+      <ul class="en">
+        <li><b>Lane</b> = one TX pair + one RX pair; both directions at once</li>
+        <li><b>Link</b> = x1, x2, x4, x8 or x16 lanes</li>
+        <li>More lanes → more bandwidth, <b>not lower latency</b></li>
+        <li><b>GT/s ≠ Gb/s</b>: subtract encoding overhead</li>
+        <li>Width and speed are negotiated by hardware, not the OS</li>
+      </ul>
+    </div>
+    <div class="card phy"><h3><span class="zh">例</span><span class="en">Example</span></h3>
+      <p class="small">x8 · 2.5 GT/s · 8b/10b</p>
+      <p class="small">8 × 2.5 = 20 GT/s</p>
+      <p class="small">× 8/10 = <b>16 Gb/s</b></p>
+      <p class="small muted"><span class="zh">每個方向</span><span class="en">per direction</span></p>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">一條 Lane 由一對發送差動線和一對接收差動線組成，所以兩個方向可以同時傳輸。多條 Lane 組成一條 Link，寫成 x1 到 x16。Lane 越多頻寬越大，但單一封包的延遲並不會因此變短。另外要注意，速率單位 GT/s 不等於有效資料速率，例如 x8、2.5 GT/s 的 Link，原始是 20 GT/s，扣掉 8b/10b 編碼後，每個方向只有 16 Gb/s。Link 的寬度與速度由兩端硬體自動協商，作業系統完全不參與。</p>
+    <p class="en">A lane is one transmit differential pair plus one receive pair, so both directions run at once. Lanes are grouped into a link, written x1 through x16. More lanes means more bandwidth, but a single packet's latency doesn't shrink. Also, GT/s is not the usable data rate. An x8 link at 2.5 GT/s carries 20 GT/s raw, but after 8b/10b encoding that's 16 gigabits per second each way. Link width and speed are negotiated by the hardware at both ends; the OS isn't involved.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">三層架構</span><span class="en">Three layers</span></h2>
+  <div class="cols c3">
+    <div class="card tl"><h3>Transaction</h3>
+      <p class="small zh">把讀寫轉成 TLP<br>Request ↔ Completion 配對<br>Credit 流控、排序</p>
+      <p class="small en">Reads/writes → TLPs<br>Match requests ↔ completions<br>Credits, ordering</p>
+      <p class="small mono">+ Header, Data, ECRC</p></div>
+    <div class="card dll"><h3>Data Link</h3>
+      <p class="small zh">確保 TLP 安全通過<b>這一條</b> Link<br>ACK / NAK、重送</p>
+      <p class="small en">Get each TLP across <b>this</b> link intact<br>ACK / NAK, replay</p>
+      <p class="small mono">+ Seq #, LCRC</p></div>
+    <div class="card phy"><h3>Physical</h3>
+      <p class="small zh">編碼、擾碼、分 Lane<br>Link Training、省電狀態</p>
+      <p class="small en">Encoding, scrambling, striping<br>Link training, power states</p>
+      <p class="small mono">+ Framing, Ordered Sets</p></div>
+  </div>
+  <aside class="notes">
+    <p class="zh">PCIe 把工作分成三層。最上面的 Transaction Layer 把軟體的讀寫轉成 TLP，負責請求與回應的配對、流量控制和排序。中間的 Data Link Layer 只關心一件事：讓 TLP 安全地通過這一條 Link，它加上序號和 LCRC，用 ACK 和 NAK 決定是否重送。最下面的 Physical Layer 負責編碼、擾碼、把資料分散到各條 Lane，以及 Link Training。整個網站都用藍、綠、橘三種顏色代表這三層。</p>
+    <p class="en">PCIe divides the work into three layers. The Transaction Layer on top turns software reads and writes into TLPs, matches requests with completions, and handles flow control and ordering. The Data Link Layer in the middle cares about one thing: getting each TLP across this one link intact. It adds a sequence number and an LCRC, and uses ACK and NAK to decide when to replay. The Physical Layer at the bottom handles encoding, scrambling, striping across lanes, and link training. Throughout this course, blue, green and orange stand for these three layers.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">三種封包走多遠？</span><span class="en">How far does each packet travel?</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 560">
+    <rect x="40" y="200" width="300" height="160" rx="20" class="acc" stroke-width="4"/><text x="190" y="292" text-anchor="middle" class="txt" font-size="38" font-weight="700">Root Complex</text>
+    <rect x="650" y="200" width="300" height="160" rx="20" class="sw" stroke-width="4"/><text x="800" y="290" text-anchor="middle" class="txt" font-size="44" font-weight="700">Switch</text>
+    <rect x="1260" y="200" width="300" height="160" rx="20" class="fill-soft stroke-line" stroke-width="4"/><text x="1410" y="290" text-anchor="middle" class="txt" font-size="44" font-weight="700">Endpoint</text>
+    <line x1="340" y1="280" x2="650" y2="280" class="s-phy" stroke-width="10"/><line x1="950" y1="280" x2="1260" y2="280" class="s-phy" stroke-width="10"/>
+    <line x1="190" y1="140" x2="1410" y2="140" class="s-tl" stroke-width="8" marker-end="url(#a1)"/>
+    <text x="800" y="110" text-anchor="middle" class="txt" font-size="40" font-weight="700">TLP — end to end</text>
+    <line x1="360" y1="430" x2="630" y2="430" class="s-dll" stroke-width="8"/><line x1="970" y1="430" x2="1240" y2="430" class="s-dll" stroke-width="8"/>
+    <text x="800" y="445" text-anchor="middle" class="txt" font-size="40" font-weight="700">DLLP — per link</text>
+    <text x="800" y="530" text-anchor="middle" class="txt-muted" font-size="36">Ordered Sets — per lane, physical layer only</text>
+    <defs><marker id="a1" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-tl"/></marker></defs>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">線路上有三種封包，最重要的差別是它們走多遠。TLP 是端到端的，從發出請求的一方一路穿過 Switch，到達處理請求的一方。DLLP 只存在於一條 Link 的兩端，例如 ACK 和流量控制更新，Switch 絕對不會轉送 DLLP。Ordered Set 則屬於 Physical Layer，在每條 Lane 上傳送，用來做訓練與時脈補償。</p>
+    <p class="en">There are three kinds of packets on the wire, and the key difference is how far they travel. A TLP is end to end: it goes from the requester through any switches to the completer. A DLLP lives only between the two ends of one link, for example ACKs and flow-control updates, and a switch never forwards one. Ordered sets belong to the physical layer, sent on every lane for training and clock compensation.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">一次 MMIO 讀取：去程</span><span class="en">One MMIO read: the request</span></h2>
+  <ul class="zh">
+    <li>CPU load <code>0xF7C0_0010</code> → Root Complex 建立 <span class="lt tl">MRd</span> TLP（Tag 5）</li>
+    <li>Link A：加 Seq# + LCRC，存入 Replay Buffer → Switch 回 <span class="lt dll">ACK</span></li>
+    <li>Switch 依<b>位址</b>路由：落在 Downstream Port 的 memory window</li>
+    <li>Link B：<b>新的</b> Seq# 與 LCRC → Endpoint 回 <span class="lt dll">ACK</span></li>
+    <li>Endpoint：位址命中 BAR0，讀出暫存器</li>
+  </ul>
+  <ul class="en">
+    <li>CPU load <code>0xF7C0_0010</code> → Root Complex builds an <span class="lt tl">MRd</span> TLP (Tag 5)</li>
+    <li>Link A: add Seq# + LCRC, keep in replay buffer → switch returns <span class="lt dll">ACK</span></li>
+    <li>Switch routes by <b>address</b>: it falls in a downstream port's memory window</li>
+    <li>Link B: a <b>new</b> Seq# and LCRC → endpoint returns <span class="lt dll">ACK</span></li>
+    <li>Endpoint: address hits BAR0; the register is read</li>
+  </ul>
+  <aside class="notes">
+    <p class="zh">現在把這些概念串起來，追蹤一次 MMIO 讀取。CPU 讀取位址 F7C0_0010，Root Complex 的 Transaction Layer 建立一個 Memory Read 請求，標上 Tag 5。在 Link A 上，Data Link Layer 加上序號與 LCRC，並保留副本以便重送；Switch 收到後檢查無誤，回送 ACK。接著 Switch 依照位址判斷要往哪個 Downstream Port 轉送。在 Link B 上，同一個 TLP 會拿到新的序號和新的 LCRC，因為 Data Link Layer 是逐條 Link 運作的。最後 Endpoint 發現位址落在 BAR0，讀出暫存器。</p>
+    <p class="en">Now let's tie it together and trace one MMIO read. The CPU reads address F7C0_0010. The Root Complex's Transaction Layer builds a memory read request with tag 5. On link A, the Data Link Layer adds a sequence number and an LCRC and keeps a copy for replay; the switch checks it and sends back an ACK. The switch then routes by address to the right downstream port. On link B, the same TLP gets a new sequence number and a new LCRC, because the Data Link Layer works per link. Finally, the endpoint sees the address hits BAR0 and reads the register.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">一次 MMIO 讀取：回程</span><span class="en">One MMIO read: the completion</span></h2>
+  <ul class="zh">
+    <li>Endpoint 建立 <span class="lt sw">CplD</span>：Completer ID、Requester ID、Tag 5、狀態 SC、資料</li>
+    <li>Completion 依 <b>ID</b> 路由：Bus 0 不在下游範圍 → 往上送</li>
+    <li>Root Complex 用 Requester ID + Tag 配對，資料交回 CPU</li>
+  </ul>
+  <ul class="en">
+    <li>Endpoint builds a <span class="lt sw">CplD</span>: Completer ID, Requester ID, Tag 5, status SC, data</li>
+    <li>Completions route by <b>ID</b>: bus 0 isn't downstream → send it up</li>
+    <li>Root Complex matches Requester ID + Tag and returns the data to the CPU</li>
+  </ul>
+  <div class="card ok" style="margin-top:30px">
+    <p class="big" style="margin:0"><span class="zh">2 個 TLP × 2 條 Link = 4 次 TLP 傳輸</span><span class="en">2 TLPs × 2 links = 4 TLP transmissions</span></p>
+  </div>
+  <aside class="notes">
+    <p class="zh">回程時，Endpoint 建立帶資料的 Completion，放入成功狀態、自己的 Completer ID、原請求的 Requester ID 和 Tag。Switch 依 Requester ID 把 Completion 往上送，Root Complex 用 Requester ID 與 Tag 找到原本的請求。兩個 TLP 各走兩條 Link，一共有四次 TLP 傳輸。示範針對每次傳輸各畫一個 ACK，實際連結的 ACK 可以累積確認先前收到的 TLP。</p>
+    <p class="en">On the way back, the endpoint builds a successful completion with data. It includes the completer ID and the original requester ID and tag. The switch forwards the completion upstream by requester ID. The root complex uses that ID and tag to find the original request. Two TLPs cross two links each, giving four TLP transmissions. The example draws one ACK for each transmission. On a real link, an ACK can cumulatively acknowledge earlier TLPs.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">常見誤解</span><span class="en">Common misconceptions</span></h2>
+  <ul class="zh">
+    <li>❌ 收到 ACK = 讀取完成 → ✅ ACK 只代表通過<b>一條 Link</b></li>
+    <li>❌ Switch 會轉送 DLLP → ✅ DLLP 逐 Link 產生與消耗</li>
+    <li>❌ x16 延遲是 x1 的 1/16 → ✅ 增加的是頻寬</li>
+    <li>❌ 「Gen3」很明確 → ✅ 規格建議說「8.0 GT/s」或「Base 3.0」</li>
+  </ul>
+  <ul class="en">
+    <li>❌ ACK = read done → ✅ an ACK covers <b>one link</b> only</li>
+    <li>❌ Switches forward DLLPs → ✅ DLLPs are per link</li>
+    <li>❌ x16 has 1/16 the latency → ✅ it adds bandwidth</li>
+    <li>❌ "Gen3" is precise → ✅ the spec prefers "8.0 GT/s" or "Base 3.0"</li>
+  </ul>
+  <aside class="notes">
+    <p class="zh">最後整理幾個初學者常見的誤解。第一，收到 ACK 不代表讀取完成，ACK 只表示 TLP 安全通過了一條 Link。第二，Switch 不會轉送 DLLP。第三，Lane 數增加的是頻寬，不是降低延遲。第四，規格的註腳特別提醒，Gen3 這種說法有歧義，最好明確說 8.0 GT/s 的速率，或是 Base 3.0 版規格。</p>
+    <p class="en">Finally, some common beginner misconceptions. First, an ACK doesn't mean the read is done; it only means the TLP crossed one link safely. Second, switches don't forward DLLPs. Third, more lanes add bandwidth, not lower latency. Fourth, a spec footnote warns that "Gen3" is ambiguous; say 8.0 GT/s, or Base 3.0 specification, instead.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">回到規格：該讀哪裡</span><span class="en">Back to the spec: what to read</span></h2>
+  <table>
+    <tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">重點</span><span class="en">Focus</span></th></tr>
+    <tr><td>Documentation Conventions</td><td><span class="zh">must / should / may 與位元表示法</span><span class="en">must / should / may, bit notation</span></td></tr>
+    <tr><td>§1.2 + Table 1-1</td><td><span class="zh">Link 屬性、各速率編碼</span><span class="en">Link attributes, encoding per rate</span></td></tr>
+    <tr><td>§1.3 + Figure 1-2</td><td><span class="zh">RC、Endpoint、Switch</span><span class="en">RC, Endpoint, Switch</span></td></tr>
+    <tr><td>§1.5</td><td><span class="zh">分層總覽：整本規格的地圖</span><span class="en">Layering overview: a map of the spec</span></td></tr>
+  </table>
+  <p class="small muted" style="margin-top:30px"><span class="zh">下一章：拓樸、BDF 與列舉 →</span><span class="en">Next: Topology, BDF &amp; enumeration →</span></p>
+  <aside class="notes">
+    <p class="zh">現在你可以帶著地圖回到規格了。建議先讀 Documentation Conventions，了解 must、should、may 的意思；接著讀第一點二節和 Table 1-1，第一點三節的拓樸圖，以及第一點五節的分層總覽，它就是整本規格的地圖。下一章，我們會看軟體如何發現這棵 PCIe 樹，也就是 BDF 與列舉。</p>
+    <p class="en">Now you can return to the spec with a map. Start with Documentation Conventions to learn what must, should and may mean. Then read section 1.2 with Table 1-1, the topology figure in section 1.3, and the layering overview in section 1.5, which is effectively a map of the whole spec. In the next chapter, we'll see how software discovers the PCIe tree: BDFs and enumeration.</p>
+  </aside>
+</section>
+
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>版本演進、效能與相容性測試</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-root="../" data-page="chapter" data-ch="12">
+
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+<header class="ch-head">
+  <div class="kicker">CXL · CHAPTER 12</div>
+  <h1><span class="zh">版本演進、效能與相容性測試</span><span class="en">Versions, performance &amp; compliance</span></h1>
+  <div class="ch-meta"><span class="pill">Rev 3.2</span><span class="pill spec">Ch 13, 14, Revision History</span></div>
+</header>
+<div class="box goals">
+  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
+  <ul>
+    <li><span class="zh">解釋「固定版本和組態」與「效能測試與負載一同記錄」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
+    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
+    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  </ul>
+</div>
+<div class="box tldr"><p class="zh">CXL 1.1 → 2.0 → 3.0 → 3.1 → 3.2 各版新增什麼；效能監控與 Compliance 測試概觀；如何閱讀 CXL 規格。</p><p class="en">What each of CXL 1.1 → 2.0 → 3.0 → 3.1 → 3.2 added; performance monitoring and compliance; how to read the spec.</p></div>
+<div class="box predict">
+  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">同一顆 CXL Memory Device 在兩台主機上測到不同延遲。其中一台可否單憑延遲結果判定沒有符合規格？</p><p class="en">One CXL memory device shows different latency on two hosts. Can latency alone establish that one system fails compliance?</p>
+</div>
+<h2 id="concept-1"><span class="zh">1. 固定版本和組態</span><span class="en">1. Pin revision and configuration</span></h2>
+<p class="zh">紀錄 CXL 版次、可用功能、協商的 Flit mode、Link Rate、寬度、媒體和拓樸。不同主機的組態需分欄對照。</p><p class="en">Record CXL revision, enabled capabilities, flit mode, link rate, width, media, and topology. Compare hosts using separate columns for their configurations.</p>
+<h2 id="concept-2"><span class="zh">2. 效能測試與負載一同記錄</span><span class="en">2. Record workload with performance</span></h2>
+<p class="zh">量測 latency 和 bandwidth 時，分開冷、熱資料，以及不同讀寫比例和並行度。工具應記錄 region 及 interleave 等可重現條件。</p><p class="en">For latency and bandwidth, separate cold and hot data, read/write ratios, and concurrency levels. Record the region and interleave settings for repeatability.</p>
+<h2 id="concept-3"><span class="zh">3. 合規測試有明確適用範圍</span><span class="en">3. Conformance tests have an explicit scope</span></h2>
+<p class="zh">先辨識 Device Under Test、角色、拓樸及功能版本，再從相符的章節選測試內容。保存測試類型、預期行為及觀測到的證據。</p><p class="en">Identify the device under test, role, topology, and feature revision first. Select tests from the applicable section and save expected behavior and observed evidence.</p>
+<h2 id="concept-4"><span class="zh">4. 以版本差異控制範圍</span><span class="en">4. Use revision history to manage change</span></h2>
+<p class="zh">遇到規格升版，先分辨新功能、勘誤及用語更新。保留原測試基準並註明哪些新行為需要重新驗證。</p><p class="en">When updating the spec baseline, distinguish new features, errata, and wording changes. Preserve the previous test baseline and mark what requires revalidation.</p>
+<h3><span class="zh">依版本查功能</span><span class="en">Find features by revision</span></h3>
+<div class="table-wrap"><table>
+  <thead><tr><th><span class="zh">版次</span><span class="en">Revision</span></th><th><span class="zh">導讀重點</span><span class="en">Features to look up</span></th></tr></thead>
+  <tbody>
+    <tr><th scope="row"><a href="https://computeexpresslink.org/past-cxl-specifications-landing-page/">1.1</a></th><td><span class="zh">先建立 CXL.io、CXL.cache、CXL.mem 與主機到裝置的基本模型。</span><span class="en">Establish the host-to-device model and the three protocols.</span></td></tr>
+    <tr><th scope="row"><a href="https://computeexpresslink.org/blog/compute-express-link-2-0-specification-now-available-2374/">2.0</a></th><td><span class="zh">新增 Switch、記憶體池化及持久記憶體支援。</span><span class="en">Adds switching, pooling, and persistent memory support.</span></td></tr>
+    <tr><th scope="row"><a href="https://computeexpresslink.org/wp-content/uploads/2024/01/CXL_3.0-Specification-Release_FINAL-1.pdf">3.0</a></th><td><span class="zh">涵蓋多層切換、Fabric、記憶體共享與 Peer-to-Peer。</span><span class="en">Adds multilevel switching, fabric support, memory sharing, and peer-to-peer communication.</span></td></tr>
+    <tr><th scope="row"><a href="https://computeexpresslink.org/news/cxl-consortium-announces-compute-express-link-3-1-specification-release/">3.1</a></th><td><span class="zh">擴充 Fabric 管理及 RAS，加入 TSP 相關安全性機制。</span><span class="en">Extends fabric management and RAS and adds TSP security mechanisms.</span></td></tr>
+    <tr><th scope="row"><a href="https://computeexpresslink.org/wp-content/uploads/2024/12/CXL_3.2-Spec-Announcement_FINAL-1.pdf">3.2</a></th><td><span class="zh">擴充記憶體裝置管理、CHMU、TSP 適用範圍與符合性測試。</span><span class="en">Expands memory-device management, CHMU, TSP coverage, and compliance testing.</span></td></tr>
+  </tbody>
+</table></div>
+<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
+<div class="widget lesson-trace" data-lesson-trace>
+  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
+  <div class="w-body">
+    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
+    <div class="w-controls">
+      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
+      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
+      <span class="hint" data-trace-progress aria-live="polite"></span>
+    </div>
+    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">固定版本和組態</span><span class="en">Pin revision and configuration</span></span></h3><p class="zh">紀錄 CXL 版次、可用功能、協商的 Flit mode、Link Rate、寬度、媒體和拓樸。不同主機的組態需分欄對照。</p><p class="en">Record CXL revision, enabled capabilities, flit mode, link rate, width, media, and topology. Compare hosts using separate columns for their configurations.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">效能測試與負載一同記錄</span><span class="en">Record workload with performance</span></span></h3><p class="zh">量測 latency 和 bandwidth 時，分開冷、熱資料，以及不同讀寫比例和並行度。工具應記錄 region 及 interleave 等可重現條件。</p><p class="en">For latency and bandwidth, separate cold and hot data, read/write ratios, and concurrency levels. Record the region and interleave settings for repeatability.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">合規測試有明確適用範圍</span><span class="en">Conformance tests have an explicit scope</span></span></h3><p class="zh">先辨識 Device Under Test、角色、拓樸及功能版本，再從相符的章節選測試內容。保存測試類型、預期行為及觀測到的證據。</p><p class="en">Identify the device under test, role, topology, and feature revision first. Select tests from the applicable section and save expected behavior and observed evidence.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">以版本差異控制範圍</span><span class="en">Use revision history to manage change</span></span></h3><p class="zh">遇到規格升版，先分辨新功能、勘誤及用語更新。保留原測試基準並註明哪些新行為需要重新驗證。</p><p class="en">When updating the spec baseline, distinguish new features, errata, and wording changes. Preserve the previous test baseline and mark what requires revalidation.</p></div>
+    <div data-trace-step class="lesson-step" hidden><p class="zh">兩邊應先記錄精確版本、協商模式、拓樸和測試負載，再依規格的測試前提驗證。效能評估和協定符合性是獨立的證據。</p><p class="en">Record exact revisions, negotiated modes, topology, and workload before checking against the specification&#x27;s test preconditions. Performance results and protocol compliance are separate evidence.</p></div>
+  </div>
+</div>
+<div class="box ok">
+  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
+  <p class="zh">兩邊應先記錄精確版本、協商模式、拓樸和測試負載，再依規格的測試前提驗證。效能評估和協定符合性是獨立的證據。</p><p class="en">Record exact revisions, negotiated modes, topology, and workload before checking against the specification&#x27;s test preconditions. Performance results and protocol compliance are separate evidence.</p>
+</div>
+<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
+<div class="box warn"><p class="zh">即使裝置符合規格，實際效能仍可能受到交錯、媒體、切換層數和軟體配置影響。</p><p class="en">Even compliant devices can show different performance due to interleaving, media, switch depth, and software configuration.</p></div>
+<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
+<p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+<div class="table-wrap"><table class="specmap">
+  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
+  <tbody>
+<tr><th scope="row">第 13 章 / Ch 13</th><td><span class="zh">讀效能考量及相關計數器。</span><span class="en">Read performance guidance and monitoring counters.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><th scope="row">第 14 章、Revision History</th><td><span class="zh">依版本找測試拓樸、適用 DUT 與功能。</span><span class="en">Locate revision-specific test topology, applicable DUTs, and features.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
+  </tbody>
+</table></div>
+<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">1. 比較兩邊的 Link 實際行為時，應記錄什麼？</span><span class="en">1. What must you record when comparing active links?</span></div>
+    <label><input type="radio" value="a"><span class="zh">兩邊協商的速率、寬度與模式</span><span class="en">Negotiated rate, width, and mode on both systems</span></label>
+    <label><input type="radio" value="b"><span class="zh">只記裝置型號</span><span class="en">Only the device model</span></label>
+    <div class="explain"><span class="zh">答案為「兩邊協商的速率、寬度與模式」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Negotiated rate, width, and mode on both systems.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. 合規測試的拓樸與前提在哪裡確認？</span><span class="en">2. Where should you confirm topology and preconditions for a conformance test?</span></div>
+    <label><input type="radio" value="a"><span class="zh">只有效能跑分報表</span><span class="en">Only a benchmark score report</span></label>
+    <label><input type="radio" value="b"><span class="zh">適用版本的 Compliance Testing 章節</span><span class="en">The compliance-testing chapter for the applicable revision</span></label>
+    <div class="explain"><span class="zh">答案為「適用版本的 Compliance Testing 章節」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “The compliance-testing chapter for the applicable revision.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？紀錄 CXL 版次、可用功能、協商的 Flit mode、Link Rate、寬度、媒體和拓樸。不同主機的組態需分欄對照。</span><span class="en">3. Which concept explains the following? Record CXL revision, enabled capabilities, flit mode, link rate, width, media, and topology. Compare hosts using separate columns for their configurations.</span></div>
+    <label><input type="radio" value="a"><span class="zh">固定版本和組態</span><span class="en">Pin revision and configuration</span></label>
+    <label><input type="radio" value="b"><span class="zh">合規測試有明確適用範圍</span><span class="en">Conformance tests have an explicit scope</span></label>
+    <div class="explain"><span class="zh">紀錄 CXL 版次、可用功能、協商的 Flit mode、Link Rate、寬度、媒體和拓樸。不同主機的組態需分欄對照。</span><span class="en">Record CXL revision, enabled capabilities, flit mode, link rate, width, media, and topology. Compare hosts using separate columns for their configurations.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？先辨識 Device Under Test、角色、拓樸及功能版本，再從相符的章節選測試內容。保存測試類型、預期行為及觀測到的證據。</span><span class="en">4. Which concept explains the following? Identify the device under test, role, topology, and feature revision first. Select tests from the applicable section and save expected behavior and observed evidence.</span></div>
+    <label><input type="radio" value="a"><span class="zh">效能測試與負載一同記錄</span><span class="en">Record workload with performance</span></label>
+    <label><input type="radio" value="b"><span class="zh">合規測試有明確適用範圍</span><span class="en">Conformance tests have an explicit scope</span></label>
+    <div class="explain"><span class="zh">先辨識 Device Under Test、角色、拓樸及功能版本，再從相符的章節選測試內容。保存測試類型、預期行為及觀測到的證據。</span><span class="en">Identify the device under test, role, topology, and feature revision first. Select tests from the applicable section and save expected behavior and observed evidence.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. CXL 3.2 第 14 章中，哪一節的標題直接指向測試拓樸？</span><span class="en">5. Which CXL 3.2 Chapter 14 heading points directly to test topologies?</span></div>
+    <label><input type="radio" value="a">§14.2.1</label>
+    <label><input type="radio" value="b">§14.4</label>
+    <div class="explain"><span class="zh">答案是 §14.2.1。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §14.2.1. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+  </div>
+</div>
+<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+<div class="media" data-slug="12-versions-perf-compliance"></div>
+</main>
+<nav class="toc"></nav>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+</body>
+</html>

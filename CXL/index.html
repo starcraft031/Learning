@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CXL 規格導讀</title>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body data-root="" data-page="home">
+<div class="layout no-toc">
+  <aside class="sidebar"></aside>
+  <main class="content">
+    <section class="hero">
+      <div class="ch-head"><span class="kicker">Compute Express Link · Specification 3.2</span></div>
+      <h1><span class="zh">CXL 規格導讀</span><span class="en">A Beginner's Guide to the CXL Spec</span></h1>
+      <p class="lead">
+        <span class="zh">CXL 3.2 規格超過 1,200 頁，而且假設你已經熟悉 PCIe 與快取一致性。這個網站從「為什麼需要 CXL」開始，帶你一步步理解三種裝置、三個協定、HDM 位址解碼、記憶體池化，最後能自己讀懂規格。</span>
+        <span class="en">The CXL 3.2 specification runs past 1,200 pages and assumes you already know PCIe and cache coherency. This site starts from "why CXL exists" and walks you through the three device types, the three protocols, HDM address decoding and memory pooling, until you can read the spec on your own.</span>
+      </p>
+    </section>
+
+    <div class="box note">
+      <div class="box-title">📚 <span class="zh">先備知識</span><span class="en">Prerequisites</span></div>
+      <p class="zh">CXL 建立在 PCIe 之上。建議先完成 <a href="../PCIe/index.html">PCIe 規格導讀</a> 的第 00–05 章（至少 00、01、02），再開始本課程。</p>
+      <p class="en">CXL is built on PCIe. Finish chapters 00–05 of the <a href="../PCIe/index.html">PCIe Spec Guide</a> first (at least 00, 01 and 02).</p>
+    </div>
+
+    <div class="box tldr">
+      <div class="box-title"><span class="zh">全站顏色代表三個協定</span><span class="en">Colours used throughout</span></div>
+      <p><span class="lt tl">CXL.io</span> <span class="lt dll">CXL.cache</span> <span class="lt phy">CXL.mem</span> <span class="lt sw">Switch / Fabric</span></p>
+      <p class="zh">每一章：先預測 → 概念與圖解 → 互動模型 → 規格導讀（節號、先讀什麼、先跳過什麼）→ 自我檢測 → 雙語投影片與旁白影片。</p>
+      <p class="en">Every chapter: predict → concepts &amp; diagrams → interactive model → spec reading guide (sections, what to read first, what to skip) → self-check → bilingual slides and narrated video.</p>
+    </div>
+
+    <div id="course-map"></div>
+
+    <h2 id="refs"><span class="zh">參考資料</span><span class="en">References</span></h2>
+    <ul>
+      <li><span class="zh">主要依據：</span><span class="en">Primary source:</span> <i>Compute Express Link (CXL) Specification Revision 3.2</i> (CXL Consortium, October 2024)<span class="zh">；並參照 CXL 2.0 說明演進。</span><span class="en">; CXL 2.0 is referenced for evolution.</span></li>
+      <li><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf" target="_blank" rel="noopener">CXL 3.2 Evaluation Copy</a></li>
+      <li><a href="https://docs.kernel.org/driver-api/cxl/index.html" target="_blank" rel="noopener">Linux kernel CXL driver documentation</a> <span class="zh">— 從軟體角度看 CXL 的優秀資料。</span><span class="en">— an excellent software-side view of CXL.</span></li>
+    </ul>
+    <p class="pill"><span class="zh">本站內容為學習輔助，一切以官方規格原文為準。</span><span class="en">Learning aid only; the official specification is always authoritative.</span></p>
+  </main>
+</div>
+<script src="assets/course.js"></script>
+<script src="assets/glossary.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

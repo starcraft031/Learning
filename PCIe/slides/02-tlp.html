@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TLP：交易層封包</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="02">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">PCIe · Base 6.4 · 02</div>
+  <h1><span class="zh">TLP：交易層封包</span><span class="en">TLP: Transaction Layer Packets</span></h1>
+  <div class="sub"><span class="zh">Request/Completion、Posted/Non-Posted、TLP Header 欄位、三種路由方式與 Flit Mode 的 header 差異。</span><span class="en">Requests vs Completions, posted vs non-posted, header fields, three routing methods, Flit Mode headers.</span></div>
+  <aside class="notes"><p class="zh">這一章來看TLP：交易層封包。Request/Completion、Posted/Non-Posted、TLP Header 欄位、三種路由方式與 Flit Mode 的 header 差異。</p><p class="en">This chapter looks at tLP: Transaction Layer Packets. Requests vs Completions, posted vs non-posted, header fields, three routing methods, Flit Mode headers.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">CPU 對網卡發出 4 byte 的 MMIO 讀取，接著送出一筆 MMIO 寫入。哪一筆需要等 Completion？</p><p class="en">A CPU issues a four-byte MMIO read to a NIC and then an MMIO write. Which transaction needs a completion?</p></div>
+  <aside class="notes"><p class="zh">CPU 對網卡發出 4 byte 的 MMIO 讀取，接著送出一筆 MMIO 寫入。哪一筆需要等 Completion？</p><p class="en">A CPU issues a four-byte MMIO read to a NIC and then an MMIO write. Which transaction needs a completion?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先辨識交易類別</span><span class="en">Identify the transaction class</span></h2>
+  <div class="card tl"><p class="zh">Memory、Configuration、I/O 和 Message 都有各自的請求語意。先判斷請求類型，再決定是否需要 Completion、資料和專用標頭欄位。</p><p class="en">Memory, configuration, I/O, and message requests have distinct semantics. Identify the request class before deciding whether to expect a completion, a payload, or specialized header fields.</p></div>
+  <aside class="notes"><p class="zh">Memory、Configuration、I/O 和 Message 都有各自的請求語意。先判斷請求類型，再決定是否需要 Completion、資料和專用標頭欄位。</p><p class="en">Memory, configuration, I/O, and message requests have distinct semantics. Identify the request class before deciding whether to expect a completion, a payload, or specialized header fields.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">用 Tag 配對讀取</span><span class="en">Match reads using tags</span></h2>
+  <div class="card dll"><p class="zh">同一個 Requester 可維持多筆未完成請求。收到 Completion 時，以 Requester ID 和 Tag 找出原請求。如果讀取拆成多筆 Completion，還要依回傳資訊組合資料。</p><p class="en">A requester can have several requests outstanding. It uses requester ID and tag to associate each completion with a request. A read split across several completions also needs data assembly.</p></div>
+  <aside class="notes"><p class="zh">同一個 Requester 可維持多筆未完成請求。收到 Completion 時，以 Requester ID 和 Tag 找出原請求。如果讀取拆成多筆 Completion，還要依回傳資訊組合資料。</p><p class="en">A requester can have several requests outstanding. It uses requester ID and tag to associate each completion with a request. A read split across several completions also needs data assembly.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">依 TLP 類型選路徑</span><span class="en">Route according to TLP type</span></h2>
+  <div class="card phy"><p class="zh">Memory Request 通常使用位址路由，Configuration Request 使用 ID 路由，Completion 送回 Requester ID。Message 類型依其路由編碼轉送。</p><p class="en">A memory request normally routes by address, a configuration request by ID, and a completion by requester ID. A message follows its encoded routing rule.</p></div>
+  <aside class="notes"><p class="zh">Memory Request 通常使用位址路由，Configuration Request 使用 ID 路由，Completion 送回 Requester ID。Message 類型依其路由編碼轉送。</p><p class="en">A memory request normally routes by address, a configuration request by ID, and a completion by requester ID. A message follows its encoded routing rule.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">分清格式與承載模式</span><span class="en">Separate packet format and transport mode</span></h2>
+  <div class="card sw"><p class="zh">Non-Flit Mode 的 Fmt 和 Type 是讀 header 的起點。Flit Mode 的 TLP 欄位組織不同，而且多個 TLP 可以裝入固定大小的 Flit。先確認分析工具目前解碼的模式。</p><p class="en">Fmt and Type are the starting point in non-Flit Mode. Flit Mode organizes TLP fields differently and can pack several TLPs into a fixed-size flit. Confirm the active mode before reading a trace.</p></div>
+  <aside class="notes"><p class="zh">Non-Flit Mode 的 Fmt 和 Type 是讀 header 的起點。Flit Mode 的 TLP 欄位組織不同，而且多個 TLP 可以裝入固定大小的 Flit。先確認分析工具目前解碼的模式。</p><p class="en">Fmt and Type are the starting point in non-Flit Mode. Flit Mode organizes TLP fields differently and can pack several TLPs into a fixed-size flit. Confirm the active mode before reading a trace.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">Memory Read 是 Non-Posted Request。範例中 Requester 以 Requester ID 和 Tag 識別請求，收到對應的 Completion with Data 後交付資料。一般 Memory Write 屬於 Posted Request。</p><p class="en">A memory read is a non-posted request. In this example, the requester identifies it by requester ID and tag, then obtains the data from the matching completion with data. An ordinary memory write is posted.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">Requester</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Requester</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">MRd</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">MRd</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">Switch</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Switch</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">依位址路由</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Route by address</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">Completer</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Completer</text></svg></div>
+  <aside class="notes"><p class="zh">Memory Read 是 Non-Posted Request。範例中 Requester 以 Requester ID 和 Tag 識別請求，收到對應的 Completion with Data 後交付資料。一般 Memory Write 屬於 Posted Request。</p><p class="en">A memory read is a non-posted request. In this example, the requester identifies it by requester ID and tag, then obtains the data from the matching completion with data. An ordinary memory write is posted.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">哪種操作通常沒有 Transaction Layer Completion？</p><p class="en">Which operation normally has no transaction-layer completion?</p></div>
+  <p class="zh">Link 的可靠傳送與 Transaction Layer 的 Completion 服務不同範圍。ACK 屬於單段 Link，Completion 回到 Requester。</p><p class="en">Link reliability and transaction completion operate at different scopes. An ACK covers one link and a completion returns to the requester.</p>
+  <aside class="notes"><p class="zh">哪種操作通常沒有 Transaction Layer Completion？Link 的可靠傳送與 Transaction Layer 的 Completion 服務不同範圍。ACK 屬於單段 Link，Completion 回到 Requester。這一題的答案是一般 Memory Write。</p><p class="en">Which operation normally has no transaction-layer completion? Link reliability and transaction completion operate at different scopes. An ACK covers one link and a completion returns to the requester. The answer is An ordinary memory write.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
+  <ul><li><span class="mono">§2.1–2.2</span> <span class="zh">先辨識封包類型及 Non-Flit Mode 格式。</span><span class="en">Identify packet classes and non-Flit Mode formats.</span></li><li><span class="mono">§2.3</span> <span class="zh">查接收與交易處理規則，並對照 Flit Mode 的標頭說明。</span><span class="en">Read receive and transaction handling rules and compare the Flit Mode header discussion.</span></li></ul>
+  <p class="zh">接著閱讀第 03 章。</p><p class="en">Continue with Chapter 3.</p>
+  <aside class="notes"><p class="zh">先辨識封包類型及 Non-Flit Mode 格式。查接收與交易處理規則，並對照 Flit Mode 的標頭說明。接著閱讀第 03 章。</p><p class="en">Identify packet classes and non-Flit Mode formats. Read receive and transaction handling rules and compare the Flit Mode header discussion. Continue with Chapter 3.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

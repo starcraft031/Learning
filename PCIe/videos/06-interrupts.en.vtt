@@ -1,0 +1,79 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:06.349
+This chapter looks at interrupts: INTx, MSI, MSI-X.
+
+00:00:06.432 --> 00:00:09.406
+Why an MSI is just a memory write;
+
+00:00:09.489 --> 00:00:13.368
+MSI vs MSI-X capability structures.
+
+00:00:13.800 --> 00:00:16.519
+A NIC has several receive queues.
+
+00:00:16.602 --> 00:00:20.891
+How can each queue interrupt be mapped to its own CPU vector?
+
+00:00:21.400 --> 00:00:28.218
+PCIe devices use assert and deassert messages to emulate legacy INTx level behavior.
+
+00:00:28.301 --> 00:00:30.820
+A logical line can be shared.
+
+00:00:30.904 --> 00:00:35.327
+A driver examines device status after receiving the interrupt.
+
+00:00:35.800 --> 00:00:39.664
+Software configures the message address and message data.
+
+00:00:39.747 --> 00:00:45.890
+The device issues a corresponding memory write, which the host interrupt mechanism maps to the
+
+00:00:45.974 --> 00:00:47.758
+intended vector.
+
+00:00:48.200 --> 00:00:53.259
+Each MSI-X table entry has an address, data, and control field.
+
+00:00:53.342 --> 00:00:58.816
+The capability points software to the table and pending bit array through BAR locations.
+
+00:00:59.400 --> 00:01:03.154
+Masking controls whether a notification can be sent.
+
+00:01:03.237 --> 00:01:09.690
+When investigating a missing interrupt, record the queue state, mask, pending bit, and vector
+
+00:01:09.774 --> 00:01:11.718
+mapping separately.
+
+00:01:12.200 --> 00:01:18.638
+With MSI-X support on the device and platform, the driver can allocate several vectors and
+
+00:01:18.722 --> 00:01:21.941
+associate queues with separate table entries.
+
+00:01:22.024 --> 00:01:25.653
+The OS configures targets and interrupt affinity.
+
+00:01:26.200 --> 00:01:30.069
+What transaction carries an MSI on PCIe?
+
+00:01:30.152 --> 00:01:34.331
+MSI is an interrupt notification sent as a memory write.
+
+00:01:34.414 --> 00:01:39.493
+The OS still uses the device's status or queue rules to identify the event.
+
+00:01:39.576 --> 00:01:41.890
+The answer is Memory write.
+
+00:01:42.400 --> 00:01:46.704
+Read the behavior of INTx and message-signaled interrupts.
+
+00:01:46.787 --> 00:01:52.516
+Compare MSI and MSI-X capability structures, the table, and pending bits.
+
+00:01:52.599 --> 00:01:55.013
+Continue with Chapter 7.

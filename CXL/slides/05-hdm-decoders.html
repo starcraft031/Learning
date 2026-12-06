@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HDM Decoder 與 Interleave</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="05">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">CXL · Rev 3.2 · 05</div>
+  <h1><span class="zh">HDM Decoder 與 Interleave</span><span class="en">HDM decoders &amp; interleaving</span></h1>
+  <div class="sub"><span class="zh">從 HPA 到 DPA：CFMWS、Host Bridge/Switch/Device 三級解碼與交錯（interleave）計算。</span><span class="en">From HPA to DPA: CFMWS, host-bridge/switch/device decoding and interleave arithmetic.</span></div>
+  <aside class="notes"><p class="zh">這一章來看HDM Decoder 與 Interleave。從 HPA 到 DPA：CFMWS、Host Bridge/Switch/Device 三級解碼與交錯（interleave）計算。</p><p class="en">This chapter looks at hDM decoders &amp; interleaving. From HPA to DPA: CFMWS, host-bridge/switch/device decoding and interleave arithmetic.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">兩個 Type 3 裝置以 256 bytes 為粒度交錯，區域起點對齊。從起點偏移 768 bytes 會選哪個 target？</p><p class="en">Two Type 3 devices interleave at 256-byte granularity with an aligned region base. Which target receives an access 768 bytes from that base?</p></div>
+  <aside class="notes"><p class="zh">兩個 Type 3 裝置以 256 bytes 為粒度交錯，區域起點對齊。從起點偏移 768 bytes 會選哪個 target？</p><p class="en">Two Type 3 devices interleave at 256-byte granularity with an aligned region base. Which target receives an access 768 bytes from that base?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先檢查位址視窗</span><span class="en">Check the address window first</span></h2>
+  <div class="card tl"><p class="zh">先確認 HPA 是否落在已啟用區域的 Base 與 Size 範圍內。只有落入視窗的存取才依已配置的 target 及 interleave 設定往下走。</p><p class="en">Check whether the HPA is inside the enabled region&#x27;s base and size. An in-range access follows the configured targets and interleave parameters.</p></div>
+  <aside class="notes"><p class="zh">先確認 HPA 是否落在已啟用區域的 Base 與 Size 範圍內。只有落入視窗的存取才依已配置的 target 及 interleave 設定往下走。</p><p class="en">Check whether the HPA is inside the enabled region&#x27;s base and size. An in-range access follows the configured targets and interleave parameters.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">由粒度算條帶編號</span><span class="en">Granularity gives the stripe number</span></h2>
+  <div class="card dll"><p class="zh">在單層 round-robin 模型中，先以 HPA 減去區域起點，再除以粒度。整數商是條帶編號，餘數是條帶內的位移。</p><p class="en">In a single-stage round-robin model, subtract region base from HPA and divide by granularity. The quotient is the stripe number and the remainder is the offset within that stripe.</p></div>
+  <aside class="notes"><p class="zh">在單層 round-robin 模型中，先以 HPA 減去區域起點，再除以粒度。整數商是條帶編號，餘數是條帶內的位移。</p><p class="en">In a single-stage round-robin model, subtract region base from HPA and divide by granularity. The quotient is the stripe number and the remainder is the offset within that stripe.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">Ways 決定 Target</span><span class="en">Ways determine the target</span></h2>
+  <div class="card phy"><p class="zh">用條帶編號對 Ways 取餘數選 target。依本例，偏移 0、256、512、768 bytes 依序對應 0、1、0、1。先確認裝置列表與 Ways 的順序。</p><p class="en">Take the stripe number modulo the number of ways. In this example, offsets 0, 256, 512, and 768 bytes select 0, 1, 0, and 1. Check the configured target order.</p></div>
+  <aside class="notes"><p class="zh">用條帶編號對 Ways 取餘數選 target。依本例，偏移 0、256、512、768 bytes 依序對應 0、1、0、1。先確認裝置列表與 Ways 的順序。</p><p class="en">Take the stripe number modulo the number of ways. In this example, offsets 0, 256, 512, and 768 bytes select 0, 1, 0, and 1. Check the configured target order.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">Endpoint 將 HPA 轉成 DPA</span><span class="en">The endpoint translates HPA to DPA</span></h2>
+  <div class="card sw"><p class="zh">上游 decoder 將請求送往下游，端點 decoder 找到裝置的位址。實際平台還要考慮多層 interleave、DPA base 及裝置支援的配置。</p><p class="en">Upstream decoders route a request downstream. An endpoint decoder determines its device address. Real platforms also require checking multilevel interleave, DPA base, and device-specific capabilities.</p></div>
+  <aside class="notes"><p class="zh">上游 decoder 將請求送往下游，端點 decoder 找到裝置的位址。實際平台還要考慮多層 interleave、DPA base 及裝置支援的配置。</p><p class="en">Upstream decoders route a request downstream. An endpoint decoder determines its device address. Real platforms also require checking multilevel interleave, DPA base, and device-specific capabilities.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">用偏移除以 256 並無條件捨去得到條帶編號 3。再取 3 除以 2 的餘數得到 target 1。這是單層、等粒度的簡化 round-robin 例子。</p><p class="en">Integer division by 256 gives stripe 3. The remainder after dividing 3 by two selects target 1. This is a simplified single-stage, equal-granularity round-robin example.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">偏移 768 bytes</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">768-byte offset</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">除以 256</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Divide by 256</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">條帶 3</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Stripe 3</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">除 2 取餘數</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Modulo two</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">Target 1</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Target 1</text></svg></div>
+  <aside class="notes"><p class="zh">用偏移除以 256 並無條件捨去得到條帶編號 3。再取 3 除以 2 的餘數得到 target 1。這是單層、等粒度的簡化 round-robin 例子。</p><p class="en">Integer division by 256 gives stripe 3. The remainder after dividing 3 by two selects target 1. This is a simplified single-stage, equal-granularity round-robin example.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">哪個 decoder 類型確定裝置本地位址？</p><p class="en">Which decoder type resolves the local device address?</p></div>
+  <p class="zh">HPA 屬於主機實體位址空間，DPA 屬於裝置。兩者由已配置的 decoder 路徑關聯，且同一 region 可能包含多個裝置。</p><p class="en">HPA is in the host physical address space and DPA is local to the device. Configured decoders connect them, and one region can span several devices.</p>
+  <aside class="notes"><p class="zh">哪個 decoder 類型確定裝置本地位址？HPA 屬於主機實體位址空間，DPA 屬於裝置。兩者由已配置的 decoder 路徑關聯，且同一 region 可能包含多個裝置。這一題的答案是Endpoint decoder。</p><p class="en">Which decoder type resolves the local device address? HPA is in the host physical address space and DPA is local to the device. Configured decoders connect them, and one region can span several devices. The answer is Endpoint decoder.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+  <ul><li><span class="mono">§9.13</span> <span class="zh">從軟體視角畫出 HDM 路由與位址映射。</span><span class="en">Draw HDM routing and address mapping from the software view.</span></li><li><span class="mono">§8.2.4</span> <span class="zh">查 HDM Decoder 能力與控制暫存器。</span><span class="en">Find HDM decoder capabilities and control registers.</span></li></ul>
+  <p class="zh">接著閱讀第 06 章。</p><p class="en">Continue with Chapter 6.</p>
+  <aside class="notes"><p class="zh">從軟體視角畫出 HDM 路由與位址映射。查 HDM Decoder 能力與控制暫存器。接著閱讀第 06 章。</p><p class="en">Draw HDM routing and address mapping from the software view. Find HDM decoder capabilities and control registers. Continue with Chapter 6.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

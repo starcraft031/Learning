@@ -1,0 +1,79 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.544
+This chapter looks at security: IDE & TSP.
+
+00:00:04.627 --> 00:00:14.855
+CXL.cachemem IDE, CXL_IDE_KM key management, and TSP for confidential VMs using CXL memory.
+
+00:00:15.400 --> 00:00:19.039
+A host enables IDE on its CXL link.
+
+00:00:19.122 --> 00:00:23.931
+Is that sufficient to determine which TEE may use a region of Type 3 memory?
+
+00:00:24.400 --> 00:00:29.509
+Draw trust boundaries for the host, switch, and memory device.
+
+00:00:29.592 --> 00:00:35.985
+Treat credentials and measurements, data in flight, and assigned address ranges as independent
+
+00:00:36.069 --> 00:00:37.523
+checks.
+
+00:00:38.000 --> 00:00:42.909
+CXL.io uses PCIe-related IDE mechanisms.
+
+00:00:42.992 --> 00:00:47.131
+CXL.cachemem has its own protection rules.
+
+00:00:47.214 --> 00:00:52.867
+Confirm both sides' modes, capabilities, trust domains, and traffic paths.
+
+00:00:53.400 --> 00:00:59.313
+Protection requires coordinating keys and associated state and entering or leaving protection
+
+00:00:59.396 --> 00:01:01.446
+through a supported flow.
+
+00:01:01.529 --> 00:01:06.058
+Capture state, version, and error information for verification.
+
+00:01:06.600 --> 00:01:14.653
+CXL 3.2's Trusted Execution Environments Security Protocol defines security controls for supporting
+
+00:01:14.736 --> 00:01:17.320
+host and device combinations.
+
+00:01:17.403 --> 00:01:21.897
+Device capabilities and platform trust policy guide deployment.
+
+00:01:22.400 --> 00:01:26.324
+IDE protects transfers within its configured scope.
+
+00:01:26.407 --> 00:01:34.310
+The platform must also check memory-access policy, how it establishes trust, and the applicable CXL
+
+00:01:34.393 --> 00:01:37.317
+TSP mechanisms where supported.
+
+00:01:37.800 --> 00:01:43.203
+Which protocol addresses additional controls for trusted CXL memory use?
+
+00:01:43.287 --> 00:01:49.955
+Check link confidentiality, device authentication, and address-range access policy independently.
+
+00:01:50.038 --> 00:01:52.957
+They protect different trust boundaries.
+
+00:01:53.040 --> 00:01:56.029
+The answer is CXL TSP.
+
+00:01:56.600 --> 00:02:02.619
+Compare CXL.io IDE, cachemem IDE, and key management.
+
+00:02:02.702 --> 00:02:07.795
+Read the roles, capabilities, and requirements of CXL TSP.
+
+00:02:07.879 --> 00:02:10.283
+Continue with Chapter 12.

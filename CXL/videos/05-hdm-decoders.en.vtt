@@ -1,0 +1,76 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.184
+This chapter looks at hDM decoders & interleaving.
+
+00:00:04.267 --> 00:00:13.115
+From HPA to DPA: CFMWS, host-bridge/switch/device decoding and interleave arithmetic.
+
+00:00:13.600 --> 00:00:19.753
+Two Type 3 devices interleave at 256-byte granularity with an aligned region base.
+
+00:00:19.837 --> 00:00:25.025
+Which target receives an access 768 bytes from that base?
+
+00:00:25.600 --> 00:00:30.379
+Check whether the HPA is inside the enabled region's base and size.
+
+00:00:30.462 --> 00:00:35.410
+An in-range access follows the configured targets and interleave parameters.
+
+00:00:36.000 --> 00:00:42.813
+In a single-stage round-robin model, subtract region base from HPA and divide by granularity.
+
+00:00:42.896 --> 00:00:47.855
+The quotient is the stripe number and the remainder is the offset within that stripe.
+
+00:00:48.400 --> 00:00:51.889
+Take the stripe number modulo the number of ways.
+
+00:00:51.972 --> 00:01:03.605
+In this example, offsets 0, 256, 512, and 768 bytes select 0, 1, 0, and 1.
+
+00:01:03.688 --> 00:01:06.272
+Check the configured target order.
+
+00:01:06.800 --> 00:01:10.304
+Upstream decoders route a request downstream.
+
+00:01:10.387 --> 00:01:14.146
+An endpoint decoder determines its device address.
+
+00:01:14.229 --> 00:01:21.608
+Real platforms also require checking multilevel interleave, DPA base, and device-specific
+
+00:01:21.691 --> 00:01:23.455
+capabilities.
+
+00:01:24.000 --> 00:01:28.409
+Integer division by 256 gives stripe 3.
+
+00:01:28.492 --> 00:01:32.561
+The remainder after dividing 3 by two selects target 1.
+
+00:01:32.644 --> 00:01:38.052
+This is a simplified single-stage, equal-granularity round-robin example.
+
+00:01:38.600 --> 00:01:42.424
+Which decoder type resolves the local device address?
+
+00:01:42.507 --> 00:01:48.066
+HPA is in the host physical address space and DPA is local to the device.
+
+00:01:48.149 --> 00:01:53.628
+Configured decoders connect them, and one region can span several devices.
+
+00:01:53.711 --> 00:01:56.355
+The answer is Endpoint decoder.
+
+00:01:56.800 --> 00:02:01.029
+Draw HDM routing and address mapping from the software view.
+
+00:02:01.112 --> 00:02:05.661
+Find HDM decoder capabilities and control registers.
+
+00:02:05.744 --> 00:02:08.223
+Continue with Chapter 6.

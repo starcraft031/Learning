@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>開機、Reset、GPF 與電源管理</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="09">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">CXL · Rev 3.2 · 09</div>
+  <h1><span class="zh">開機、Reset、GPF 與電源管理</span><span class="en">Boot, reset, GPF &amp; power management</span></h1>
+  <div class="sub"><span class="zh">CXL 開機流程、各種 Reset、Global Persistent Flush、Hot-Plug 與省電狀態。</span><span class="en">CXL boot flow, resets, Global Persistent Flush, hot-plug and power states.</span></div>
+  <aside class="notes"><p class="zh">這一章來看開機、Reset、GPF 與電源管理。CXL 開機流程、各種 Reset、Global Persistent Flush、Hot-Plug 與省電狀態。</p><p class="en">This chapter looks at boot, reset, GPF &amp; power management. CXL boot flow, resets, Global Persistent Flush, hot-plug and power states.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">一張 CXL 記憶體卡正在提供系統記憶體，韌體準備執行重置。第一步該確認什麼？</p><p class="en">Firmware is about to reset a CXL card that currently provides system memory. What should it check first?</p></div>
+  <aside class="notes"><p class="zh">一張 CXL 記憶體卡正在提供系統記憶體，韌體準備執行重置。第一步該確認什麼？</p><p class="en">Firmware is about to reset a CXL card that currently provides system memory. What should it check first?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">啟動包含多層準備</span><span class="en">Initialization prepares several layers</span></h2>
+  <div class="card tl"><p class="zh">先建立可訓練的 Link，接著驗證裝置、協定和控制暫存器。軟體再根據平台與解碼器資訊建立所需的記憶體路徑。</p><p class="en">Establish the link, then validate capabilities, protocols, and control registers. Software builds the memory path using platform information and decoder state.</p></div>
+  <aside class="notes"><p class="zh">先建立可訓練的 Link，接著驗證裝置、協定和控制暫存器。軟體再根據平台與解碼器資訊建立所需的記憶體路徑。</p><p class="en">Establish the link, then validate capabilities, protocols, and control registers. Software builds the memory path using platform information and decoder state.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">重置先確認影響範圍</span><span class="en">Check the reset scope first</span></h2>
+  <div class="card dll"><p class="zh">FLR 與 CXL Reset 處理不同範圍與情境。根據模式、裝置類型和上層需求判斷是否需重新載入配置及離線 region。</p><p class="en">FLR and CXL Reset have distinct scopes and use cases. The active mode, device type, and software use determine whether regions need to be offlined and configuration restored.</p></div>
+  <aside class="notes"><p class="zh">FLR 與 CXL Reset 處理不同範圍與情境。根據模式、裝置類型和上層需求判斷是否需重新載入配置及離線 region。</p><p class="en">FLR and CXL Reset have distinct scopes and use cases. The active mode, device type, and software use determine whether regions need to be offlined and configuration restored.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">Cache 和持久化各有條件</span><span class="en">Cache and persistence have their own conditions</span></h2>
+  <div class="card phy"><p class="zh">在支援的工作流程中，先依平台要求管理快取與尚未完成的請求。若涉及持久記憶體，再查 GPF 等機制的適用範圍及完成條件。</p><p class="en">Follow platform requirements for caches and outstanding requests. If persistent memory is involved, look up the scope and completion conditions for mechanisms such as GPF.</p></div>
+  <aside class="notes"><p class="zh">在支援的工作流程中，先依平台要求管理快取與尚未完成的請求。若涉及持久記憶體，再查 GPF 等機制的適用範圍及完成條件。</p><p class="en">Follow platform requirements for caches and outstanding requests. If persistent memory is involved, look up the scope and completion conditions for mechanisms such as GPF.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">各協定的電源管理需要協調</span><span class="en">Power management coordinates the protocols</span></h2>
+  <div class="card sw"><p class="zh">CXL.io 與 cachemem 共用連結，因此在省電和喚醒時要確認相關協定狀態、Link 狀態和裝置支援能力。</p><p class="en">CXL.io and cachemem share a link. Entry and wake behavior must account for protocol states, link state, and device capabilities.</p></div>
+  <aside class="notes"><p class="zh">CXL.io 與 cachemem 共用連結，因此在省電和喚醒時要確認相關協定狀態、Link 狀態和裝置支援能力。</p><p class="en">CXL.io and cachemem share a link. Entry and wake behavior must account for protocol states, link state, and device capabilities.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">先找出會受影響的位址區域、軟體使用者及依賴的上下游路徑。依平台流程停止新存取並處理快取和持久化要求，再使用適用的重置或電源管理流程。</p><p class="en">Identify affected address ranges, software users, and upstream or downstream dependencies. Quiesce access and handle cache and persistence requirements under platform policy before applying reset or power management.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">作用中 Region</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Active region</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">找出使用者</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Identify consumers</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">停止存取與同步</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Quiesce and sync</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">依平台流程</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Follow platform flow</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">重置並重新確認</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Reset and verify</text></svg></div>
+  <aside class="notes"><p class="zh">先找出會受影響的位址區域、軟體使用者及依賴的上下游路徑。依平台流程停止新存取並處理快取和持久化要求，再使用適用的重置或電源管理流程。</p><p class="en">Identify affected address ranges, software users, and upstream or downstream dependencies. Quiesce access and handle cache and persistence requirements under platform policy before applying reset or power management.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">使用持久記憶體時，還應查哪項機制？</p><p class="en">What should you also check for persistent memory?</p></div>
+  <p class="zh">能重新列舉 PCIe Function 只是恢復的一步。要繼續使用記憶體，還需要確認 decoder、region 和媒體狀態。</p><p class="en">Re-enumerating the PCIe function is one recovery step. Continued memory access requires decoder, region, and media checks.</p>
+  <aside class="notes"><p class="zh">使用持久記憶體時，還應查哪項機制？能重新列舉 PCIe Function 只是恢復的一步。要繼續使用記憶體，還需要確認 decoder、region 和媒體狀態。這一題的答案是適用的 GPF 和 flush 規則。</p><p class="en">What should you also check for persistent memory? Re-enumerating the PCIe function is one recovery step. Continued memory access requires decoder, region, and media checks. The answer is Applicable GPF and flush rules.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+  <ul><li><span class="mono">§9.1–9.9</span> <span class="zh">查 Boot、Reset、FLR、Cache Management、GPF 與 Hot-Plug。</span><span class="en">Locate boot, reset, FLR, cache management, GPF, and hot plug.</span></li><li><span class="mono">第 10 章 / Ch 10</span> <span class="zh">比較 CXL.io 與 cachemem 的電源管理。</span><span class="en">Compare CXL.io and cachemem power-management rules.</span></li></ul>
+  <p class="zh">接著閱讀第 10 章。</p><p class="en">Continue with Chapter 10.</p>
+  <aside class="notes"><p class="zh">查 Boot、Reset、FLR、Cache Management、GPF 與 Hot-Plug。比較 CXL.io 與 cachemem 的電源管理。接著閱讀第 10 章。</p><p class="en">Locate boot, reset, FLR, cache management, GPF, and hot plug. Compare CXL.io and cachemem power-management rules. Continue with Chapter 10.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

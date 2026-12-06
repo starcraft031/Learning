@@ -1,0 +1,73 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.464
+This chapter looks at versions, performance & compliance.
+
+00:00:04.547 --> 00:00:11.385
+What each of CXL 1.1 → 2.0 → 3.0 → 3.1 → 3.2 added;
+
+00:00:11.469 --> 00:00:14.302
+performance monitoring and compliance;
+
+00:00:14.386 --> 00:00:16.330
+how to read the spec.
+
+00:00:16.800 --> 00:00:21.664
+One CXL memory device shows different latency on two hosts.
+
+00:00:21.747 --> 00:00:26.156
+Can latency alone establish that one system fails compliance?
+
+00:00:26.600 --> 00:00:33.923
+Record CXL revision, enabled capabilities, flit mode, link rate, width, media, and topology.
+
+00:00:34.007 --> 00:00:38.145
+Compare hosts using separate columns for their configurations.
+
+00:00:38.600 --> 00:00:46.488
+For latency and bandwidth, separate cold and hot data, read/write ratios, and concurrency levels.
+
+00:00:46.572 --> 00:00:50.440
+Record the region and interleave settings for repeatability.
+
+00:00:51.000 --> 00:00:56.648
+Identify the device under test, role, topology, and feature revision first.
+
+00:00:56.732 --> 00:01:02.410
+Select tests from the applicable section and save expected behavior and observed evidence.
+
+00:01:03.000 --> 00:01:09.179
+When updating the spec baseline, distinguish new features, errata, and wording changes.
+
+00:01:09.262 --> 00:01:14.180
+Preserve the previous test baseline and mark what requires revalidation.
+
+00:01:14.600 --> 00:01:20.988
+Record exact revisions, negotiated modes, topology, and workload before checking against the
+
+00:01:21.072 --> 00:01:24.240
+specification's test preconditions.
+
+00:01:24.324 --> 00:01:28.637
+Performance results and protocol compliance are separate evidence.
+
+00:01:29.200 --> 00:01:33.893
+Where should you confirm topology and preconditions for a conformance test?
+
+00:01:33.977 --> 00:01:41.565
+Even compliant devices can show different performance due to interleaving, media, switch depth, and
+
+00:01:41.648 --> 00:01:44.052
+software configuration.
+
+00:01:44.136 --> 00:01:48.604
+The answer is The compliance-testing chapter for the applicable revision.
+
+00:01:49.200 --> 00:01:52.589
+Read performance guidance and monitoring counters.
+
+00:01:52.672 --> 00:01:57.830
+Locate revision-specific test topology, applicable DUTs, and features.
+
+00:01:57.914 --> 00:02:01.667
+Return to the course home to revisit related chapters.

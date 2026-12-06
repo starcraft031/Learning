@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CXL.io、列舉與暫存器</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="02">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">CXL · Rev 3.2 · 02</div>
+  <h1><span class="zh">CXL.io、列舉與暫存器</span><span class="en">CXL.io, enumeration &amp; registers</span></h1>
+  <div class="sub"><span class="zh">CXL.io 就是 PCIe；DVSEC、Register Locator、Component Registers；RCD 與 VH 兩種列舉模型。</span><span class="en">CXL.io is PCIe; DVSECs, the Register Locator, component registers; RCD vs VH enumeration models.</span></div>
+  <aside class="notes"><p class="zh">這一章來看CXL.io、列舉與暫存器。CXL.io 就是 PCIe；DVSEC、Register Locator、Component Registers；RCD 與 VH 兩種列舉模型。</p><p class="en">This chapter looks at cXL.io, enumeration &amp; registers. CXL.io is PCIe; DVSECs, the Register Locator, component registers; RCD vs VH enumeration models.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">Linux 已透過 PCIe 列舉看到 Type 3 裝置，但還沒有可用的 CXL memory region。先找哪一層？</p><p class="en">Linux enumerates a Type 3 device over PCIe, but no CXL memory region is available. What should you check next?</p></div>
+  <aside class="notes"><p class="zh">Linux 已透過 PCIe 列舉看到 Type 3 裝置，但還沒有可用的 CXL memory region。先找哪一層？</p><p class="en">Linux enumerates a Type 3 device over PCIe, but no CXL memory region is available. What should you check next?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先找到 PCIe 功能</span><span class="en">Find the PCIe function first</span></h2>
+  <div class="card tl"><p class="zh">主機用 PCIe 列舉識別 BDF、BAR 及 Extended Capability。CXL 裝置的 DVSEC 提供能力與暫存器位置相關資訊。</p><p class="en">PCIe enumeration finds the BDF, BARs, and extended capabilities. CXL DVSECs describe capabilities and help locate register blocks.</p></div>
+  <aside class="notes"><p class="zh">主機用 PCIe 列舉識別 BDF、BAR 及 Extended Capability。CXL 裝置的 DVSEC 提供能力與暫存器位置相關資訊。</p><p class="en">PCIe enumeration finds the BDF, BARs, and extended capabilities. CXL DVSECs describe capabilities and help locate register blocks.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">Register Locator 指到 MMIO</span><span class="en">The register locator points to MMIO</span></h2>
+  <div class="card dll"><p class="zh">依 Register Locator 和相關 BAR 找出 CXL 元件與裝置暫存器。軟體從這些區域讀取能力與狀態，並依規格設定控制欄位。</p><p class="en">Use the register locator and BARs to find component and device register blocks. Read capabilities and status, then program control fields according to the specification.</p></div>
+  <aside class="notes"><p class="zh">依 Register Locator 和相關 BAR 找出 CXL 元件與裝置暫存器。軟體從這些區域讀取能力與狀態，並依規格設定控制欄位。</p><p class="en">Use the register locator and BARs to find component and device register blocks. Read capabilities and status, then program control fields according to the specification.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">Mailbox 處理裝置命令</span><span class="en">Mailboxes carry device commands</span></h2>
+  <div class="card phy"><p class="zh">支援的 memory device 可用 Mailbox 處理 Identify 等命令。驅動程式要檢查可用指令、資料長度、完成狀態和裝置的回傳碼。</p><p class="en">A supporting memory device uses its mailbox for commands such as Identify. The driver checks available commands, payload length, completion status, and the device&#x27;s return code.</p></div>
+  <aside class="notes"><p class="zh">支援的 memory device 可用 Mailbox 處理 Identify 等命令。驅動程式要檢查可用指令、資料長度、完成狀態和裝置的回傳碼。</p><p class="en">A supporting memory device uses its mailbox for commands such as Identify. The driver checks available commands, payload length, completion status, and the device&#x27;s return code.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">組合 PCIe 與平台拓樸</span><span class="en">Combine PCIe and platform topology</span></h2>
+  <div class="card sw"><p class="zh">作業系統還要使用平台描述建立 CXL root、port 與 endpoint 的關係。只有所有路徑條件齊備，才能完成可用的記憶體區域。</p><p class="en">The OS also uses platform descriptions to connect CXL roots, ports, and endpoints. A memory region becomes usable only after the required topology and decode path are in place.</p></div>
+  <aside class="notes"><p class="zh">作業系統還要使用平台描述建立 CXL root、port 與 endpoint 的關係。只有所有路徑條件齊備，才能完成可用的記憶體區域。</p><p class="en">The OS also uses platform descriptions to connect CXL roots, ports, and endpoints. A memory region becomes usable only after the required topology and decode path are in place.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">先確認 CXL 能力與控制暫存器路徑，再檢查韌體描述、主機到端點的解碼器、區域範圍及是否已建立 region。能讀取 PCIe 設定空間只是起點。</p><p class="en">Confirm CXL capabilities and register access, then inspect firmware topology, host-to-endpoint decoders, the aperture, and region creation. Reading PCIe configuration space is the first step.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">PCIe 列舉</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">PCIe enumeration</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">讀 DVSEC</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Read DVSEC</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">CXL 暫存器</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">CXL registers</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">配置解碼</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Set decoders</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">HDM Region</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">HDM region</text></svg></div>
+  <aside class="notes"><p class="zh">先確認 CXL 能力與控制暫存器路徑，再檢查韌體描述、主機到端點的解碼器、區域範圍及是否已建立 region。能讀取 PCIe 設定空間只是起點。</p><p class="en">Confirm CXL capabilities and register access, then inspect firmware topology, host-to-endpoint decoders, the aperture, and region creation. Reading PCIe configuration space is the first step.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">辨識 Memory Device 的裝置命令常經由什麼介面？</p><p class="en">Which interface commonly carries memory-device discovery commands?</p></div>
+  <p class="zh">DVSEC、MMIO 暫存器與 Mailbox 提供不同層的線索。排錯時先確認現在可讀的是哪一種介面。</p><p class="en">DVSECs, MMIO registers, and mailboxes give different evidence. Identify which interface is working before deciding what to inspect.</p>
+  <aside class="notes"><p class="zh">辨識 Memory Device 的裝置命令常經由什麼介面？DVSEC、MMIO 暫存器與 Mailbox 提供不同層的線索。排錯時先確認現在可讀的是哪一種介面。這一題的答案是Mailbox。</p><p class="en">Which interface commonly carries memory-device discovery commands? DVSECs, MMIO registers, and mailboxes give different evidence. Identify which interface is working before deciding what to inspect. The answer is Mailbox.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+  <ul><li><span class="mono">§3.1、§8.1–8.2</span> <span class="zh">查 CXL.io、DVSEC 與記憶體映射暫存器。</span><span class="en">Locate CXL.io, DVSECs, and memory-mapped registers.</span></li><li><span class="mono">§9.10–9.13</span> <span class="zh">讀列舉順序與軟體看到的 HDM。</span><span class="en">Read enumeration and the software view of HDM.</span></li></ul>
+  <p class="zh">接著閱讀第 03 章。</p><p class="en">Continue with Chapter 3.</p>
+  <aside class="notes"><p class="zh">查 CXL.io、DVSEC 與記憶體映射暫存器。讀列舉順序與軟體看到的 HDM。接著閱讀第 03 章。</p><p class="en">Locate CXL.io, DVSECs, and memory-mapped registers. Read enumeration and the software view of HDM. Continue with Chapter 3.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PCIe 規格導讀</title>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body data-root="" data-page="home">
+<div class="layout no-toc">
+  <aside class="sidebar"></aside>
+  <main class="content">
+    <section class="hero">
+      <div class="ch-head"><span class="kicker">PCI Express · Base Specification 6.4</span></div>
+      <h1><span class="zh">PCIe 規格導讀</span><span class="en">A Beginner's Guide to the PCIe Spec</span></h1>
+      <p class="lead">
+        <span class="zh">PCIe Base Specification 超過 2,200 頁。這個網站不取代規格，而是幫你建立「地圖」：先懂概念、動手操作互動範例，再帶著明確問題回到規格的正確章節。</span>
+        <span class="en">The PCIe Base Specification runs past 2,200 pages. This site does not replace it; it gives you a map. Learn the concept, play with an interactive model, then go back to the exact spec section with a concrete question in mind.</span>
+      </p>
+    </section>
+
+    <div class="box tldr">
+      <div class="box-title"><span class="zh">每一章怎麼用</span><span class="en">How each chapter works</span></div>
+      <ol style="margin:0.3em 0 0; padding-left:1.3em">
+        <li><span class="zh"><b>先預測</b>：讀內容前先回答一個問題，帶著疑問讀。</span><span class="en"><b>Predict</b>: answer a question before reading, so you read with a purpose.</span></li>
+        <li><span class="zh"><b>概念與圖解</b>：全站使用固定顏色代表三層：</span><span class="en"><b>Concepts &amp; diagrams</b>: one colour per layer, everywhere:</span>
+          <span class="lt tl">Transaction</span> <span class="lt dll">Data Link</span> <span class="lt phy">Physical</span></li>
+        <li><span class="zh"><b>互動模型</b>：自己操作封包、狀態機、Credit，看結果。</span><span class="en"><b>Interactive model</b>: drive packets, state machines and credits yourself.</span></li>
+        <li><span class="zh"><b>規格導讀</b>：列出對應節號、第一次該讀哪裡、哪些先跳過。</span><span class="en"><b>Spec reading guide</b>: exact section numbers, what to read first, what to skip.</span></li>
+        <li><span class="zh"><b>自我檢測</b>：包含一題必須翻規格才能回答的題目。</span><span class="en"><b>Self-check</b>: includes one question you can only answer by opening the spec.</span></li>
+        <li><span class="zh"><b>投影片與影片</b>：每章都有雙語投影片與旁白影片，適合複習。</span><span class="en"><b>Slides &amp; video</b>: each chapter has bilingual slides and a narrated video for review.</span></li>
+      </ol>
+    </div>
+
+    <div id="course-map"></div>
+
+    <h2 id="refs"><span class="zh">參考資料</span><span class="en">References</span></h2>
+    <ul>
+      <li><span class="zh">主要依據：</span><span class="en">Primary source:</span> <i>PCI Express® Base Specification Revision 6.4</i> (PCI-SIG, 2025-06-05)<span class="zh">；並參照 5.0、6.0–6.3、7.0 與 8.0 草案說明演進。</span><span class="en">; 5.0, 6.0–6.3, 7.0 and the 8.0 drafts are referenced for evolution.</span></li>
+      <li><a href="https://pcisig.com/specifications" target="_blank" rel="noopener">PCI-SIG Specifications</a> <span class="zh">（取得規格需 PCI-SIG 會員）</span><span class="en">(spec access requires PCI-SIG membership)</span></li>
+      <li><span class="zh">延伸閱讀：</span><span class="en">Further reading:</span> Mike Jackson, Ravi Budruk — <i>PCI Express Technology 3.0</i> (MindShare)<span class="zh">，以 Gen3 為主，但概念解說極佳。</span><span class="en">: Gen3-era but excellent conceptual explanations.</span></li>
+    </ul>
+    <p class="pill"><span class="zh">本站內容為學習輔助，一切以官方規格原文為準。</span><span class="en">Learning aid only; the official specification is always authoritative.</span></p>
+  </main>
+</div>
+<script src="assets/course.js"></script>
+<script src="assets/glossary.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

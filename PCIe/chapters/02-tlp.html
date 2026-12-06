@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TLP：交易層封包</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-root="../" data-page="chapter" data-ch="02">
+
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+<header class="ch-head">
+  <div class="kicker">PCIe · CHAPTER 02</div>
+  <h1><span class="zh">TLP：交易層封包</span><span class="en">TLP: Transaction Layer Packets</span></h1>
+  <div class="ch-meta"><span class="pill">Base 6.4</span><span class="pill spec">Ch 2.1–2.3</span></div>
+</header>
+<div class="box goals">
+  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
+  <ul>
+    <li><span class="zh">解釋「先辨識交易類別」與「用 Tag 配對讀取」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
+    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
+    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  </ul>
+</div>
+<div class="box tldr"><p class="zh">Request/Completion、Posted/Non-Posted、TLP Header 欄位、三種路由方式與 Flit Mode 的 header 差異。</p><p class="en">Requests vs Completions, posted vs non-posted, header fields, three routing methods, Flit Mode headers.</p></div>
+<div class="box predict">
+  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">CPU 對網卡發出 4 byte 的 MMIO 讀取，接著送出一筆 MMIO 寫入。哪一筆需要等 Completion？</p><p class="en">A CPU issues a four-byte MMIO read to a NIC and then an MMIO write. Which transaction needs a completion?</p>
+</div>
+<h2 id="concept-1"><span class="zh">1. 先辨識交易類別</span><span class="en">1. Identify the transaction class</span></h2>
+<p class="zh">Memory、Configuration、I/O 和 Message 都有各自的請求語意。先判斷請求類型，再決定是否需要 Completion、資料和專用標頭欄位。</p><p class="en">Memory, configuration, I/O, and message requests have distinct semantics. Identify the request class before deciding whether to expect a completion, a payload, or specialized header fields.</p>
+<h2 id="concept-2"><span class="zh">2. 用 Tag 配對讀取</span><span class="en">2. Match reads using tags</span></h2>
+<p class="zh">同一個 Requester 可維持多筆未完成請求。收到 Completion 時，以 Requester ID 和 Tag 找出原請求。如果讀取拆成多筆 Completion，還要依回傳資訊組合資料。</p><p class="en">A requester can have several requests outstanding. It uses requester ID and tag to associate each completion with a request. A read split across several completions also needs data assembly.</p>
+<h2 id="concept-3"><span class="zh">3. 依 TLP 類型選路徑</span><span class="en">3. Route according to TLP type</span></h2>
+<p class="zh">Memory Request 通常使用位址路由，Configuration Request 使用 ID 路由，Completion 送回 Requester ID。Message 類型依其路由編碼轉送。</p><p class="en">A memory request normally routes by address, a configuration request by ID, and a completion by requester ID. A message follows its encoded routing rule.</p>
+<h2 id="concept-4"><span class="zh">4. 分清格式與承載模式</span><span class="en">4. Separate packet format and transport mode</span></h2>
+<p class="zh">Non-Flit Mode 的 Fmt 和 Type 是讀 header 的起點。Flit Mode 的 TLP 欄位組織不同，而且多個 TLP 可以裝入固定大小的 Flit。先確認分析工具目前解碼的模式。</p><p class="en">Fmt and Type are the starting point in non-Flit Mode. Flit Mode organizes TLP fields differently and can pack several TLPs into a fixed-size flit. Confirm the active mode before reading a trace.</p>
+<h3><span class="zh">在 Trace 上看位址與有效位元組</span><span class="en">Read addresses and enabled bytes in a trace</span></h3>
+<p class="zh">Non-Flit Mode 下先看 Fmt 和 Type，再看 Length、地址以及 First／Last DW Byte Enable。一筆資料值跨了多少位元組取決於請求長度及使能欄位。回到 §2.2.5 核對單一 DW 與多個 DW 的規則。</p><p class="en">In non-Flit Mode, read Fmt and Type first, then Length, address, and the First and Last DW Byte Enables. Length and enables determine which bytes participate. Use §2.2.5 to compare the single-DW and multiple-DW rules.</p>
+<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
+<div class="widget lesson-trace" data-lesson-trace>
+  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
+  <div class="w-body">
+    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
+    <div class="w-controls">
+      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
+      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
+      <span class="hint" data-trace-progress aria-live="polite"></span>
+    </div>
+    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">先辨識交易類別</span><span class="en">Identify the transaction class</span></span></h3><p class="zh">Memory、Configuration、I/O 和 Message 都有各自的請求語意。先判斷請求類型，再決定是否需要 Completion、資料和專用標頭欄位。</p><p class="en">Memory, configuration, I/O, and message requests have distinct semantics. Identify the request class before deciding whether to expect a completion, a payload, or specialized header fields.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">用 Tag 配對讀取</span><span class="en">Match reads using tags</span></span></h3><p class="zh">同一個 Requester 可維持多筆未完成請求。收到 Completion 時，以 Requester ID 和 Tag 找出原請求。如果讀取拆成多筆 Completion，還要依回傳資訊組合資料。</p><p class="en">A requester can have several requests outstanding. It uses requester ID and tag to associate each completion with a request. A read split across several completions also needs data assembly.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">依 TLP 類型選路徑</span><span class="en">Route according to TLP type</span></span></h3><p class="zh">Memory Request 通常使用位址路由，Configuration Request 使用 ID 路由，Completion 送回 Requester ID。Message 類型依其路由編碼轉送。</p><p class="en">A memory request normally routes by address, a configuration request by ID, and a completion by requester ID. A message follows its encoded routing rule.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">分清格式與承載模式</span><span class="en">Separate packet format and transport mode</span></span></h3><p class="zh">Non-Flit Mode 的 Fmt 和 Type 是讀 header 的起點。Flit Mode 的 TLP 欄位組織不同，而且多個 TLP 可以裝入固定大小的 Flit。先確認分析工具目前解碼的模式。</p><p class="en">Fmt and Type are the starting point in non-Flit Mode. Flit Mode organizes TLP fields differently and can pack several TLPs into a fixed-size flit. Confirm the active mode before reading a trace.</p></div>
+    <div data-trace-step class="lesson-step" hidden><p class="zh">Memory Read 是 Non-Posted Request。範例中 Requester 以 Requester ID 和 Tag 識別請求，收到對應的 Completion with Data 後交付資料。一般 Memory Write 屬於 Posted Request。</p><p class="en">A memory read is a non-posted request. In this example, the requester identifies it by requester ID and tag, then obtains the data from the matching completion with data. An ordinary memory write is posted.</p></div>
+  </div>
+</div>
+<div class="box ok">
+  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
+  <p class="zh">Memory Read 是 Non-Posted Request。範例中 Requester 以 Requester ID 和 Tag 識別請求，收到對應的 Completion with Data 後交付資料。一般 Memory Write 屬於 Posted Request。</p><p class="en">A memory read is a non-posted request. In this example, the requester identifies it by requester ID and tag, then obtains the data from the matching completion with data. An ordinary memory write is posted.</p>
+</div>
+<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
+<div class="box warn"><p class="zh">Link 的可靠傳送與 Transaction Layer 的 Completion 服務不同範圍。ACK 屬於單段 Link，Completion 回到 Requester。</p><p class="en">Link reliability and transaction completion operate at different scopes. An ACK covers one link and a completion returns to the requester.</p></div>
+<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
+<p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
+<div class="table-wrap"><table class="specmap">
+  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
+  <tbody>
+<tr><th scope="row">§2.1–2.2</th><td><span class="zh">先辨識封包類型及 Non-Flit Mode 格式。</span><span class="en">Identify packet classes and non-Flit Mode formats.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><th scope="row">§2.3</th><td><span class="zh">查接收與交易處理規則，並對照 Flit Mode 的標頭說明。</span><span class="en">Read receive and transaction handling rules and compare the Flit Mode header discussion.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
+  </tbody>
+</table></div>
+<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">1. 這筆 Completion 要送回哪個功能？</span><span class="en">1. Which function receives the completion?</span></div>
+    <label><input type="radio" value="a"><span class="zh">原 Requester ID 對應的功能</span><span class="en">The function identified by the original requester ID</span></label>
+    <label><input type="radio" value="b"><span class="zh">位於 BAR 起點的功能</span><span class="en">The function at the BAR base address</span></label>
+    <div class="explain"><span class="zh">答案為「原 Requester ID 對應的功能」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “The function identified by the original requester ID.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. 哪種操作通常沒有 Transaction Layer Completion？</span><span class="en">2. Which operation normally has no transaction-layer completion?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Memory Read</span><span class="en">A memory read</span></label>
+    <label><input type="radio" value="b"><span class="zh">一般 Memory Write</span><span class="en">An ordinary memory write</span></label>
+    <div class="explain"><span class="zh">答案為「一般 Memory Write」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “An ordinary memory write.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？Memory、Configuration、I/O 和 Message 都有各自的請求語意。先判斷請求類型，再決定是否需要 Completion、資料和專用標頭欄位。</span><span class="en">3. Which concept explains the following? Memory, configuration, I/O, and message requests have distinct semantics. Identify the request class before deciding whether to expect a completion, a payload, or specialized header fields.</span></div>
+    <label><input type="radio" value="a"><span class="zh">先辨識交易類別</span><span class="en">Identify the transaction class</span></label>
+    <label><input type="radio" value="b"><span class="zh">依 TLP 類型選路徑</span><span class="en">Route according to TLP type</span></label>
+    <div class="explain"><span class="zh">Memory、Configuration、I/O 和 Message 都有各自的請求語意。先判斷請求類型，再決定是否需要 Completion、資料和專用標頭欄位。</span><span class="en">Memory, configuration, I/O, and message requests have distinct semantics. Identify the request class before deciding whether to expect a completion, a payload, or specialized header fields.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？Memory Request 通常使用位址路由，Configuration Request 使用 ID 路由，Completion 送回 Requester ID。Message 類型依其路由編碼轉送。</span><span class="en">4. Which concept explains the following? A memory request normally routes by address, a configuration request by ID, and a completion by requester ID. A message follows its encoded routing rule.</span></div>
+    <label><input type="radio" value="a"><span class="zh">用 Tag 配對讀取</span><span class="en">Match reads using tags</span></label>
+    <label><input type="radio" value="b"><span class="zh">依 TLP 類型選路徑</span><span class="en">Route according to TLP type</span></label>
+    <div class="explain"><span class="zh">Memory Request 通常使用位址路由，Configuration Request 使用 ID 路由，Completion 送回 Requester ID。Message 類型依其路由編碼轉送。</span><span class="en">A memory request normally routes by address, a configuration request by ID, and a completion by requester ID. A message follows its encoded routing rule.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. 依 PCIe 6.4 §2.2 的小節標題，哪一節定義 First／Last DW Byte Enable 規則？</span><span class="en">5. In PCIe 6.4 §2.2, which subsection heading covers First and Last DW Byte Enable rules?</span></div>
+    <label><input type="radio" value="a">§2.2.5</label>
+    <label><input type="radio" value="b">§2.2.6</label>
+    <div class="explain"><span class="zh">答案是 §2.2.5。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §2.2.5. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+  </div>
+</div>
+<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+<div class="media" data-slug="02-tlp"></div>
+</main>
+<nav class="toc"></nav>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+</body>
+</html>

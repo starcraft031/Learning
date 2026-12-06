@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Link Layer、Flit、ARB/MUX 與 Flex Bus</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="06">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">CXL · Rev 3.2 · 06</div>
+  <h1><span class="zh">Link Layer、Flit、ARB/MUX 與 Flex Bus</span><span class="en">Link layer, flits, ARB/MUX &amp; Flex Bus</span></h1>
+  <div class="sub"><span class="zh">68B 與 256B Flit、Slot 與重送、ARB/MUX 的 vLSM，以及 PCIe/CXL 模式協商。</span><span class="en">68B vs 256B flits, slots and retry, ARB/MUX vLSMs, and PCIe/CXL mode negotiation.</span></div>
+  <aside class="notes"><p class="zh">這一章來看Link Layer、Flit、ARB/MUX 與 Flex Bus。68B 與 256B Flit、Slot 與重送、ARB/MUX 的 vLSM，以及 PCIe/CXL 模式協商。</p><p class="en">This chapter looks at link layer, flits, ARB/MUX &amp; Flex Bus. 68B vs 256B flits, slots and retry, ARB/MUX vLSMs, and PCIe/CXL mode negotiation.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">分析一段 CXL trace，記錄中同時出現 CXL.io 流量及 CXL.mem 請求。為何要先確認 Flit mode？</p><p class="en">A CXL trace shows CXL.io traffic and CXL.mem requests. Why should you check the flit mode first?</p></div>
+  <aside class="notes"><p class="zh">分析一段 CXL trace，記錄中同時出現 CXL.io 流量及 CXL.mem 請求。為何要先確認 Flit mode？</p><p class="en">A CXL trace shows CXL.io traffic and CXL.mem requests. Why should you check the flit mode first?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">分清交易和 Link Layer</span><span class="en">Separate transactions from the link layer</span></h2>
+  <div class="card tl"><p class="zh">Transaction Layer 定義訊息含義，Link Layer 處理可靠傳輸及封裝。先判斷 trace 看到的是 Opcode、Flit 欄位或實體層訓練符號。</p><p class="en">The transaction layer defines message meaning. The link layer handles packaging and reliable transfer. First determine whether a trace shows an opcode, a flit field, or a physical training symbol.</p></div>
+  <aside class="notes"><p class="zh">Transaction Layer 定義訊息含義，Link Layer 處理可靠傳輸及封裝。先判斷 trace 看到的是 Opcode、Flit 欄位或實體層訓練符號。</p><p class="en">The transaction layer defines message meaning. The link layer handles packaging and reliable transfer. First determine whether a trace shows an opcode, a flit field, or a physical training symbol.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">68B 與 256B 有各自格式</span><span class="en">68B and 256B have distinct formats</span></h2>
+  <div class="card dll"><p class="zh">CXL.cachemem 的 68B 與 256B Flit 有各自的 packing 和 Link 保護方式。實際支援取決於兩端能力與協商。</p><p class="en">The 68B and 256B formats for CXL.cachemem have distinct packing and link protection. Actual use depends on both ends&#x27; capabilities and negotiation.</p></div>
+  <aside class="notes"><p class="zh">CXL.cachemem 的 68B 與 256B Flit 有各自的 packing 和 Link 保護方式。實際支援取決於兩端能力與協商。</p><p class="en">The 68B and 256B formats for CXL.cachemem have distinct packing and link protection. Actual use depends on both ends&#x27; capabilities and negotiation.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">ARB/MUX 共享實體連結</span><span class="en">ARB/MUX shares a physical link</span></h2>
+  <div class="card phy"><p class="zh">有多種協定流量可送時，ARB/MUX 依模式執行仲裁與多工，對端再依封裝規則拆分。它與交易層協定各有責任。</p><p class="en">When several protocol flows are ready, ARB/MUX arbitrates and multiplexes according to mode. The receiver separates the streams according to framing rules.</p></div>
+  <aside class="notes"><p class="zh">有多種協定流量可送時，ARB/MUX 依模式執行仲裁與多工，對端再依封裝規則拆分。它與交易層協定各有責任。</p><p class="en">When several protocol flows are ready, ARB/MUX arbitrates and multiplexes according to mode. The receiver separates the streams according to framing rules.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">錯誤處理依承載模式</span><span class="en">Recovery follows the transport mode</span></h2>
+  <div class="card sw"><p class="zh">遇到錯誤先確認是 Link 保護、重送或交易回應。依當前模式讀 CRC、FEC 與 retry 規則，並用 Flit 識別資訊追蹤重送。</p><p class="en">On error, identify whether you are seeing link protection, retry, or a transaction response. Use the selected mode&#x27;s CRC, FEC, and retry rules to follow the affected flit.</p></div>
+  <aside class="notes"><p class="zh">遇到錯誤先確認是 Link 保護、重送或交易回應。依當前模式讀 CRC、FEC 與 retry 規則，並用 Flit 識別資訊追蹤重送。</p><p class="en">On error, identify whether you are seeing link protection, retry, or a transaction response. Use the selected mode&#x27;s CRC, FEC, and retry rules to follow the affected flit.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">不同運作模式有不同的 Flit 格式、封裝、CRC 與重送規則。先確認訓練結果及目前模式，再依對應章節解碼。</p><p class="en">Different modes select different flit formats, framing, CRC, and retry rules. Confirm link negotiation and the active mode before choosing the correct decoder rules.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">協定訊息</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Protocol messages</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">待送流量</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Queued traffic</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">ARB/MUX</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">ARB/MUX</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">依模式封裝</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Frame by mode</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">Flex Bus Link</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Flex Bus link</text></svg></div>
+  <aside class="notes"><p class="zh">不同運作模式有不同的 Flit 格式、封裝、CRC 與重送規則。先確認訓練結果及目前模式，再依對應章節解碼。</p><p class="en">Different modes select different flit formats, framing, CRC, and retry rules. Confirm link negotiation and the active mode before choosing the correct decoder rules.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">ARB/MUX 解決什麼？</p><p class="en">What does ARB/MUX handle?</p></div>
+  <p class="zh">Flit 用於傳輸與鏈路保護，交易層的請求或資料可能依模式拆裝到 Flit。讀 trace 時應分別標註兩層。</p><p class="en">A flit is a unit of transport and link protection. Transaction-layer requests and data are packed according to mode. Annotate both levels in a trace.</p>
+  <aside class="notes"><p class="zh">ARB/MUX 解決什麼？Flit 用於傳輸與鏈路保護，交易層的請求或資料可能依模式拆裝到 Flit。讀 trace 時應分別標註兩層。這一題的答案是共享 Link 上的仲裁與多工。</p><p class="en">What does ARB/MUX handle? A flit is a unit of transport and link protection. Transaction-layer requests and data are packed according to mode. Annotate both levels in a trace. The answer is Arbitration and multiplexing on the shared link.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+  <ul><li><span class="mono">§4.1–4.3</span> <span class="zh">比較 CXL.io Link Layer、68B 與 256B Flit。</span><span class="en">Compare CXL.io link operation with the 68B and 256B formats.</span></li><li><span class="mono">第 5、6 章 / Ch 5–6</span> <span class="zh">查 ARB/MUX、Flex Bus framing、訓練及 retry buffer。</span><span class="en">Locate arbitration, Flex Bus framing, training, and retry buffers.</span></li></ul>
+  <p class="zh">接著閱讀第 07 章。</p><p class="en">Continue with Chapter 7.</p>
+  <aside class="notes"><p class="zh">比較 CXL.io Link Layer、68B 與 256B Flit。查 ARB/MUX、Flex Bus framing、訓練及 retry buffer。接著閱讀第 07 章。</p><p class="en">Compare CXL.io link operation with the 68B and 256B formats. Locate arbitration, Flex Bus framing, training, and retry buffers. Continue with Chapter 7.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

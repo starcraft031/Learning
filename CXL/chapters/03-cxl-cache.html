@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CXL.cache：裝置快取主機記憶體</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-root="../" data-page="chapter" data-ch="03">
+
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+<header class="ch-head">
+  <div class="kicker">CXL · CHAPTER 03</div>
+  <h1><span class="zh">CXL.cache：裝置快取主機記憶體</span><span class="en">CXL.cache: devices caching host memory</span></h1>
+  <div class="ch-meta"><span class="pill">Rev 3.2</span><span class="pill spec">§3.2, 3.4</span></div>
+</header>
+<div class="box goals">
+  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
+  <ul>
+    <li><span class="zh">解釋「Device 可以請求主機資料」與「Host 可以 Snoop Device」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
+    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
+    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  </ul>
+</div>
+<div class="box tldr"><p class="zh">D2H/H2D 通道、MESI、Snoop；裝置如何一致地快取主機記憶體。</p><p class="en">D2H/H2D channels, MESI and snoops: how a device coherently caches host memory.</p></div>
+<div class="box predict">
+  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">加速器快取了一條主機的 Cache Line。CPU 接著要改寫同一條資料，誰要協調兩邊的副本？</p><p class="en">An accelerator has a cached copy of a host cache line. The CPU wants to write it. Who coordinates the copies?</p>
+</div>
+<h2 id="concept-1"><span class="zh">1. Device 可以請求主機資料</span><span class="en">1. A device can request host data</span></h2>
+<p class="zh">加速器對 host memory 送出 Device-to-Host request。Host 依需求授予讀取、寫入或暫存的適當權限，並安排回應或資料。</p><p class="en">An accelerator sends a device-to-host request to host memory. The host arranges the response and data and grants permissions appropriate to the operation.</p>
+<h2 id="concept-2"><span class="zh">2. Host 可以 Snoop Device</span><span class="en">2. The host can snoop a device</span></h2>
+<p class="zh">Host 偵測到其他代理對該位址的操作時，可透過 Host-to-Device Request 查詢或收回裝置的副本。裝置回覆狀態，必要時也送資料。</p><p class="en">When another agent acts on a cached address, the host can send a request to query or revoke the device&#x27;s copy. The device responds with state and, if required, data.</p>
+<h2 id="concept-3"><span class="zh">3. 請求、回應和資料分開</span><span class="en">3. Requests, responses, and data travel separately</span></h2>
+<p class="zh">讀 trace 時先用方向及訊息類別定位，接著用相關識別值跟上 request、response 和 data。資料到達與權限成立涉及各自的協定條件。</p><p class="en">Start a trace with direction and message class, then use the protocol identifiers to follow requests, responses, and data. Data arrival and permission grant each have protocol conditions.</p>
+<h2 id="concept-4"><span class="zh">4. 把一致性畫成狀態變動</span><span class="en">4. Draw coherence as a sequence of states</span></h2>
+<p class="zh">對照每個代理的 cache 狀態、目前權限和資料來源。如果流程需要失效或回寫，將其與下一個代理取得權限的時間點分開標註。</p><p class="en">Track each agent&#x27;s cache state, current permissions, and data source. Mark required invalidations or writebacks separately from the point when the next agent receives permission.</p>
+<h3><span class="zh">用 MESI 名稱追蹤一條 Cache Line</span><span class="en">Track a cache line using MESI names</span></h3>
+<p class="zh">在教學圖上用 Modified、Exclusive、Shared、Invalid 標出每一端的副本狀態。CPU 準備寫入時，確認舊副本何時失效、資料由哪一端回傳。實際訊息及允許的狀態轉換查 §3.2.4。</p><p class="en">On a teaching diagram, mark each copy as modified, exclusive, shared, or invalid. Before a CPU write, identify when the earlier copy becomes invalid and which agent supplies data. Read §3.2.4 for actual messages and allowed transitions.</p>
+<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
+<div class="widget lesson-trace" data-lesson-trace>
+  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
+  <div class="w-body">
+    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
+    <div class="w-controls">
+      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
+      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
+      <span class="hint" data-trace-progress aria-live="polite"></span>
+    </div>
+    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">Device 可以請求主機資料</span><span class="en">A device can request host data</span></span></h3><p class="zh">加速器對 host memory 送出 Device-to-Host request。Host 依需求授予讀取、寫入或暫存的適當權限，並安排回應或資料。</p><p class="en">An accelerator sends a device-to-host request to host memory. The host arranges the response and data and grants permissions appropriate to the operation.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">Host 可以 Snoop Device</span><span class="en">The host can snoop a device</span></span></h3><p class="zh">Host 偵測到其他代理對該位址的操作時，可透過 Host-to-Device Request 查詢或收回裝置的副本。裝置回覆狀態，必要時也送資料。</p><p class="en">When another agent acts on a cached address, the host can send a request to query or revoke the device&#x27;s copy. The device responds with state and, if required, data.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">請求、回應和資料分開</span><span class="en">Requests, responses, and data travel separately</span></span></h3><p class="zh">讀 trace 時先用方向及訊息類別定位，接著用相關識別值跟上 request、response 和 data。資料到達與權限成立涉及各自的協定條件。</p><p class="en">Start a trace with direction and message class, then use the protocol identifiers to follow requests, responses, and data. Data arrival and permission grant each have protocol conditions.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">把一致性畫成狀態變動</span><span class="en">Draw coherence as a sequence of states</span></span></h3><p class="zh">對照每個代理的 cache 狀態、目前權限和資料來源。如果流程需要失效或回寫，將其與下一個代理取得權限的時間點分開標註。</p><p class="en">Track each agent&#x27;s cache state, current permissions, and data source. Mark required invalidations or writebacks separately from the point when the next agent receives permission.</p></div>
+    <div data-trace-step class="lesson-step" hidden><p class="zh">Host 的一致性邏輯協調該位址的權限及副本，必要時透過 CXL.cache 向裝置發出 Snoop，使裝置回覆、失效或交回資料。</p><p class="en">Host coherence logic coordinates ownership and copies for the address. When needed, it issues a CXL.cache snoop so the device can respond, invalidate, or return data.</p></div>
+  </div>
+</div>
+<div class="box ok">
+  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
+  <p class="zh">Host 的一致性邏輯協調該位址的權限及副本，必要時透過 CXL.cache 向裝置發出 Snoop，使裝置回覆、失效或交回資料。</p><p class="en">Host coherence logic coordinates ownership and copies for the address. When needed, it issues a CXL.cache snoop so the device can respond, invalidate, or return data.</p>
+</div>
+<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
+<div class="box warn"><p class="zh">Coherence 管的是每個記憶體位址的副本與擁有權。讀寫的跨位址順序還要看各自的 Ordering 規則。</p><p class="en">Coherence governs copies and ownership for a memory address. Ordering across addresses has its own rules.</p></div>
+<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
+<p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+<div class="table-wrap"><table class="specmap">
+  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
+  <tbody>
+<tr><th scope="row">§3.2</th><td><span class="zh">先讀 Device-to-Host 與 Host-to-Device 的訊息方向。</span><span class="en">Start with device-to-host and host-to-device message directions.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><th scope="row">§3.4</th><td><span class="zh">查不同交易組合的排序需求。</span><span class="en">Look up ordering requirements for different transaction pairs.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
+  </tbody>
+</table></div>
+<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">1. 誰可以對裝置的 Host memory 快取副本發出 Snoop？</span><span class="en">1. Who can snoop a device&#x27;s cached copy of host memory?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Host 一致性邏輯</span><span class="en">Host coherence logic</span></label>
+    <label><input type="radio" value="b"><span class="zh">負責解碼 host memory 的 MSI-X Table</span><span class="en">The MSI-X table</span></label>
+    <div class="explain"><span class="zh">答案為「Host 一致性邏輯」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Host coherence logic.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. 分析跨位址的先後順序應去查哪一節？</span><span class="en">2. What should you consult for ordering across addresses?</span></div>
+    <label><input type="radio" value="a"><span class="zh">裝置的 PCI BAR 大小</span><span class="en">PCI BAR size</span></label>
+    <label><input type="radio" value="b"><span class="zh">Transaction Ordering</span><span class="en">Transaction ordering</span></label>
+    <div class="explain"><span class="zh">答案為「Transaction Ordering」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Transaction ordering.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？加速器對 host memory 送出 Device-to-Host request。Host 依需求授予讀取、寫入或暫存的適當權限，並安排回應或資料。</span><span class="en">3. Which concept explains the following? An accelerator sends a device-to-host request to host memory. The host arranges the response and data and grants permissions appropriate to the operation.</span></div>
+    <label><input type="radio" value="a"><span class="zh">Device 可以請求主機資料</span><span class="en">A device can request host data</span></label>
+    <label><input type="radio" value="b"><span class="zh">請求、回應和資料分開</span><span class="en">Requests, responses, and data travel separately</span></label>
+    <div class="explain"><span class="zh">加速器對 host memory 送出 Device-to-Host request。Host 依需求授予讀取、寫入或暫存的適當權限，並安排回應或資料。</span><span class="en">An accelerator sends a device-to-host request to host memory. The host arranges the response and data and grants permissions appropriate to the operation.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？讀 trace 時先用方向及訊息類別定位，接著用相關識別值跟上 request、response 和 data。資料到達與權限成立涉及各自的協定條件。</span><span class="en">4. Which concept explains the following? Start a trace with direction and message class, then use the protocol identifiers to follow requests, responses, and data. Data arrival and permission grant each have protocol conditions.</span></div>
+    <label><input type="radio" value="a"><span class="zh">Host 可以 Snoop Device</span><span class="en">The host can snoop a device</span></label>
+    <label><input type="radio" value="b"><span class="zh">請求、回應和資料分開</span><span class="en">Requests, responses, and data travel separately</span></label>
+    <div class="explain"><span class="zh">讀 trace 時先用方向及訊息類別定位，接著用相關識別值跟上 request、response 和 data。資料到達與權限成立涉及各自的協定條件。</span><span class="en">Start a trace with direction and message class, then use the protocol identifiers to follow requests, responses, and data. Data arrival and permission grant each have protocol conditions.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. CXL 3.2 §3.2 的哪一節專講協定 Channel 的角色？</span><span class="en">5. Which CXL 3.2 §3.2 subsection is dedicated to channel descriptions?</span></div>
+    <label><input type="radio" value="a">§3.2.3</label>
+    <label><input type="radio" value="b">§3.2.2</label>
+    <div class="explain"><span class="zh">答案是 §3.2.2。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §3.2.2. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+  </div>
+</div>
+<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+<div class="media" data-slug="03-cxl-cache"></div>
+</main>
+<nav class="toc"></nav>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+</body>
+</html>

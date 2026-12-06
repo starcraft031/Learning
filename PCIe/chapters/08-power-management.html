@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>08 電源管理</title>
+<link rel="stylesheet" href="../assets/site.css">
+<style>
+  .pse-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+  .pse-chip { border: 1.5px solid var(--line); border-radius: 999px; padding: 3px 11px; font-family: var(--mono); font-size: 0.85rem; cursor: help; }
+  .pse-chip.auto { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); font-weight: 700; }
+  .pse-chip.sw { border-color: var(--l-phy); background: var(--l-phy-soft); color: var(--l-phy); }
+  .pse-chip.trans { border-color: var(--l-sw); background: var(--l-sw-soft); color: var(--l-sw); }
+  .pse-chip.no { color: var(--muted); text-decoration: line-through; opacity: .7; }
+  .pse-chip.deep { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .pse-legend { font-size: 0.82rem; color: var(--muted); display: flex; gap: 12px; flex-wrap: wrap; }
+  .pse-res { position: relative; transition: filter .25s; }
+  .pse-res.hidden > .pse-inner { filter: blur(6px); pointer-events: none; user-select: none; }
+  .pse-res .pse-cover { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; font-weight: 700; color: var(--accent); }
+  .pse-res.hidden .pse-cover { display: flex; }
+  .pse-verdict { margin: 6px 0; font-weight: 600; }
+  .pse-tbl td:first-child { white-space: nowrap; font-weight: 600; width: 1%; }
+  .l1-stat { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 0.88rem; margin: 6px 0; }
+  .l1-stat > div { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--bg-soft); }
+  .l1-grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 12px; margin-top: 8px; }
+  @media (max-width: 700px) { .l1-grid, .l1-stat { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body data-root="../" data-page="chapter" data-ch="08">
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+
+<header class="ch-head">
+  <span class="kicker">CHAPTER 08</span>
+  <h1><span class="zh">電源管理：D-state、L-state、ASPM 與 L1 Substates</span><span class="en">Power management: D-states, L-states, ASPM and L1 substates</span></h1>
+  <div class="ch-meta">
+    <span class="pill spec">PCIe Base 6.4 · Ch 5, §6.18–6.19</span>
+    <span class="pill">⏱ 40 min</span>
+    <span class="pill"><span class="zh">先備：第 04 章（DLLP、ACK）、第 05 章（LTSSM、Electrical Idle）</span><span class="en">Prereq: Ch 04 (DLLPs, ACK) and Ch 05 (LTSSM, Electrical Idle)</span></span>
+  </div>
+</header>
+
+<div class="box goals">
+  <div class="box-title">🎯 <span class="zh">學完本章，你能夠…</span><span class="en">After this chapter you can…</span></div>
+  <ul class="zh">
+    <li>區分 Function 的 <span class="g">D-state</span> 與 Link 的 L-state，並依規格 Table 5-2 說出每個 D-state 允許哪些 L-state。</li>
+    <li>逐步追蹤軟體主導的 L1 進入流程：哪些 DLLP（PM_Enter_L1、PM_Request_Ack）被交換、何時封鎖 TLP、何時進入 Electrical Idle。</li>
+    <li>讀懂 Link Capabilities / Link Control / Device Capabilities 中的 <span class="g">ASPM</span> 欄位，並計算一條路徑的 L1 exit latency 是否超過 Endpoint 的容忍值。</li>
+    <li>說明 L1.1 與 L1.2 的差別、CLKREQ# 的角色，以及 <span class="g">LTR</span> 門檻如何決定 ASPM 進入 L1.2。</li>
+    <li>描述系統睡眠與喚醒的完整訊息順序：PME_Turn_Off → PME_TO_Ack → PM_Enter_L23 → L2/L3，以及 WAKE#／Beacon → PM_PME。</li>
+  </ul>
+  <ul class="en">
+    <li>Tell a function's <span class="g">D-state</span> apart from a link's L-state, and use spec Table 5-2 to list which L-states each D-state allows.</li>
+    <li>Trace software-directed L1 entry step by step: which DLLPs (PM_Enter_L1, PM_Request_Ack) are exchanged, when TLPs are blocked and when Electrical Idle begins.</li>
+    <li>Read the <span class="g">ASPM</span> fields in Link Capabilities / Link Control / Device Capabilities and compute whether a path's L1 exit latency exceeds an endpoint's tolerance.</li>
+    <li>Explain L1.1 vs L1.2, the role of CLKREQ#, and how the <span class="g">LTR</span> threshold decides whether ASPM may enter L1.2.</li>
+    <li>Describe the full message order for system sleep and wake: PME_Turn_Off → PME_TO_Ack → PM_Enter_L23 → L2/L3, and WAKE#/Beacon → PM_PME.</li>
+  </ul>
+</div>
+
+<div class="box tldr">
+  <div class="box-title">💡 <span class="zh">一句話總結</span><span class="en">In one sentence</span></div>
+  <p class="zh">PCIe 有兩套互相牽動的電源狀態：軟體透過 PM Capability 設定每個 Function 的 D-state，而 Link 的 L-state 則由下游元件的 D-state（PCI-PM）或硬體自主的 ASPM 決定；越深的狀態越省電、喚醒也越慢，LTR 讓裝置告訴平台自己能等多久。</p>
+  <p class="en">PCIe has two linked families of power states: software sets each function's D-state through the PM Capability, while the link's L-state follows the downstream component's D-state (PCI-PM) or hardware-autonomous ASPM; deeper states save more power but wake more slowly, and LTR lets a device tell the platform how long it can wait.</p>
+</div>
+
+<div class="box predict">
+  <div class="box-title">🤔 <span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">一張 Wi-Fi 卡的 Function 目前在 <b>D0</b>（完全運作），而且 ASPM L1 已啟用。<b>(1) 它的 Link 此刻可能處於 L1 嗎？</b>之後驅動程式把 Function 設為 <b>D3hot</b>。<b>(2) Link 會因此進入 L2 嗎？</b>先寫下答案，讀完第 5 節再對照。</p>
+  <p class="en">A Wi-Fi card's function is in <b>D0</b> (fully operational) and ASPM L1 is enabled. <b>(1) Can its link be in L1 right now?</b> Later the driver puts the function into <b>D3hot</b>. <b>(2) Does the link go to L2 as a result?</b> Write down your answers and check them after section 5.</p>
+</div>
+
+<h2 id="families"><span class="zh">1. 兩套狀態：D-state 與 L-state</span><span class="en">1. Two families: D-states and L-states</span></h2>
+<p class="zh">規格第 5 章一開頭就把電源狀態分成兩類（§5.1）。<b>D-state</b> 屬於一個 <span class="g">Function</span>，代表「這個功能還在不在工作」；<b>L-state</b> 屬於一條 <span class="g">Link</span>，代表「這條線路現在多省電」。兩者相關但不相同：一個多功能裝置有好幾個 D-state，卻只有一條上游 Link。</p>
+<p class="en">Spec Chapter 5 opens by splitting power states into two kinds (§5.1). A <b>D-state</b> belongs to a <span class="g">Function</span> and says "is this function still working?". An <b>L-state</b> belongs to a <span class="g">Link</span> and says "how much power is this wire pair saving right now?". They are related but not the same: a multi-function device has several D-states but only one upstream link.</p>
+
+<h3><span class="zh">D-state：軟體設定的 Function 狀態</span><span class="en">D-states: function states set by software</span></h3>
+<ul class="zh">
+  <li><b>D0</b>：正常工作，分為 <i>D0uninitialized</i>（剛重置、尚未設定）與 <i>D0active</i>（Memory Space Enable、I/O Space Enable 或 Bus Master Enable 任一被設定後）（§5.3.1.1）。</li>
+  <li><b>D1、D2</b>：選配的中間狀態。Function 只接受 Configuration 與 Message Request，自己也只能發 Message（§5.3.1.2–5.3.1.3）。</li>
+  <li><b>D3hot</b>：仍有主電源的極低功耗狀態，必須能回應 Configuration 存取，才能被軟體叫回 D0（§5.3.1.4.1）。</li>
+  <li><b>D3cold</b>：主電源被移除。不是「寫暫存器」進去的，而是平台把電源關掉；回來時要重新上電並經過 Fundamental Reset，變成 D0uninitialized（§5.3.1.4.2）。</li>
+</ul>
+<ul class="en">
+  <li><b>D0</b>: operating. Split into <i>D0uninitialized</i> (just reset, not configured) and <i>D0active</i> (after any of Memory Space Enable, I/O Space Enable or Bus Master Enable is set) (§5.3.1.1).</li>
+  <li><b>D1, D2</b>: optional intermediate states. The function accepts only Configuration and Message requests and may itself send only Messages (§5.3.1.2–5.3.1.3).</li>
+  <li><b>D3hot</b>: very low power with main power still present. It must still answer configuration accesses so software can bring it back to D0 (§5.3.1.4.1).</li>
+  <li><b>D3cold</b>: main power removed. You don't enter it by writing a register; the platform turns the power off. Coming back needs power-up plus Fundamental Reset, landing in D0uninitialized (§5.3.1.4.2).</li>
+</ul>
+<p class="zh">軟體透過每個 Function 都必須有的 <b>PCI Power Management Capability</b>（Capability ID <code>01h</code>，§7.5.2）控制 D-state：Power Management Control/Status Register（PMCSR，offset 04h）的 <code>PowerState</code> 欄位（bits 1:0）<code>00b</code>=D0、<code>01b</code>=D1、<code>10b</code>=D2、<code>11b</code>=D3hot。所有 Function 都必須支援 D0 與 D3（hot 與 cold），D1/D2 選配。</p>
+<p class="en">Software controls D-states through the <b>PCI Power Management Capability</b> that every function must implement (Capability ID <code>01h</code>, §7.5.2): the <code>PowerState</code> field (bits 1:0) of the Power Management Control/Status Register (PMCSR, offset 04h) is <code>00b</code>=D0, <code>01b</code>=D1, <code>10b</code>=D2, <code>11b</code>=D3hot. Every function must support D0 and D3 (both hot and cold); D1/D2 are optional.</p>
+<div class="box note">
+  <div class="box-title">📌 <span class="zh">從 D3hot 回來要等多久？</span><span class="en">How long after leaving D3hot?</span></div>
+  <p class="zh">§5.9 Table 5-14 規定軟體在狀態改變後、下一次存取前至少要等：D2→D0 為 200 μs，D3hot→D0 為 <b>10 ms</b>（除非 PM Capabilities 的 Immediate_Readiness_on_Return_to_D0 被設定，或使用 Readiness Notifications）。另外，PMCSR 的 <code>No_Soft_Reset</code> 位元若為 1，D3hot→D0 會保留內部狀態，直接回到 D0active；支援 <span class="g">Flit Mode</span> 的 Function <b>必須</b>把它設為 1（§7.5.2.2）。</p>
+  <p class="en">§5.9 Table 5-14 says software must wait, after a state change and before the next access: 200 μs for D2→D0 and <b>10 ms</b> for D3hot→D0 (unless Immediate_Readiness_on_Return_to_D0 is set in the PM Capabilities, or Readiness Notifications are used). If PMCSR's <code>No_Soft_Reset</code> bit is 1, D3hot→D0 keeps internal state and lands directly in D0active; functions that support <span class="g">Flit Mode</span> <b>must</b> set it (§7.5.2.2).</p>
+</div>
+
+<h3><span class="zh">L-state：Link 的省電程度</span><span class="en">L-states: how much the link is saving</span></h3>
+<p class="zh">§5.2 定義的 Link 狀態，由淺到深：</p>
+<p class="en">Link states defined in §5.2, from shallow to deep:</p>
+<div class="table-wrap"><table>
+<tr><th>L-state</th><th><span class="zh">意義</span><span class="en">Meaning</span></th><th><span class="zh">誰會用（Table 5-1）</span><span class="en">Used by (Table 5-1)</span></th><th><span class="zh">參考時脈／主電源</span><span class="en">Refclk / main power</span></th></tr>
+<tr><td><span class="g">L0</span> / <span class="g">L0p</span></td><td><span class="zh">完全運作；L0p 是 L0 的子狀態（僅 Flit Mode），關閉部分 Lane 但仍可傳輸</span><span class="en">Fully active; L0p is an L0 sub-state (Flit Mode only) that turns off some lanes while traffic continues</span></td><td><span class="zh">D0</span><span class="en">D0</span></td><td>On / On</td></tr>
+<tr><td><span class="g">L0s</span></td><td><span class="zh">低延遲待機，<b>每個方向獨立</b>進入；僅 Non-Flit Mode</span><span class="en">Low-latency standby, entered <b>per direction</b>; Non-Flit Mode only</span></td><td><span class="zh">僅 ASPM（D0）</span><span class="en">ASPM only (D0)</span></td><td>On / On</td></tr>
+<tr><td><span class="g">L1</span> (L1.0 / L1.1 / L1.2)</td><td><span class="zh">兩方向都停止的較深待機；L1.1/L1.2 是更省電的子狀態</span><span class="en">Deeper standby with both directions idle; L1.1/L1.2 are lower-power substates</span></td><td><span class="zh">軟體（D1–D3hot）或 ASPM（D0）</span><span class="en">Software (D1–D3hot) or ASPM (D0)</span></td><td><span class="zh">可用 CLKREQ# 關時脈 / On</span><span class="en">May gate via CLKREQ# / On</span></td></tr>
+<tr><td>L2/L3 Ready</td><td><span class="zh">準備斷電的「集合點」（pseudo-state）</span><span class="en">Staging point before power removal (pseudo-state)</span></td><td><span class="zh">PME_Turn_Off 交握之後</span><span class="en">After the PME_Turn_Off handshake</span></td><td>On/Off / On</td></tr>
+<tr><td>L2</td><td><span class="zh">主電源與時脈已關，靠輔助電源 Vaux 保留喚醒能力</span><span class="en">Main power and clocks off; auxiliary power (Vaux) keeps wake logic alive</span></td><td><span class="zh">系統睡眠</span><span class="en">System sleep</span></td><td>Off / Off (Vaux On)</td></tr>
+<tr><td>L3</td><td><span class="zh">完全沒電</span><span class="en">No power at all</span></td><td>—</td><td>Off / Off</td></tr>
+</table></div>
+<p class="zh">另外還有 <b>LDn</b>（Link Down）這個過渡用的 pseudo-state，對應 LTSSM 的 Detect、Polling、Configuration 等，是回到 L0 之前必經的路。注意第 5 章的 L-state 與第 4 章 <span class="g">LTSSM</span> 的狀態<b>不是一一對應</b>：例如 PM 觀點的 L0 涵蓋了 LTSSM 的 L0 與 Recovery（§5.2）。</p>
+<p class="en">There is also <b>LDn</b> (Link Down), a transitional pseudo-state covering the LTSSM's Detect, Polling, Configuration and so on, which the link passes through on the way back to L0. Note that Chapter 5's L-states do <b>not</b> map one-to-one onto the Chapter 4 <span class="g">LTSSM</span> states: PM's "L0", for example, covers both LTSSM L0 and Recovery (§5.2).</p>
+
+<h3><span class="zh">兩者的關係：Table 5-2</span><span class="en">How they relate: Table 5-2</span></h3>
+<p class="zh">「Link 的電源狀態由其<b>下游元件</b>的 D-state 決定」（§5.3.2）。下圖整理 Table 5-2：</p>
+<p class="en">"The power management state of a Link is determined by the D-state of its <b>Downstream component</b>" (§5.3.2). The figure summarizes Table 5-2:</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 350" role="img" aria-label="Mapping from D-states to permitted L-states">
+  <text x="135" y="18" text-anchor="middle" class="txt" font-weight="700" font-size="14">Downstream function D-state</text>
+  <text x="630" y="18" text-anchor="middle" class="txt" font-weight="700" font-size="14">Permitted link state</text>
+  <g font-size="13" text-anchor="middle">
+    <rect x="40" y="35" width="190" height="50" rx="8" class="tl" stroke-width="2"/><text x="135" y="57" class="txt" font-weight="700">D0</text><text x="135" y="75" class="txt-muted" font-size="10.5">PowerState 00b</text>
+    <rect x="40" y="110" width="190" height="30" rx="6" class="dll" stroke-width="1.5"/><text x="135" y="130" class="txt">D1 <tspan class="txt-muted" font-size="10.5">(01b, optional)</tspan></text>
+    <rect x="40" y="150" width="190" height="30" rx="6" class="dll" stroke-width="1.5"/><text x="135" y="170" class="txt">D2 <tspan class="txt-muted" font-size="10.5">(10b, optional)</tspan></text>
+    <rect x="40" y="190" width="190" height="30" rx="6" class="dll" stroke-width="1.5"/><text x="135" y="210" class="txt">D3hot <tspan class="txt-muted" font-size="10.5">(11b)</tspan></text>
+    <rect x="40" y="265" width="190" height="45" rx="8" class="phy" stroke-width="2"/><text x="135" y="285" class="txt" font-weight="700">D3cold</text><text x="135" y="301" class="txt-muted" font-size="10.5">main power removed</text>
+
+    <rect x="520" y="30" width="220" height="32" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="630" y="51" class="txt">L0 (incl. L0p, Flit only)</text>
+    <rect x="520" y="72" width="220" height="32" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="630" y="93" class="txt">L0s (Non-Flit only)</text>
+    <rect x="520" y="114" width="220" height="32" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="630" y="135" class="txt">L1 (L1.0 / L1.1 / L1.2)</text>
+    <rect x="520" y="156" width="220" height="32" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="630" y="177" class="txt">L2/L3 Ready</text>
+    <rect x="520" y="245" width="220" height="32" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="630" y="266" class="txt">L2 (Vaux present)</text>
+    <rect x="520" y="287" width="220" height="32" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="630" y="308" class="txt">L3 (no Vaux)</text>
+  </g>
+  <g fill="none" stroke-width="2.2" class="s-tl">
+    <path d="M230,52 C380,52 380,46 520,46"/><path d="M230,58 C380,58 380,88 520,88"/><path d="M230,64 C380,64 380,130 520,130"/><path d="M230,70 C380,70 380,172 520,172"/>
+  </g>
+  <g fill="none" stroke-width="2.2" class="s-dll">
+    <path d="M230,125 H252 V205 H230"/><path d="M230,165 H252"/>
+    <path d="M252,160 C400,160 400,136 520,136"/><path d="M252,166 C400,166 400,178 520,178"/>
+  </g>
+  <g fill="none" stroke-width="2.2" class="s-phy">
+    <path d="M230,282 C380,282 380,261 520,261"/><path d="M230,294 C380,294 380,303 520,303"/>
+  </g>
+  <g font-size="11" text-anchor="middle">
+    <text x="375" y="36" class="txt-muted">ASPM (hardware) or active</text>
+    <text x="400" y="200" class="txt-muted">PCI-PM: software wrote PMCSR</text>
+    <text x="380" y="330" class="txt-muted">L2 vs L3 differs only by Vaux</text>
+  </g>
+</svg>
+</div>
+<figcaption><span class="zh">圖 8-1　依 §5.3.2 Table 5-2：D0 時 Link 可在 L0、L0s、L1 或 L2/L3 Ready；D1/D2/D3hot 時只能在 L1 或 L2/L3 Ready；D3cold 時為 L2（有 Vaux）或 L3。</span><span class="en">Figure 8-1. Per §5.3.2 Table 5-2: in D0 the link may be in L0, L0s, L1 or L2/L3 Ready; in D1/D2/D3hot only L1 or L2/L3 Ready; in D3cold it is L2 (with Vaux) or L3.</span></figcaption>
+</figure>
+<p class="zh">三個重要推論：(1) <b>D0 也可以在 L1</b>——這就是 ASPM；(2) 把 Function 設成 D1/D2/D3hot，裝置的 Upstream Port <b>必須</b>主動把 Link 帶進 L1（§5.3.2）；多功能裝置則要等<b>所有</b> Function 都離開 D0 才行；(3) 進入 L2/L3 Ready <b>不是</b> D-state 變化造成的，而是另一個交握（第 5 節）。SR-IOV 裝置的 Link 電源只看 <span class="g">PF</span>，<span class="g">VF</span> 的 D-state 不影響 Link（§5.3.2）。</p>
+<p class="en">Three key consequences: (1) <b>a D0 function's link can be in L1</b>—that is ASPM; (2) when a function is set to D1/D2/D3hot, the device's upstream port <b>must</b> take the link to L1 on its own (§5.3.2); a multi-function device waits until <b>all</b> its functions have left D0; (3) entering L2/L3 Ready is <b>not</b> caused by a D-state change but by a separate handshake (section 5). For SR-IOV devices only the <span class="g">PF</span>s control link power; <span class="g">VF</span> D-states do not affect the link (§5.3.2).</p>
+
+<h2 id="aspm"><span class="zh">2. ASPM：D0 時由硬體自主省電</span><span class="en">2. ASPM: hardware-autonomous savings in D0</span></h2>
+<p class="zh"><span class="g">ASPM</span>（Active State Power Management）讓<b>仍在 D0 的元件</b>在 Link 閒置一段時間後自動進入低功耗狀態，一有流量就自動回到 L0，<b>軟體只負責啟用</b>（§5.4.1）。它有三種狀態：</p>
+<p class="en"><span class="g">ASPM</span> (Active State Power Management) lets <b>components that are still in D0</b> put an idle link into a low-power state automatically and return to L0 as soon as traffic appears. <b>Software only enables it</b> (§5.4.1). It has three states:</p>
+<ul class="zh">
+  <li><b>L0s</b>：最快的待機，每個發送端各自決定讓自己的 Tx 進入 L0s（建議閒置不超過 7 μs 就進入），有 TLP 或 DLLP 要送時用 FTS 快速恢復。<b>Flit Mode 不支援 L0s，Retimer 也不支援</b>（§5.4.1.1 Implementation Note）。軟體不得只在一端啟用 L0s，除非兩端都支援。</li>
+  <li><b>L0p</b>：Flit Mode 下「取代」L0s 的機制。它其實是 L0 的子狀態：關掉部分 Lane 降寬度，但 Link 仍可傳輸；由 Link Control 的 Hardware Autonomous Width Disable 位元與 Device Control 3 的欄位控制（§5.4.1.2、§4.2.6.7）。</li>
+  <li><b>ASPM L1</b>：省更多電、喚醒較慢。由<b>下游元件</b>發起協商，上游元件可以接受或拒絕（第 3 節細談）。</li>
+</ul>
+<ul class="en">
+  <li><b>L0s</b>: the quickest standby. Each transmitter independently puts its own Tx into L0s (recommended within 7 μs of idle) and recovers quickly with FTS when it has a TLP or DLLP to send. <b>Flit Mode does not support L0s, and neither do retimers</b> (§5.4.1.1 Implementation Note). Software must not enable L0s on a link unless both ends support it.</li>
+  <li><b>L0p</b>: what "replaces" L0s in Flit Mode. It is really an L0 sub-state: some lanes are turned off to reduce width while the link keeps carrying traffic. It is controlled by the Hardware Autonomous Width Disable bit in Link Control and fields in Device Control 3 (§5.4.1.2, §4.2.6.7).</li>
+  <li><b>ASPM L1</b>: saves more and wakes more slowly. The <b>downstream component</b> starts the negotiation and the upstream component may accept or reject it (more in section 3).</li>
+</ul>
+
+<h3><span class="zh">設定 ASPM 用到的欄位</span><span class="en">Registers involved in ASPM</span></h3>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">暫存器（PCIe Capability）</span><span class="en">Register (PCIe Capability)</span></th><th><span class="zh">欄位</span><span class="en">Field</span></th><th><span class="zh">意義</span><span class="en">Meaning</span></th></tr>
+<tr><td>Link Capabilities (§7.5.3.6)</td><td><code>ASPM Support</code> [11:10]</td><td><span class="zh">00b 無、01b L0s、10b L1、11b L0s+L1（Table 5-3）</span><span class="en">00b none, 01b L0s, 10b L1, 11b L0s+L1 (Table 5-3)</span></td></tr>
+<tr><td>Link Capabilities</td><td><code>L0s Exit Latency</code> [14:12]、<code>L1 Exit Latency</code> [17:15]</td><td><span class="zh">此 Port 的接收端從 L0s/L1 回到 L0 需要的時間（Table 5-6、5-7）</span><span class="en">Time this port's receiver needs to get from L0s/L1 back to L0 (Tables 5-6, 5-7)</span></td></tr>
+<tr><td>Device Capabilities (§7.5.3.3)</td><td><code>Endpoint L0s Acceptable Latency</code> [8:6]、<code>Endpoint L1 Acceptable Latency</code> [11:9]</td><td><span class="zh">Endpoint 能忍受的額外延遲（Table 5-8、5-9）</span><span class="en">Extra latency the endpoint can absorb (Tables 5-8, 5-9)</span></td></tr>
+<tr><td>Link Control (§7.5.3.7)</td><td><code>ASPM Control</code> [1:0]</td><td><span class="zh">00b 停用、01b 允許 L0s、10b 允許 L1、11b 兩者（Table 5-10）</span><span class="en">00b disabled, 01b L0s, 10b L1, 11b both (Table 5-10)</span></td></tr>
+<tr><td>Link Control</td><td><code>Common Clock Configuration</code> [6]</td><td><span class="zh">兩端是否共用參考時脈；影響回報的 exit latency</span><span class="en">Whether both ends share a reference clock; changes the reported exit latencies</span></td></tr>
+</table></div>
+<p class="zh">L1 Exit Latency 的編碼從 <code>000b</code>（小於 1 μs）到 <code>111b</code>（大於 64 μs），每一級加倍。軟體的工作是：沿著 Root 到 Endpoint 的路徑算出最壞的 exit latency，跟 Endpoint 的 Acceptable Latency 比較，再決定要不要打開（§5.4.1.4.1）。啟用 ASPM L1 時要<b>先開上游元件、再開下游元件</b>，停用則相反（§5.4.1.3）。</p>
+<p class="en">L1 Exit Latency is encoded from <code>000b</code> (less than 1 μs) to <code>111b</code> (more than 64 μs), doubling at each step. Software's job: compute the worst-case exit latency along the path from the root to the endpoint, compare it with the endpoint's acceptable latency, then decide whether to enable ASPM (§5.4.1.4.1). ASPM L1 must be <b>enabled on the upstream component before the downstream one</b>, and disabled in the reverse order (§5.4.1.3).</p>
+
+<h3><span class="zh">多層 Switch 時，L1 喚醒延遲怎麼算？</span><span class="en">Computing L1 exit latency through switches</span></h3>
+<p class="zh">如果每經過一個 Switch 都要等下游 Link 完全醒來才喚醒上游 Link，延遲會一路累加。所以規格要求 Switch 在任一 Downstream Port 開始退出 L1 之後 <b>1 μs 內</b>就開始喚醒它的 Upstream Port（§5.4.1.3.2）。下圖是規格 Figure 5-8 的例子：</p>
+<p class="en">If each switch waited for its downstream link to fully wake before waking its upstream link, latency would add up hop by hop. So the spec requires a switch to start L1 exit on its upstream port <b>within 1 μs</b> of L1 exit starting on any downstream port (§5.4.1.3.2). The figure redraws the spec's Figure 5-8 example:</p>
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 300" role="img" aria-label="L1 exit latency through two switches">
+  <g font-size="13" text-anchor="middle">
+    <rect x="20" y="20" width="130" height="50" rx="8" class="acc" stroke-width="2"/><text x="85" y="50" class="txt" font-weight="700">Root Complex</text>
+    <rect x="225" y="20" width="130" height="50" rx="8" class="sw" stroke-width="2"/><text x="290" y="50" class="txt" font-weight="700">Switch A</text>
+    <rect x="430" y="20" width="130" height="50" rx="8" class="sw" stroke-width="2"/><text x="495" y="50" class="txt" font-weight="700">Switch B</text>
+    <rect x="635" y="20" width="125" height="50" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/><text x="697" y="50" class="txt" font-weight="700">Endpoint C</text>
+  </g>
+  <g class="s-phy" stroke-width="5"><line x1="150" y1="45" x2="225" y2="45"/><line x1="355" y1="45" x2="430" y2="45"/><line x1="560" y1="45" x2="635" y2="45"/></g>
+  <g font-size="11" text-anchor="middle" class="txt-muted">
+    <text x="187" y="88">Link 1</text><text x="392" y="88">Link 2</text><text x="597" y="88">Link 3</text>
+  </g>
+  <g font-size="11.5" font-weight="700" class="txt">
+    <text x="155" y="36">32</text><text x="206" y="36">8</text><text x="360" y="36">8</text><text x="408" y="36">32</text><text x="565" y="36">32</text><text x="622" y="36">8</text>
+  </g>
+  <text x="390" y="108" text-anchor="middle" class="txt-muted" font-size="11">numbers = each port's L1 exit latency (μs) · Endpoint C starts L1 exit at time T</text>
+  <!-- timeline: x = 150 + t*16 -->
+  <g font-size="12">
+    <text x="20" y="147" class="txt">Link 3</text>
+    <rect x="150" y="132" width="512" height="22" rx="4" class="phy" stroke-width="1.5"/><text x="670" y="148" class="txt">T → T+32</text>
+    <text x="20" y="187" class="txt">Link 2</text>
+    <rect x="166" y="172" width="512" height="22" rx="4" class="phy" stroke-width="1.5"/><text x="686" y="188" class="txt">T+1 → T+33</text>
+    <text x="20" y="227" class="txt">Link 1</text>
+    <rect x="182" y="212" width="512" height="22" rx="4" class="phy" stroke-width="1.5"/><text x="702" y="228" class="txt" font-weight="700">T+2 → T+34</text>
+  </g>
+  <line x1="150" y1="250" x2="710" y2="250" class="s-muted" stroke-width="1.5"/>
+  <g font-size="10.5" text-anchor="middle" class="txt-muted">
+    <line x1="150" y1="246" x2="150" y2="254" class="s-muted"/><text x="150" y="268">0</text>
+    <line x1="278" y1="246" x2="278" y2="254" class="s-muted"/><text x="278" y="268">8</text>
+    <line x1="406" y1="246" x2="406" y2="254" class="s-muted"/><text x="406" y="268">16</text>
+    <line x1="534" y1="246" x2="534" y2="254" class="s-muted"/><text x="534" y="268">24</text>
+    <line x1="662" y1="246" x2="662" y2="254" class="s-muted"/><text x="662" y="268">32 μs</text>
+  </g>
+  <text x="390" y="292" text-anchor="middle" class="txt" font-size="12">each link takes max(its two ports' latency); each switch hop adds ≤ 1 μs → 34 μs total</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 8-2　一條 Link 的喚醒時間取兩端 Port 中較大者；Switch 在 1 μs 內接力喚醒上游，所以 Endpoint C 的封包最多等 34 μs（規格 §5.4.1.3.2 的例子）。</span><span class="en">Figure 8-2. A link wakes in the larger of its two ports' latencies; switches relay the wake upstream within 1 μs, so Endpoint C's packet waits up to 34 μs (the example in §5.4.1.3.2).</span></figcaption>
+</figure>
+
+<h2 id="l1-entry"><span class="zh">3. 進入 L1：DLLP 交握</span><span class="en">3. Entering L1: the DLLP handshake</span></h2>
+<p class="zh">L1 有兩種入口，但都是<b>下游元件</b>（離 Root 遠的那端，例如 Endpoint）先開口，交握都在 L0 中完成，結束時兩個方向都進入 Electrical Idle：</p>
+<p class="en">L1 has two entrances, but in both the <b>downstream component</b> (the end farther from the root, e.g. an endpoint) speaks first; the negotiation happens in L0 and ends with both directions in Electrical Idle:</p>
+<div class="table-wrap"><table>
+<tr><th></th><th><span class="zh">軟體主導（PCI-PM L1）</span><span class="en">Software-directed (PCI-PM L1)</span></th><th>ASPM L1</th></tr>
+<tr><td><span class="zh">觸發</span><span class="en">Trigger</span></td><td><span class="zh">軟體寫 PMCSR 把 Function 設為 D1/D2/D3hot</span><span class="en">Software writes PMCSR to put the function in D1/D2/D3hot</span></td><td><span class="zh">下游元件自行判斷閒置（政策由實作決定）</span><span class="en">The downstream component decides it is idle (policy is implementation-specific)</span></td></tr>
+<tr><td><span class="zh">請求 DLLP</span><span class="en">Request DLLP</span></td><td><code>PM_Enter_L1</code> (0010 0000b)</td><td><code>PM_Active_State_Request_L1</code> (0010 0011b)</td></tr>
+<tr><td><span class="zh">接受</span><span class="en">Accept</span></td><td><code>PM_Request_Ack</code> (0010 0100b)</td><td><code>PM_Request_Ack</code></td></tr>
+<tr><td><span class="zh">可被拒絕？</span><span class="en">Can be rejected?</span></td><td><span class="zh">否：上游元件等自己的 TLP 都被 ACK 後，<b>不論是否還有未完成的 Request</b>都必須回 PM_Request_Ack</span><span class="en">No: once its own TLPs are acknowledged, the upstream component must send PM_Request_Ack <b>regardless of outstanding requests</b></span></td><td><span class="zh">可以：用 <code>PM_Active_State_Nak</code> <b>TLP Message</b> 拒絕</span><span class="en">Yes: with the <code>PM_Active_State_Nak</code> <b>TLP Message</b></span></td></tr>
+</table></div>
+<p class="zh">DLLP 編碼取自 §3.5 Table 3-1 / Figure 3-12。請注意兩個小細節：(a) 拒絕訊息 PM_Active_State_Nak 是 <b>TLP</b>（Message Code 0001 0100b，Local 路由），不是 DLLP；(b) 在 Non-Flit Mode 下，請求 DLLP 要「重複送」，兩次之間的空檔不超過 8（8b/10b）或 32（128b/130b）個 Symbol time，直到收到回應（§5.3.2.1）。</p>
+<p class="en">The DLLP encodings come from §3.5 Table 3-1 / Figure 3-12. Two details: (a) the rejection, PM_Active_State_Nak, is a <b>TLP</b> (Message Code 0001 0100b, local routing), not a DLLP; (b) in Non-Flit Mode the request DLLP is sent repeatedly, with no more than 8 (8b/10b) or 32 (128b/130b) Symbol times of idle in between, until a response arrives (§5.3.2.1).</p>
+<p class="zh">用下面的模型逐步觀察 §5.3.2.1 的 10 個步驟（Figure 5-2），再切換到 ASPM 版本比較。注意每一步<b>哪一層停止</b>：先是 Transaction Layer 停止排程新 TLP，接著 Data Link Layer 停止送 DLLP，最後 Physical Layer 進入 Electrical Idle。</p>
+<p class="en">Use the model below to step through the ten steps of §5.3.2.1 (Figure 5-2), then switch to the ASPM variants to compare. Watch <b>which layer stops</b> at each step: first the Transaction Layer stops scheduling new TLPs, then the Data Link Layer stops sending DLLPs, finally the Physical Layer goes to Electrical Idle.</p>
+
+<div class="widget" id="l1w">
+  <div class="w-head">🔌 <span class="zh">L1 進入交握逐步模型</span><span class="en">L1 entry handshake, step by step</span><span class="hint" id="l1-step"></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <select id="l1-var" aria-label="variant">
+        <option value="pm">PCI-PM (D3hot)</option>
+        <option value="aspm">ASPM L1 — accepted</option>
+        <option value="nak">ASPM L1 — rejected</option>
+      </select>
+      <button class="btn" id="l1-prev">◀ <span class="zh">上一步</span><span class="en">Prev</span></button>
+      <button class="btn primary" id="l1-next"><span class="zh">下一步</span><span class="en">Next</span> ▶</button>
+      <button class="btn" id="l1-reset">↺</button>
+    </div>
+    <svg viewBox="0 0 760 250" id="l1-svg" role="img" aria-label="Upstream and downstream component layers and link directions">
+      <text x="380" y="20" text-anchor="middle" class="txt" font-weight="700" font-size="14" id="l1-state">Link: L0</text>
+      <text x="95" y="34" text-anchor="middle" class="txt" font-size="12" font-weight="700">Root Port</text>
+      <text x="665" y="34" text-anchor="middle" class="txt" font-size="12" font-weight="700">Endpoint</text>
+      <rect x="20" y="40" width="150" height="170" rx="10" class="acc" stroke-width="2"/>
+      <rect x="590" y="40" width="150" height="170" rx="10" class="fill-soft stroke-line" stroke-width="1.5"/>
+      <g font-size="12" text-anchor="middle">
+        <rect id="l1-usT" x="35" y="52" width="120" height="40" rx="6" stroke-width="1.5"/><text x="95" y="77" class="txt">Transaction</text>
+        <rect id="l1-usD" x="35" y="104" width="120" height="40" rx="6" stroke-width="1.5"/><text x="95" y="129" class="txt">Data Link</text>
+        <rect id="l1-usP" x="35" y="156" width="120" height="40" rx="6" stroke-width="1.5"/><text x="95" y="181" class="txt">Physical</text>
+        <rect id="l1-dsT" x="605" y="52" width="120" height="40" rx="6" stroke-width="1.5"/><text x="665" y="77" class="txt">Transaction</text>
+        <rect id="l1-dsD" x="605" y="104" width="120" height="40" rx="6" stroke-width="1.5"/><text x="665" y="129" class="txt">Data Link</text>
+        <rect id="l1-dsP" x="605" y="156" width="120" height="40" rx="6" stroke-width="1.5"/><text x="665" y="181" class="txt">Physical</text>
+      </g>
+      <line id="l1-dn" x1="172" y1="110" x2="588" y2="110" stroke-width="4"/>
+      <line id="l1-up" x1="172" y1="150" x2="588" y2="150" stroke-width="4"/>
+      <text x="380" y="100" text-anchor="middle" class="txt-muted" font-size="11" id="l1-dnlab">→ downstream direction (RP Tx)</text>
+      <text x="380" y="172" text-anchor="middle" class="txt-muted" font-size="11" id="l1-uplab">← upstream direction (EP Tx)</text>
+      <g id="l1-pkt" style="opacity:0">
+        <rect id="l1-pktr" x="-60" y="-12" width="120" height="24" rx="12" class="c-dll"/>
+        <text id="l1-pktt" x="0" y="4" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700"></text>
+      </g>
+      <text x="380" y="238" text-anchor="middle" class="txt-muted" font-size="11" id="l1-dstate">Endpoint function: D0</text>
+    </svg>
+    <div class="l1-grid">
+      <div>
+        <div class="l1-stat" id="l1-stat"></div>
+        <div id="l1-text" style="min-height:110px"></div>
+      </div>
+      <div class="w-log" id="l1-log" style="max-height:none"></div>
+    </div>
+  </div>
+</div>
+
+<p class="zh">兩個值得記住的規則：交握期間下游元件<b>仍然要接收</b>上游送來的 TLP，並繼續回 ACK 與 Flow Control 更新 DLLP；任何因此必須回覆的 TLP 先存起來，<b>等進入 L1 之後再立刻喚醒 Link</b> 送出（§5.3.2.1 步驟 5）。進入 L1 後，Flow Control 更新計時器凍結，但 Completion Timeout 計時器<b>繼續計時</b>（§5.4.1.3.1 Notes）。</p>
+<p class="en">Two rules worth remembering: during the handshake the downstream component <b>must still accept</b> TLPs from upstream and keep returning ACK and flow-control update DLLPs; any TLP it must send in response is stored and the link is <b>woken again right after L1 is reached</b> to send it (§5.3.2.1 step 5). Once in L1, flow-control update timers freeze, but the Completion Timeout timer <b>keeps counting</b> (§5.4.1.3.1 Notes).</p>
+<p class="zh"><b>退出 L1</b>：任何一端需要送 TLP 時都可以發起，Physical Layer 離開 Electrical Idle，經過 LTSSM 的 <b>Recovery</b> 回到 L0（§5.3.2.2、§4.2.7.7）。上游元件即使還沒有足夠的 Credit 也必須發起退出。退出後建議下游元件在 1 μs 內送出所有 Flow Control 更新。</p>
+<p class="en"><b>Leaving L1</b>: either end may start it when it needs to send a TLP. The Physical Layer leaves Electrical Idle and goes through LTSSM <b>Recovery</b> back to L0 (§5.3.2.2, §4.2.7.7). The upstream component must start the exit even if it lacks the credits for the pending TLP. After exit, the downstream component is recommended to send flow-control updates for all VCs within 1 μs.</p>
+
+<h2 id="l1ss"><span class="zh">4. L1 PM Substates：L1.1 與 L1.2</span><span class="en">4. L1 PM Substates: L1.1 and L1.2</span></h2>
+<p class="zh">一般的 L1（現在稱為 <b>L1.0</b>）期間，參考時脈與主電源都還在，接收端要能偵測對方離開 Electrical Idle。筆電、手機這類裝置想省更多，所以 §5.5 定義了兩個更深的子狀態，<b>只靠一條側頻訊號 CLKREQ# 進出，不再交換任何 DLLP</b>：</p>
+<p class="en">In plain L1 (now called <b>L1.0</b>) the reference clock and main power are still on, and receivers must be able to detect the other side leaving Electrical Idle. Laptops and handhelds want more, so §5.5 defines two deeper substates that are <b>entered and exited purely through a sideband signal, CLKREQ#, with no DLLPs exchanged</b>:</p>
+<ul class="zh">
+  <li><b>L1.1</b>：參考時脈可以關掉，不必偵測 Electrical Idle exit，但兩端仍<b>維持共模電壓</b>（common mode）。</li>
+  <li><b>L1.2</b>：連共模電壓都不必維持，PHY 甚至可以斷電。回來時要先重新上電、重建共模電壓，所以最慢。</li>
+</ul>
+<ul class="en">
+  <li><b>L1.1</b>: the reference clock may be stopped and Electrical Idle exit detection is not required, but both ends still <b>maintain common-mode voltage</b>.</li>
+  <li><b>L1.2</b>: common mode need not be maintained and the PHY may even lose power. Coming back requires powering up and re-establishing common mode, so it is the slowest.</li>
+</ul>
+<p class="zh">CLKREQ# 是雙向 open-drain 訊號，兩端各有一個、彼此相連；<b>任一端拉低（assert）就代表「我需要時脈」</b>。當兩端都放開（deassert）時，Link 從 L1.0 進入 L1.1 或 L1.2。選哪一個由 L1 PM Substates Extended Capability（ID <code>001Eh</code>，§7.8.3）的四個啟用位元決定：</p>
+<p class="en">CLKREQ# is a bidirectional open-drain signal; each end has one and they are wired together. <b>Either end asserting it (driving low) means "I need the clock"</b>. When both ends release (deassert) it, the link moves from L1.0 to L1.1 or L1.2. Which one depends on the four enable bits in the L1 PM Substates Extended Capability (ID <code>001Eh</code>, §7.8.3):</p>
+<ul class="zh">
+  <li><b>PCI-PM L1.2 Enable</b> 已設定且處於 PCI-PM L1.0：CLKREQ# 放開就進 L1.2；只有 PCI-PM L1.1 Enable 時進 L1.1。</li>
+  <li><b>ASPM L1.2 Enable</b> 已設定且處於 ASPM L1.0：除了 CLKREQ# 放開，還要求這個 Port 最近送出或收到的 LTR 值（snoop 與 no-snoop 皆然）<b>≥ LTR_L1.2_THRESHOLD</b>，或者沒有延遲需求；不滿足時，若 ASPM L1.1 Enable 有設就退而進 L1.1（§5.5.1）。</li>
+</ul>
+<ul class="en">
+  <li>With <b>PCI-PM L1.2 Enable</b> set and the link in PCI-PM L1.0: CLKREQ# deasserted → L1.2. With only PCI-PM L1.1 Enable → L1.1.</li>
+  <li>With <b>ASPM L1.2 Enable</b> set and the link in ASPM L1.0: besides CLKREQ# being deasserted, the LTR values most recently sent or received by this port (snoop and no-snoop) must be <b>≥ LTR_L1.2_THRESHOLD</b>, or there must be no latency requirement. If not, the link goes to L1.1 instead when ASPM L1.1 Enable is set (§5.5.1).</li>
+</ul>
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 320" role="img" aria-label="L1 PM substates state diagram">
+  <defs>
+    <marker id="m8a" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" class="c-acc"/></marker>
+  </defs>
+  <g font-size="13" text-anchor="middle">
+    <rect x="20" y="125" width="90" height="50" rx="25" class="tl" stroke-width="2"/><text x="65" y="155" class="txt" font-weight="700">L0</text>
+    <rect x="200" y="125" width="120" height="50" rx="25" class="dll" stroke-width="2"/><text x="260" y="148" class="txt" font-weight="700">L1.0</text><text x="260" y="165" class="txt-muted" font-size="10">refclk on · EI-exit detect</text>
+    <rect x="420" y="20" width="150" height="52" rx="26" class="dll" stroke-width="2"/><text x="495" y="42" class="txt" font-weight="700">L1.1</text><text x="495" y="60" class="txt-muted" font-size="10">refclk off · common mode kept</text>
+    <rect x="390" y="235" width="130" height="50" rx="25" class="phy" stroke-width="2"/><text x="455" y="258" class="txt" font-weight="700">L1.2.Entry</text><text x="455" y="275" class="txt-muted" font-size="10">refclk turning off</text>
+    <rect x="610" y="235" width="150" height="50" rx="25" class="phy" stroke-width="2"/><text x="685" y="258" class="txt" font-weight="700">L1.2.Idle</text><text x="685" y="275" class="txt-muted" font-size="10">PHY may be unpowered</text>
+    <rect x="610" y="125" width="150" height="50" rx="25" class="phy" stroke-width="2"/><text x="685" y="148" class="txt" font-weight="700">L1.2.Exit</text><text x="685" y="165" class="txt-muted" font-size="10">power up PHY</text>
+  </g>
+  <g fill="none" stroke-width="1.8" class="s-acc" marker-end="url(#m8a)">
+    <path d="M110,140 H196"/>
+    <path d="M200,162 H114"/>
+    <path d="M290,125 C300,70 360,50 416,46"/>
+    <path d="M420,64 C380,80 330,100 300,122"/>
+    <path d="M290,175 C310,250 340,260 386,260"/>
+    <path d="M520,260 H606"/>
+    <path d="M685,235 V179"/>
+    <path d="M610,150 H324"/>
+  </g>
+  <g font-size="10.5" class="txt">
+    <text x="153" y="133" text-anchor="middle">L1 entry</text>
+    <text x="157" y="181" text-anchor="middle">Recovery</text>
+    <text x="300" y="60" text-anchor="end">CLKREQ# deasserted</text>
+    <text x="300" y="73" text-anchor="end" class="txt-muted">(L1.2 conditions not met)</text>
+    <text x="400" y="108" class="txt-muted">CLKREQ# asserted</text>
+    <text x="250" y="226" text-anchor="end">CLKREQ# deasserted</text>
+    <text x="250" y="239" text-anchor="end" class="txt-muted">(L1.2 enabled; ASPM: LTR ≥ threshold)</text>
+    <text x="563" y="252" text-anchor="middle">T_POWER_OFF</text>
+    <text x="563" y="300" text-anchor="middle" class="txt-muted">(≤ 2 μs)</text>
+    <text x="692" y="212">CLKREQ# asserted</text>
+    <text x="692" y="225" class="txt-muted">(after ≥ T_L1.2 = 4 μs)</text>
+    <text x="470" y="143" text-anchor="middle">wait T_POWER_ON (0–3100 μs)</text>
+  </g>
+</svg>
+</div>
+<figcaption><span class="zh">圖 8-3　L1 PM Substates（依 §5.5、Figure 5-9/5-14 簡化）。L1.1/L1.2 的進出完全由 CLKREQ# 控制；L1.2.Entry 期間若 CLKREQ# 被拉低則直接回 L1.0（圖中省略）。</span><span class="en">Figure 8-3. L1 PM Substates (simplified from §5.5, Figures 5-9/5-14). Entry and exit of L1.1/L1.2 are driven solely by CLKREQ#; if CLKREQ# is asserted during L1.2.Entry the link returns straight to L1.0 (not drawn).</span></figcaption>
+</figure>
+<p class="zh">L1.2 的時間參數（Table 5-11）：<b>T<sub>POWER_OFF</sub></b> 最多 2 μs（CLKREQ# 放開到進入 L1.2.Idle）；<b>T<sub>L1.2</sub></b> 至少 4 μs（進入後至少待這麼久才能再拉 CLKREQ#）；<b>T<sub>POWER_ON</sub></b> 由軟體寫入 L1 PM Substates Control 2，範圍 0–3100 μs（Scale 為 2/10/100 μs × 5-bit Value）；<b>T<sub>COMMONMODE</sub></b> 0–255 μs，下游 Port 要持續送 TS1 直到共模電壓重建。軟體必須在啟用 L1.2 之前先寫好 T<sub>POWER_ON</sub>、Common_Mode_Restore_Time 與 LTR_L1.2_THRESHOLD（兩端相同），而且啟用位元要<b>先設 Downstream Port、再設 Upstream Port</b>（§5.5.4）。支援 ASPM L1.2 的 Port 也必須支援 LTR（§5.5）。</p>
+<p class="en">L1.2 timing (Table 5-11): <b>T<sub>POWER_OFF</sub></b> at most 2 μs (CLKREQ# deassertion to L1.2.Idle); <b>T<sub>L1.2</sub></b> at least 4 μs (minimum stay before CLKREQ# may be asserted again); <b>T<sub>POWER_ON</sub></b> programmed by software in L1 PM Substates Control 2, range 0–3100 μs (a scale of 2/10/100 μs times a 5-bit value); <b>T<sub>COMMONMODE</sub></b> 0–255 μs, during which the downstream port keeps sending TS1s until common mode is restored. Software must program T<sub>POWER_ON</sub>, Common_Mode_Restore_Time and LTR_L1.2_THRESHOLD (identical on both ends) before enabling L1.2, and must set enable bits on the <b>Downstream Port first, then the Upstream Port</b> (§5.5.4). Ports that support ASPM L1.2 must also support LTR (§5.5).</p>
+
+<h2 id="sleep"><span class="zh">5. 系統睡眠與喚醒：L2/L3 Ready、PME</span><span class="en">5. System sleep and wake: L2/L3 Ready and PME</span></h2>
+<p class="zh">D3hot 只會讓 Link 進入 L1。要真正切斷主電源（讓裝置進入 D3cold），平台必須先確保「沒有 PME 訊息還在路上」，再讓每條 Link 進入 L2/L3 Ready。§5.2 的範例流程如下：</p>
+<p class="en">D3hot only takes the link to L1. To actually remove main power (putting the device into D3cold), the platform must first make sure "no PME message is still in flight", then bring each link into L2/L3 Ready. The example sequence in §5.2:</p>
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 250" role="img" aria-label="Sleep and wake sequence timeline">
+  <text x="20" y="22" class="txt" font-weight="700" font-size="13">Going to sleep</text>
+  <g font-size="12" text-anchor="middle">
+    <rect x="20" y="40" width="110" height="34" class="tl" stroke-width="1.5"/><text x="75" y="62" class="txt">L0 (D0)</text>
+    <rect x="130" y="40" width="130" height="34" class="dll" stroke-width="1.5"/><text x="195" y="62" class="txt">L1 (D3hot)</text>
+    <rect x="260" y="40" width="110" height="34" class="tl" stroke-width="1.5"/><text x="315" y="62" class="txt">L0</text>
+    <rect x="370" y="40" width="160" height="34" class="sw" stroke-width="1.5"/><text x="450" y="62" class="txt">L2/L3 Ready</text>
+    <rect x="530" y="40" width="230" height="34" class="phy" stroke-width="1.5"/><text x="645" y="62" class="txt">L2 (Vaux) / L3 · D3cold</text>
+  </g>
+  <g font-size="12" font-weight="700" text-anchor="middle" class="txt">
+    <circle cx="130" cy="96" r="11" class="fill-panel s-acc" stroke-width="2"/><text x="130" y="100">1</text>
+    <circle cx="260" cy="96" r="11" class="fill-panel s-acc" stroke-width="2"/><text x="260" y="100">2</text>
+    <circle cx="315" cy="96" r="11" class="fill-panel s-acc" stroke-width="2"/><text x="315" y="100">3</text>
+    <circle cx="370" cy="96" r="11" class="fill-panel s-acc" stroke-width="2"/><text x="370" y="100">4</text>
+    <circle cx="530" cy="96" r="11" class="fill-panel s-acc" stroke-width="2"/><text x="530" y="100">5</text>
+  </g>
+  <text x="20" y="150" class="txt" font-weight="700" font-size="13">Waking up</text>
+  <g font-size="12" text-anchor="middle">
+    <rect x="20" y="168" width="170" height="34" class="phy" stroke-width="1.5"/><text x="105" y="190" class="txt">L2 (Vaux on)</text>
+    <rect x="190" y="168" width="200" height="34" class="fill-soft stroke-line" stroke-width="1.5"/><text x="290" y="190" class="txt">LDn: Detect → … → L0</text>
+    <rect x="390" y="168" width="370" height="34" class="tl" stroke-width="1.5"/><text x="575" y="190" class="txt">L0 · function D0uninitialized</text>
+  </g>
+  <g font-size="12" font-weight="700" text-anchor="middle" class="txt">
+    <circle cx="140" cy="224" r="11" class="fill-panel s-acc" stroke-width="2"/><text x="140" y="228">6</text>
+    <circle cx="190" cy="224" r="11" class="fill-panel s-acc" stroke-width="2"/><text x="190" y="228">7</text>
+    <circle cx="430" cy="224" r="11" class="fill-panel s-acc" stroke-width="2"/><text x="430" y="228">8</text>
+    <circle cx="560" cy="224" r="11" class="fill-panel s-acc" stroke-width="2"/><text x="560" y="228">9</text>
+  </g>
+</svg>
+</div>
+<figcaption><span class="zh">圖 8-4　睡眠（上）與喚醒（下）的 Link 狀態時間線；圓圈編號對應下方清單。</span><span class="en">Figure 8-4. Link-state timelines for going to sleep (top) and waking up (bottom); circled numbers match the list below.</span></figcaption>
+</figure>
+<ol class="zh">
+  <li>軟體把 Function 設為 D3hot → 裝置以 PM_Enter_L1 / PM_Request_Ack 把 Link 帶進 L1（第 3 節）。</li>
+  <li>平台準備斷電：Root Complex（或某個 Downstream Port）<b>廣播 PME_Turn_Off</b> Message（Message Code 0001 1001b，Broadcast from Root Complex 路由）。為了送它，Link 先回到 L0。</li>
+  <li>每個有 Upstream Port 的元件，不論 D-state 為何，都要回 <b>PME_TO_Ack</b>（0001 1011b，Gathered and routed to Root Complex）。Switch 要收齊所有 Downstream Port 的 PME_TO_Ack 才往上送一個「彙總」的 Ack（§5.3.3.2.1）。</li>
+  <li>送出 PME_TO_Ack 後，下游元件持續送 <b>PM_Enter_L23</b> DLLP，流程與 L1 進入類似（§5.3.2.3），完成後 Link 進入 L2/L3 Ready。Switch 要等所有 Downstream Port 都進入 L2/L3 Ready 才處理自己的上游 Link。</li>
+  <li>電源管理器看到所有相關 Link 都進入 L2/L3 Ready 後，至少再等 100 ns 才移除時脈與主電源；若有裝置不回應，建議用 1–10 ms 的逾時繼續（§5.3.3.2.1）。有 Vaux 就成為 L2，沒有就是 L3。</li>
+  <li>喚醒事件發生：已設定 <code>PME_En</code> 的 Function 用 <b>WAKE#</b>（側頻 open-drain 訊號）或 <b>Beacon</b>（頻內訊號）要求平台恢復供電（§5.3.3.2）。</li>
+  <li>平台恢復主電源與時脈並解除 Fundamental Reset，Link 從 LDn（Detect、Polling、Configuration）重新訓練回 L0。Function 處於 D0uninitialized，軟體要完整重新初始化。</li>
+  <li>裝置送出 <b>PM_PME</b> Message（0001 1000b，往 Root Complex 路由），其 Requester ID 告訴軟體是誰要求喚醒，並設定自己的 <code>PME_Status</code>。</li>
+  <li>PME 服務程式對該 Function 的 <code>PME_Status</code> 寫 1 清除（RW1C）。若 100 ms（+50%/−5%）內沒被清除，裝置會重送 PM_PME（§5.3.3.3.1）。</li>
+</ol>
+<ol class="en">
+  <li>Software sets the function to D3hot → the device takes the link to L1 with PM_Enter_L1 / PM_Request_Ack (section 3).</li>
+  <li>The platform prepares to cut power: the Root Complex (or a Downstream Port) <b>broadcasts PME_Turn_Off</b> (Message Code 0001 1001b, Broadcast from Root Complex routing). The link returns to L0 to carry it.</li>
+  <li>Every component with an upstream port, regardless of D-state, answers with <b>PME_TO_Ack</b> (0001 1011b, Gathered and routed to Root Complex). A switch waits for PME_TO_Ack on all its downstream ports before sending one "aggregate" ack upstream (§5.3.3.2.1).</li>
+  <li>After sending PME_TO_Ack, the downstream component sends <b>PM_Enter_L23</b> DLLPs repeatedly, in a process similar to L1 entry (§5.3.2.3); the link then reaches L2/L3 Ready. A switch handles its upstream link only after all its downstream ports are in L2/L3 Ready.</li>
+  <li>Once the power manager sees all relevant links in L2/L3 Ready, it waits at least 100 ns before removing clocks and main power; if a device never answers, a 1–10 ms timeout is recommended (§5.3.3.2.1). With Vaux the link is in L2, without it L3.</li>
+  <li>A wake event occurs: a function with <code>PME_En</code> set asks the platform to restore power using <b>WAKE#</b> (a sideband open-drain signal) or <b>Beacon</b> (in-band signalling) (§5.3.3.2).</li>
+  <li>The platform restores main power and clock and releases Fundamental Reset; the link retrains from LDn (Detect, Polling, Configuration) to L0. The function is in D0uninitialized and software must fully re-initialize it.</li>
+  <li>The device sends a <b>PM_PME</b> Message (0001 1000b, routed to the Root Complex); its Requester ID tells software who asked for the wake. It also sets its <code>PME_Status</code>.</li>
+  <li>The PME service routine clears that function's <code>PME_Status</code> by writing 1 (RW1C). If it is not cleared within 100 ms (+50%/−5%), the device re-sends PM_PME (§5.3.3.3.1).</li>
+</ol>
+<p class="zh">如果 Link 只在 L1（裝置在 D1–D3hot、主電源還在），就不需要 WAKE#/Beacon：裝置自己把 Link 喚醒回 L0，直接送 PM_PME。所有電源管理 Message 都必須用 TC0（§5.7、§2.2.8.2）。</p>
+<p class="en">If the link is only in L1 (device in D1–D3hot, main power still on), no WAKE#/Beacon is needed: the device wakes the link to L0 itself and sends PM_PME directly. All power management Messages must use TC0 (§5.7, §2.2.8.2).</p>
+
+<div class="box ok">
+  <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
+  <p class="zh">(1) <b>可以。</b>Function 在 D0 時，ASPM 允許 Link 自主進入 L1（甚至 L1.2），一有流量就自動醒來，軟體不參與。(2) <b>不會。</b>D3hot 只會讓裝置把 Link 帶進 L1。要到 L2，平台還得廣播 PME_Turn_Off、收到 PME_TO_Ack、完成 PM_Enter_L23 進入 L2/L3 Ready，並且真的移除主電源（此時 Function 變成 D3cold），而且要有 Vaux。</p>
+  <p class="en">(1) <b>Yes.</b> With the function in D0, ASPM lets the link enter L1 (even L1.2) on its own and wake automatically on traffic, without software. (2) <b>No.</b> D3hot only makes the device take the link to L1. Reaching L2 also needs the platform to broadcast PME_Turn_Off, get PME_TO_Ack, complete PM_Enter_L23 into L2/L3 Ready, and actually remove main power (the function is then D3cold), with Vaux present.</p>
+</div>
+
+<h2 id="ltr"><span class="zh">6. LTR 與 OBFF：讓平台知道裝置能等多久</span><span class="en">6. LTR and OBFF: telling the platform how long a device can wait</span></h2>
+<p class="zh">Link 省電只是一部分；CPU、記憶體控制器等「平台中央資源」也想睡。可是睡太深，裝置的 DMA 讀取可能等太久、內部 FIFO 溢位。<span class="g">LTR</span>（Latency Tolerance Reporting，§6.18）讓 Endpoint 用一個 <b>LTR Message</b>（Message Code 0001 0000b，Local 路由）告訴 Root Complex：「我的 Memory Read/Write 最多能等多久」。LTR <b>不會直接</b>控制 Link 電源；它影響的是平台的政策——唯一的直接連結是第 4 節的 ASPM L1.2 門檻。</p>
+<p class="en">Link power is only part of the story; central platform resources such as CPUs and memory controllers want to sleep too. But if they sleep too deeply, a device's DMA reads may wait too long and overflow internal FIFOs. <span class="g">LTR</span> (Latency Tolerance Reporting, §6.18) lets an endpoint send an <b>LTR Message</b> (Message Code 0001 0000b, local routing) telling the Root Complex "this is how long my memory reads/writes can wait". LTR does <b>not directly</b> control link power; it informs platform policy. Its one direct link-level use is the ASPM L1.2 threshold of section 4.</p>
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 150" role="img" aria-label="LTR latency field format">
+  <text x="390" y="18" text-anchor="middle" class="txt" font-weight="700" font-size="13">Snoop Latency / No-Snoop Latency field (16 bits each)</text>
+  <g font-size="11" text-anchor="middle" class="txt-muted">
+    <text x="85" y="40">15</text><text x="165" y="40">14:13</text><text x="280" y="40">12:10</text><text x="545" y="40">9:0</text>
+  </g>
+  <g font-size="12.5" text-anchor="middle">
+    <rect x="50" y="46" width="70" height="40" class="tl" stroke-width="1.5"/><text x="85" y="71" class="txt">Req</text>
+    <rect x="120" y="46" width="90" height="40" class="fill-soft stroke-line" stroke-width="1.5"/><text x="165" y="71" class="txt-muted">Rsvd</text>
+    <rect x="210" y="46" width="140" height="40" class="sw" stroke-width="1.5"/><text x="280" y="71" class="txt">LatencyScale</text>
+    <rect x="350" y="46" width="390" height="40" class="dll" stroke-width="1.5"/><text x="545" y="71" class="txt">LatencyValue</text>
+  </g>
+  <text x="390" y="112" text-anchor="middle" class="txt" font-size="12">latency = Value × 32^Scale ns · Scale 000=1 ns, 001=32 ns, 010=1,024 ns, 011=32,768 ns, 100=1,048,576 ns, 101=33,554,432 ns</text>
+  <text x="390" y="134" text-anchor="middle" class="txt-muted" font-size="11.5">Req = 0 → "no requirement" (fields ignored) · Value = 0 with Req = 1 → "best possible service" · scale 110/111 not permitted</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 8-5　LTR Message 中每個延遲欄位的格式（§6.18 Figure 6-15）。例如 Req=1、Scale=010b、Value=100 表示 100 × 1,024 ns ≈ 102 μs。</span><span class="en">Figure 8-5. Format of each latency field in an LTR Message (§6.18 Figure 6-15). E.g. Req=1, Scale=010b, Value=100 means 100 × 1,024 ns ≈ 102 μs.</span></figcaption>
+</figure>
+<ul class="zh">
+  <li>軟體必須在 Root Complex 與路徑上所有 Switch 都支援時，才可啟用 Endpoint 的 LTR；啟用順序由靠近 Root Port 的開始。</li>
+  <li>Function 被設到非 D0 前，若上一次 LTR 有設定 Requirement，必須先送一個 Requirement 全清除的 LTR。</li>
+  <li>Switch 把各 Downstream Port 收到的值取最小，減去自己造成的延遲，送出一個「彙總」的 LTR（§6.18）。</li>
+  <li>強烈建議每 500 μs 內不超過兩個 LTR Message。</li>
+</ul>
+<ul class="en">
+  <li>Software must enable LTR in an endpoint only if the Root Complex and all switches on the path support it, enabling from the Root Port side first.</li>
+  <li>Before a function goes to a non-D0 state, if its last LTR set any Requirement bit, it must send a new LTR with all Requirement bits clear.</li>
+  <li>A switch takes the minimum of the values received on its downstream ports, subtracts its own latency, and sends one "conglomerated" LTR upstream (§6.18).</li>
+  <li>It is strongly recommended to send no more than two LTR Messages in any 500 μs period.</li>
+</ul>
+<p class="zh"><b>OBFF</b>（Optimized Buffer Flush/Fill，§6.19）方向相反：由 Root Complex 告訴 Endpoint「現在是做 DMA 或發中斷的好時機」。三種狀態：<code>1111b</code> CPU Active、<code>0001b</code> OBFF（記憶體路徑可用）、<code>0000b</code> Idle。可以用 WAKE# 的脈衝樣式傳遞，沒有 WAKE# 的 Link 才改用 OBFF Message（只能往下游送）。它只是<b>提示</b>，裝置仍可在任何時候發動傳輸。</p>
+<p class="en"><b>OBFF</b> (Optimized Buffer Flush/Fill, §6.19) goes the other way: the Root Complex tells endpoints "now is a cheap time to do DMA or raise interrupts". Three indications: <code>1111b</code> CPU Active, <code>0001b</code> OBFF (memory path available), <code>0000b</code> Idle. They are signalled with WAKE# pulse patterns, or with an OBFF Message (downstream only) on links without WAKE#. It is only a <b>hint</b>; devices may still start traffic at any time.</p>
+
+<h2 id="explorer"><span class="zh">7. 互動：電源狀態探索器</span><span class="en">7. Interactive: power-state explorer</span></h2>
+<p class="zh">選擇下游 Function 的 D-state 與各項設定，<b>先猜</b>閒置時 Link 最深能到哪個狀態，再按「核對」。綠色＝閒置時硬體會自己進入；橘色＝要軟體或平台主動觸發；紫色＝只會短暫出現；刪除線＝不可能。把滑鼠移到狀態上可看原因。</p>
+<p class="en">Pick the downstream function's D-state and the settings, <b>guess</b> the deepest link state reachable while idle, then press "Check". Green = hardware enters it on its own when idle; orange = needs software or the platform to drive it; purple = only transient; struck through = impossible. Hover a state to see why.</p>
+
+<div class="widget" id="pse">
+  <div class="w-head">🔋 <span class="zh">電源狀態探索器</span><span class="en">Power-state explorer</span><span class="hint" id="pse-hint"></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <label><span class="zh">D-state</span><span class="en">D-state</span>
+        <select id="pse-d"><option>D0</option><option>D1</option><option>D2</option><option selected>D3hot</option><option>D3cold</option></select></label>
+      <label><span class="zh">模式</span><span class="en">Mode</span>
+        <select id="pse-mode"><option value="nf">Non-Flit</option><option value="f">Flit</option></select></label>
+      <label>ASPM Control
+        <select id="pse-aspm"><option value="0">00b</option><option value="1">01b L0s</option><option value="2">10b L1</option><option value="3" selected>11b L0s+L1</option></select></label>
+    </div>
+    <div class="w-controls">
+      <label><input type="checkbox" id="pse-l11" checked> L1.1 Enable</label>
+      <label><input type="checkbox" id="pse-l12" checked> L1.2 Enable</label>
+      <label><input type="checkbox" id="pse-ltr"> <span class="zh">LTR ≥ LTR_L1.2_THRESHOLD</span><span class="en">LTR ≥ LTR_L1.2_THRESHOLD</span></label>
+      <label><input type="checkbox" id="pse-vaux" checked> <span class="zh">平台提供 Vaux</span><span class="en">Platform provides Vaux</span></label>
+      <label><input type="checkbox" id="pse-pme" checked> PME_En</label>
+    </div>
+    <div class="w-controls">
+      <label><span class="zh">你的預測：閒置時最深的 Link 狀態</span><span class="en">Your guess: deepest idle link state</span>
+        <select id="pse-guess"><option>L0</option><option>L0s</option><option>L1.0</option><option>L1.1</option><option>L1.2</option><option>L2</option><option>L3</option></select></label>
+      <button class="btn primary" id="pse-check"><span class="zh">核對</span><span class="en">Check</span></button>
+    </div>
+    <div class="pse-res hidden" id="pse-res">
+      <div class="pse-cover"><span class="zh">先預測，再按「核對」</span><span class="en">Predict, then press "Check"</span></div>
+      <div class="pse-inner">
+        <div class="pse-verdict" id="pse-verdict"></div>
+        <div class="pse-chips" id="pse-chips"></div>
+        <div class="pse-legend" id="pse-legend"></div>
+        <div class="table-wrap"><table class="pse-tbl" id="pse-tbl"></table></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h2 id="pitfalls"><span class="zh">8. 常見誤解</span><span class="en">8. Common misconceptions</span></h2>
+<div class="box warn">
+<ul class="zh">
+  <li><b>「D3hot 就是斷電，Link 會進 L2」</b>：D3hot 仍有主電源，Link 進 L1。L2/L3 要等 PME_Turn_Off/PME_TO_Ack 交握與真正斷電（D3cold）。</li>
+  <li><b>「Function 在 D0，Link 一定在 L0」</b>：ASPM 讓 D0 的 Link 可以在 L0s、L1 甚至 L1.2。</li>
+  <li><b>「ASPM 是作業系統在切換狀態」</b>：軟體只設定 ASPM Control；何時進出由硬體自主決定。</li>
+  <li><b>「L1.1/L1.2 也是用 DLLP 協商」</b>：DLLP 交握只到 L1.0；L1.1/L1.2 完全由 CLKREQ# 側頻訊號控制。</li>
+  <li><b>「LTR 直接決定 Link 睡多深」</b>：LTR 是給平台中央資源的提示；它唯一的直接作用是 ASPM L1.2 門檻比較。</li>
+  <li><b>「PCIe 6.x 也能用 L0s」</b>：Flit Mode 不支援 L0s（也不支援有 Retimer 的 Link）；Flit Mode 改用 L0p。</li>
+  <li><b>「ASPM L1 請求一定會被接受」</b>：上游元件可用 PM_Active_State_Nak 拒絕；只有軟體主導的 PM_Enter_L1 沒有拒絕途徑。</li>
+</ul>
+<ul class="en">
+  <li><b>"D3hot means power is off, so the link goes to L2."</b> D3hot keeps main power; the link goes to L1. L2/L3 requires the PME_Turn_Off/PME_TO_Ack handshake and actual power removal (D3cold).</li>
+  <li><b>"A D0 function's link is always in L0."</b> ASPM lets a D0 link sit in L0s, L1, even L1.2.</li>
+  <li><b>"The OS switches ASPM states."</b> Software only programs ASPM Control; hardware decides when to enter and exit.</li>
+  <li><b>"L1.1/L1.2 are negotiated with DLLPs."</b> The DLLP handshake only reaches L1.0; L1.1/L1.2 are controlled purely by the CLKREQ# sideband signal.</li>
+  <li><b>"LTR directly sets how deep the link sleeps."</b> LTR is a hint for central platform resources; its only direct link effect is the ASPM L1.2 threshold comparison.</li>
+  <li><b>"PCIe 6.x can still use L0s."</b> Flit Mode does not support L0s (nor do links with retimers); Flit Mode uses L0p instead.</li>
+  <li><b>"An ASPM L1 request is always accepted."</b> The upstream component may reject it with PM_Active_State_Nak; only software-directed PM_Enter_L1 has no rejection path.</li>
+</ul>
+</div>
+
+<h2 id="spec"><span class="zh">9. 規格導讀</span><span class="en">9. Reading the spec</span></h2>
+<p class="zh">對應 <i>PCI Express Base Specification Rev 6.4</i>。<span class="read-1">必讀</span>＝第一次就讀；<span class="read-2">略讀/查閱</span>＝知道有這回事、需要時查；<span class="read-3">先跳過</span>＝之後需要再查。</p>
+<p class="en">Refers to <i>PCI Express Base Specification Rev 6.4</i>. <span class="read-1">Read</span> = first pass; <span class="read-2">Skim / Look up</span> = know it exists, consult when needed; <span class="read-3">Skip</span> = later.</p>
+<div class="table-wrap"><table class="specmap">
+<tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr>
+<tr><td>§5.1–5.2</td><td><span class="zh">總覽、所有 L-state 定義、Figure 5-1 狀態流程、<b>Table 5-1</b>。</span><span class="en">Overview, every L-state definition, Figure 5-1 state flow, <b>Table 5-1</b>.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§5.3.1</td><td><span class="zh">D0/D1/D2/D3hot/D3cold 各自的規則。</span><span class="en">Rules for D0/D1/D2/D3hot/D3cold.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§5.3.2–5.3.2.3</td><td><span class="zh"><b>Table 5-2</b>（D-state 與 L-state 對照）、Figure 5-2 L1 進入、L1 退出、L2/L3 Ready 進入。</span><span class="en"><b>Table 5-2</b> (D-state vs L-state), Figure 5-2 L1 entry, L1 exit, L2/L3 Ready entry.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§5.3.3</td><td><span class="zh">PME：WAKE#/Beacon、PME_Turn_Off/PME_TO_Ack、PM_PME、逾時重送。</span><span class="en">PME: WAKE#/Beacon, PME_Turn_Off/PME_TO_Ack, PM_PME, timeout re-send.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§5.4.1–5.4.1.4</td><td><span class="zh">ASPM：L0s、L0p、ASPM L1 協商（Figure 5-6、5-7）、exit latency 範例（Figure 5-8）、編碼表 5-3～5-10。</span><span class="en">ASPM: L0s, L0p, ASPM L1 negotiation (Figures 5-6, 5-7), exit-latency example (Figure 5-8), encoding Tables 5-3 to 5-10.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§5.5</td><td><span class="zh">L1 PM Substates、CLKREQ# 規則、<b>Table 5-11</b> 時間參數。</span><span class="en">L1 PM Substates, CLKREQ# rules, <b>Table 5-11</b> timing parameters.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§5.7, §5.9</td><td><span class="zh">Table 5-13（PM 封包種類）、Table 5-14（狀態轉換延遲）。</span><span class="en">Table 5-13 (PM packet types), Table 5-14 (state transition delays).</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§5.6, §5.10–5.12</td><td><span class="zh">輔助電源、SR-IOV 電源管理、Bridge。</span><span class="en">Aux power, SR-IOV power management, bridges.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+<tr><td>§4.2.7.6–4.2.7.7</td><td><span class="zh">LTSSM 的 L0s 與 L1 子狀態（EIOS、Electrical Idle）。</span><span class="en">LTSSM L0s and L1 substates (EIOS, Electrical Idle).</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§6.18, §6.19</td><td><span class="zh">LTR 機制與欄位格式（Figure 6-15）、OBFF。</span><span class="en">LTR mechanism and field format (Figure 6-15), OBFF.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§2.2.8.2, §3.5</td><td><span class="zh">PM Message 編碼（Table 2-23）、PM DLLP 格式（Figure 3-12）。</span><span class="en">PM Message encodings (Table 2-23), PM DLLP format (Figure 3-12).</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§7.5.2, §7.5.3.6–7.5.3.7, §7.8.2, §7.8.3</td><td><span class="zh">PM Capability、Link Capabilities/Control、LTR 與 L1 PM Substates Extended Capability 暫存器。</span><span class="en">PM Capability, Link Capabilities/Control, LTR and L1 PM Substates extended capability registers.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+</table></div>
+
+<h2 id="quiz"><span class="zh">10. 自我檢測</span><span class="en">10. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">1. Endpoint 的唯一 Function 被設為 D3hot。依 Table 5-2，它的上游 Link 可以處於哪些狀態？</span><span class="en">1. An endpoint's only function is set to D3hot. Per Table 5-2, which states may its upstream link be in?</span></div>
+    <label><input type="radio" value="a"><span class="zh">L0s 或 L1</span><span class="en">L0s or L1</span></label>
+    <label><input type="radio" value="b"><span class="zh">L1 或 L2/L3 Ready</span><span class="en">L1 or L2/L3 Ready</span></label>
+    <label><input type="radio" value="c"><span class="zh">L2 或 L3</span><span class="en">L2 or L3</span></label>
+    <label><input type="radio" value="d"><span class="zh">只有 L0p</span><span class="en">Only L0p</span></label>
+    <div class="explain"><span class="zh">D1、D2、D3hot 都對應 L1 或 L2/L3 Ready。L2/L3 屬於 D3cold（主電源已移除）；L0s/L0p 只在 D0 由 ASPM 使用。</span><span class="en">D1, D2 and D3hot all map to L1 or L2/L3 Ready. L2/L3 belong to D3cold (main power removed); L0s/L0p are used by ASPM only in D0.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">2. 軟體把 Function 設為 D1 後，下游元件用哪個 DLLP 請求進入 L1？</span><span class="en">2. After software sets a function to D1, which DLLP does the downstream component use to request L1?</span></div>
+    <label><input type="radio" value="a">PM_Active_State_Request_L1</label>
+    <label><input type="radio" value="b">PM_Request_Ack</label>
+    <label><input type="radio" value="c">PM_Enter_L1</label>
+    <label><input type="radio" value="d">PM_Enter_L23</label>
+    <div class="explain"><span class="zh">軟體主導的 L1 用 PM_Enter_L1；PM_Active_State_Request_L1 是 ASPM 用的；PM_Request_Ack 是上游元件的回覆；PM_Enter_L23 用於 L2/L3 Ready。</span><span class="en">Software-directed L1 uses PM_Enter_L1; PM_Active_State_Request_L1 is for ASPM; PM_Request_Ack is the upstream component's reply; PM_Enter_L23 is for L2/L3 Ready.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">3. 路徑為 Root Port — Switch — Endpoint，兩條 Link 都在 ASPM L1。各 Port 的 L1 exit latency：Root Port 8 μs、Switch 兩個 Port 都是 16 μs、Endpoint 8 μs。Endpoint 在時間 T 發起退出，最晚何時整條路徑回到 L0？</span><span class="en">3. Path: Root Port — Switch — Endpoint, both links in ASPM L1. L1 exit latencies: Root Port 8 μs, both switch ports 16 μs, Endpoint 8 μs. The endpoint starts exit at time T. When is the whole path back in L0, at the latest?</span></div>
+    <label><input type="radio" value="a">T + 16 μs</label>
+    <label><input type="radio" value="b">T + 17 μs</label>
+    <label><input type="radio" value="c">T + 24 μs</label>
+    <label><input type="radio" value="d">T + 40 μs</label>
+    <div class="explain"><span class="zh">下游 Link 取 max(8,16)=16，於 T+16 完成；Switch 在 1 μs 內開始喚醒上游 Link，max(16,8)=16，於 T+1+16 = T+17 完成。</span><span class="en">The downstream link takes max(8,16)=16 and finishes at T+16; the switch starts the upstream link within 1 μs, which takes max(16,8)=16 and finishes at T+1+16 = T+17.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span><span class="zh">4. 依 §5.4.1.4 Table 5-7，Link Capabilities 的 L1 Exit Latency 欄位值 <code>101b</code> 代表什麼？</span><span class="en">4. According to §5.4.1.4 Table 5-7, what does an L1 Exit Latency value of <code>101b</code> in Link Capabilities mean?</span></div>
+    <label><input type="radio" value="a"><span class="zh">4 μs 到小於 8 μs</span><span class="en">4 μs to less than 8 μs</span></label>
+    <label><input type="radio" value="b"><span class="zh">8 μs 到小於 16 μs</span><span class="en">8 μs to less than 16 μs</span></label>
+    <label><input type="radio" value="c"><span class="zh">16 μs 到小於 32 μs</span><span class="en">16 μs to less than 32 μs</span></label>
+    <label><input type="radio" value="d"><span class="zh">大於 64 μs</span><span class="en">More than 64 μs</span></label>
+    <div class="explain"><span class="zh">Table 5-7：000b &lt;1 μs、001b 1–2、010b 2–4、011b 4–8、100b 8–16、<b>101b 16–32</b>、110b 32–64、111b &gt;64 μs。</span><span class="en">Table 5-7: 000b &lt;1 μs, 001b 1–2, 010b 2–4, 011b 4–8, 100b 8–16, <b>101b 16–32</b>, 110b 32–64, 111b &gt;64 μs.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">5. 一條運作在 Flit Mode 的 Link，兩端 ASPM Control 都設為 11b。閒置時硬體可能使用哪些 ASPM 待機狀態？</span><span class="en">5. A link runs in Flit Mode and both ends have ASPM Control = 11b. Which ASPM standby states can hardware use when idle?</span></div>
+    <label><input type="radio" value="a"><span class="zh">L0s 與 L1</span><span class="en">L0s and L1</span></label>
+    <label><input type="radio" value="b"><span class="zh">只有 L1（Flit Mode 不支援 L0s；降寬省電由 L0p 另外控制）</span><span class="en">Only L1 (Flit Mode doesn't support L0s; width reduction is L0p, controlled separately)</span></label>
+    <label><input type="radio" value="c"><span class="zh">只有 L0s</span><span class="en">Only L0s</span></label>
+    <label><input type="radio" value="d"><span class="zh">都不行，Flit Mode 沒有 ASPM</span><span class="en">None; Flit Mode has no ASPM</span></label>
+    <div class="explain"><span class="zh">§5.4.1：Flit Mode 下 L0p 實際上取代了 L0s，L1 仍是 ASPM 的待機狀態。L0p 由 Hardware Autonomous Width Disable 與 Device Control 3 控制，而非 ASPM Control。</span><span class="en">§5.4.1: in Flit Mode L0p effectively replaces L0s and L1 remains an ASPM standby state. L0p is controlled by Hardware Autonomous Width Disable and Device Control 3, not ASPM Control.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">6. 一個 LTR Message 的 Snoop Latency 欄位為 Requirement=1、LatencyScale=010b、LatencyValue=100。它代表的延遲容忍度大約是？</span><span class="en">6. An LTR Message's Snoop Latency field has Requirement=1, LatencyScale=010b, LatencyValue=100. About how much latency does it tolerate?</span></div>
+    <label><input type="radio" value="a">≈ 102 μs</label>
+    <label><input type="radio" value="b">≈ 3.2 μs</label>
+    <label><input type="radio" value="c">≈ 105 ms</label>
+    <label><input type="radio" value="d"><span class="zh">沒有要求</span><span class="en">No requirement</span></label>
+    <div class="explain"><span class="zh">Scale 010b 代表 ×1,024 ns，所以 100 × 1,024 ns = 102,400 ns ≈ 102 μs。Requirement=0 才是「沒有要求」。</span><span class="en">Scale 010b means ×1,024 ns, so 100 × 1,024 ns = 102,400 ns ≈ 102 μs. Only Requirement=0 means "no requirement".</span></div>
+  </div>
+</div>
+
+<h2 id="media"><span class="zh">11. 投影片與教學影片</span><span class="en">11. Slides &amp; video</span></h2>
+<div class="media" data-slug="08-power-management"></div>
+
+</main>
+<nav class="toc"></nav>
+</div>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+<script>
+/* ---------- L1 entry handshake step-through ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const A = { T: true, D: true, P: true };
+  // each step: us/ds layer activity, dn/up line state ('on'|'ei'|'l0s'), link label, dstate, pkt {t,dir,c}, zh/en text, log
+  const S = (o) => Object.assign({ us: A, ds: A, dn: 'on', up: 'on', link: 'L0', d: 'D0', pkt: null }, o);
+  const OFF_T = { T: false, D: true, P: true }, OFF_TD = { T: false, D: false, P: true }, OFF_ALL = { T: false, D: false, P: false };
+  const V = {
+    pm: [
+      S({ zh: '起點：Link 在 L0，Endpoint 的 Function 在 D0。系統軟體決定把它設為 <b>D3hot</b>。', en: 'Start: the link is in L0 and the endpoint function is in D0. System software decides to put it into <b>D3hot</b>.' }),
+      S({ pkt: { t: 'CfgWr PMCSR=11b', dir: 'dn', c: 'c-tl' }, log: 'TLP  CfgWr → PMCSR.PowerState = 11b',
+        zh: '步驟 1：軟體送出 <b>Configuration Write</b>，把 PMCSR 的 PowerState 寫成 11b（D3hot）。', en: 'Step 1: software sends a <b>Configuration Write</b> setting PMCSR PowerState to 11b (D3hot).' }),
+      S({ d: 'D3hot', pkt: { t: 'Cpl', dir: 'up', c: 'c-sw' }, log: 'TLP  Cpl ← (for the CfgWr)',
+        zh: '步驟 2：Endpoint 的 Function 進入 D3hot，並排程這個 CfgWr 的 <b>Completion</b>，同時計入需要的 Completion Credit。', en: 'Step 2: the endpoint function enters D3hot and schedules the <b>Completion</b> for the CfgWr, accounting for the completion credits it needs.' }),
+      S({ d: 'D3hot', ds: OFF_T,
+        zh: '步驟 3：Endpoint 等到累積足夠 Credit——每個已啟用 VC、每種 FC 類型都能送出最大封包——然後<b>暫停所有 TLP 排程</b>（Transaction Layer 變灰）。', en: 'Step 3: the endpoint waits until it holds enough credits to send the largest possible packet for every FC type on all enabled VCs, then <b>suspends all TLP scheduling</b> (its Transaction Layer greys out).' }),
+      S({ d: 'D3hot', ds: OFF_T, pkt: { t: 'Ack', dir: 'dn', c: 'c-dll' }, log: 'DLLP Ack → (Cpl acknowledged)',
+        zh: '步驟 4：Endpoint 等待它送出的 Completion 及先前所有 TLP 都被 <b>ACK</b>（Replay Buffer 清空）；必要時依規則重送。', en: 'Step 4: the endpoint waits until the Completion and every earlier TLP it sent are <b>ACKed</b> (replay buffer empty), replaying if the rules require it.' }),
+      S({ d: 'D3hot', ds: OFF_T, pkt: { t: 'PM_Enter_L1 ×n', dir: 'up', c: 'c-dll' }, log: 'DLLP PM_Enter_L1 ← (repeated)',
+        zh: '步驟 5：Endpoint 開始<b>重複送出 PM_Enter_L1</b> DLLP（Non-Flit Mode 下間隔 ≤ 8 或 32 個 Symbol time）。這段期間它仍接收上游的 TLP、回 ACK 與 FC 更新；需要回覆的 TLP 先存起來。', en: 'Step 5: the endpoint <b>sends PM_Enter_L1 DLLPs repeatedly</b> (≤ 8 or 32 Symbol times apart in Non-Flit Mode). Meanwhile it still accepts TLPs from upstream and returns ACKs and FC updates; any TLP it must send in reply is stored.' }),
+      S({ d: 'D3hot', ds: OFF_T, us: OFF_T,
+        zh: '步驟 6–7：Root Port 收到 PM_Enter_L1，<b>停止排程 TLP</b>，並等到自己先前送出的 TLP 都被 ACK。', en: 'Steps 6–7: the Root Port receives PM_Enter_L1, <b>blocks TLP scheduling</b>, and waits until every TLP it sent has been ACKed.' }),
+      S({ d: 'D3hot', ds: OFF_T, us: OFF_T, pkt: { t: 'PM_Request_Ack ×n', dir: 'dn', c: 'c-dll' }, log: 'DLLP PM_Request_Ack → (repeated)',
+        zh: '步驟 8：Root Port <b>不論是否還有未完成的 Request</b>，都重複送出 <b>PM_Request_Ack</b>，直到看見自己的接收 Lane 進入 Electrical Idle。軟體主導的 L1 沒有「拒絕」這條路。', en: 'Step 8: <b>regardless of any outstanding requests</b>, the Root Port sends <b>PM_Request_Ack</b> repeatedly until it sees its receive lanes enter Electrical Idle. Software-directed L1 has no rejection path.' }),
+      S({ d: 'D3hot', ds: OFF_ALL, us: OFF_T, up: 'ei', pkt: { t: 'EIOS', dir: 'up', c: 'c-phy' }, log: 'OS   EIOSQ ← then Tx Electrical Idle',
+        zh: '步驟 9：Endpoint 收到 PM_Request_Ack，<b>停止送 DLLP 與 TLP</b>，送出 EIOS 序列後讓自己的發送 Lane（往上游方向）進入 <b>Electrical Idle</b>。', en: 'Step 9: the endpoint captures PM_Request_Ack, <b>stops sending DLLPs and TLPs</b>, sends an EIOS sequence and puts its transmit lanes (upstream direction) into <b>Electrical Idle</b>.' }),
+      S({ d: 'D3hot', ds: OFF_ALL, us: OFF_ALL, up: 'ei', dn: 'ei', link: 'L1', pkt: { t: 'EIOS', dir: 'dn', c: 'c-phy' }, log: 'OS   EIOSQ → then Tx Electrical Idle  ⇒ L1',
+        zh: '步驟 10：Root Port 偵測到接收 Lane 進入 Electrical Idle，停止 PM_Request_Ack、停止 DLLP/TLP，送出 EIOS 後也進入 Electrical Idle。<b>Link 進入 L1</b>（LTSSM L1.Entry → L1.Idle）。FC 更新計時器暫停，Completion Timeout 繼續計時。', en: 'Step 10: the Root Port sees its receive lanes go to Electrical Idle, stops PM_Request_Ack and all DLLP/TLP transmission, sends EIOS and idles its own transmitters. <b>The link is in L1</b> (LTSSM L1.Entry → L1.Idle). FC update timers freeze; the Completion Timeout keeps counting.' }),
+      S({ d: 'D3hot', ds: OFF_ALL, us: OFF_ALL, up: 'ei', dn: 'ei', link: 'L1.2', log: 'CLKREQ# deasserted ⇒ L1.2 (if PCI-PM L1.2 Enable)',
+        zh: '（選配）若兩端設定了 PCI-PM L1.2 Enable，兩端放開 CLKREQ# 後就進入 <b>L1.2</b>——不需 DLLP，也<b>不比較 LTR</b>（只有 ASPM L1.2 才比較）。', en: '(Optional) If PCI-PM L1.2 Enable is set on both ends, once both release CLKREQ# the link enters <b>L1.2</b>—no DLLPs, and <b>no LTR comparison</b> (only ASPM L1.2 checks LTR).' }),
+      S({ d: 'D3hot→D0', link: 'Recovery → L0', pkt: { t: 'CfgWr PMCSR=00b', dir: 'dn', c: 'c-tl' }, log: 'Exit: CLKREQ# → L1.0 → Recovery → L0; CfgWr delivered',
+        zh: '退出：軟體寫 PMCSR=00b（D0）。Root Port 發現目標 Link 在低功耗狀態，先拉 CLKREQ# 回到 L1.0，再離開 Electrical Idle、經 <b>Recovery</b> 回 L0，然後才送出 CfgWr。之後至少等 <b>10 ms</b> 才能存取該 Function（Table 5-14）。', en: 'Exit: software writes PMCSR=00b (D0). The Root Port sees the target link is in a low-power state, asserts CLKREQ# to return to L1.0, leaves Electrical Idle and goes through <b>Recovery</b> to L0, and only then sends the CfgWr. Software must wait at least <b>10 ms</b> before accessing the function (Table 5-14).' })
+    ],
+    aspm: [
+      S({ zh: '起點：Link 在 L0，Function 一直在 <b>D0</b>。兩端 ASPM Control 都允許 L1（10b 或 11b），且先開上游、後開下游。', en: 'Start: the link is in L0 and the function stays in <b>D0</b> throughout. Both ends have ASPM Control allowing L1 (10b or 11b), enabled upstream first.' }),
+      S({ ds: OFF_T,
+        zh: 'Endpoint 依自己的政策（例如閒置計時器）決定進入 L1。Non-Flit Mode 下它要先累積足以送出最大封包的 Credit，然後<b>封鎖</b>從 Transaction Layer 到 Data Link Layer 的所有 TLP（包含 Completion）。', en: 'The endpoint decides by its own policy (e.g. an idle timer) to enter L1. In Non-Flit Mode it first gathers enough credits for the largest packet of each FC type, then <b>blocks</b> all TLPs from the Transaction Layer to the Data Link Layer (completions included).' }),
+      S({ ds: OFF_T, pkt: { t: 'Ack', dir: 'dn', c: 'c-dll' }, log: 'DLLP Ack → (retry buffer empty)',
+        zh: 'Endpoint 等到最後一個 TLP 被 ACK（Retry Buffer 清空）。', en: 'The endpoint waits until its last TLP is ACKed (retry buffer empty).' }),
+      S({ ds: OFF_T, pkt: { t: 'PM_Active_State_Request_L1 ×n', dir: 'up', c: 'c-dll' }, log: 'DLLP PM_Active_State_Request_L1 ← (repeated)',
+        zh: 'Endpoint 重複送出 <b>PM_Active_State_Request_L1</b> DLLP，等待回應；期間仍接收上游 TLP 並回 DLLP。', en: 'The endpoint repeatedly sends <b>PM_Active_State_Request_L1</b> DLLPs and waits; meanwhile it still accepts TLPs from upstream and answers with DLLPs.' }),
+      S({ ds: OFF_T, us: OFF_T,
+        zh: 'Root Port 必須<b>立即</b>決定接受或拒絕。這裡接受：它封鎖 TLP 排程，等到自己最後一個 TLP 被 ACK。', en: 'The Root Port must <b>immediately</b> accept or reject. Here it accepts: it blocks TLP scheduling and waits until its own last TLP is ACKed.' }),
+      S({ ds: OFF_T, us: OFF_T, pkt: { t: 'PM_Request_Ack ×n', dir: 'dn', c: 'c-dll' }, log: 'DLLP PM_Request_Ack → (repeated)',
+        zh: 'Root Port 重複送出 <b>PM_Request_Ack</b>，直到接收 Lane 進入 Electrical Idle。', en: 'The Root Port repeatedly sends <b>PM_Request_Ack</b> until its receive lanes enter Electrical Idle.' }),
+      S({ ds: OFF_ALL, us: OFF_T, up: 'ei', pkt: { t: 'EIOS', dir: 'up', c: 'c-phy' }, log: 'OS   EIOSQ ← then Tx Electrical Idle',
+        zh: 'Endpoint 看到 PM_Request_Ack：停止送請求、停止 DLLP/TLP，發送 Lane 進入 Electrical Idle。', en: 'The endpoint sees PM_Request_Ack: it stops the requests and all DLLP/TLP transmission, and idles its transmit lanes.' }),
+      S({ ds: OFF_ALL, us: OFF_ALL, up: 'ei', dn: 'ei', link: 'L1 (ASPM)', pkt: { t: 'EIOS', dir: 'dn', c: 'c-phy' }, log: 'OS   EIOSQ → then Tx Electrical Idle  ⇒ ASPM L1',
+        zh: 'Root Port 看到 Electrical Idle 後也進入 Electrical Idle：<b>ASPM L1</b>。Function 仍是 D0！若啟用 ASPM L1.2 且 LTR ≥ 門檻，CLKREQ# 放開後會再進 L1.2。', en: 'The Root Port sees Electrical Idle and idles too: <b>ASPM L1</b>. The function is still D0! With ASPM L1.2 enabled and LTR ≥ threshold, releasing CLKREQ# then takes it to L1.2.' }),
+      S({ link: 'Recovery → L0', pkt: { t: 'MWr (DMA)', dir: 'up', c: 'c-tl' }, log: 'Exit: EP has a TLP → Recovery → L0',
+        zh: '退出：任一端有 TLP 要送就自行喚醒，經 Recovery 回 L0——<b>完全不需軟體</b>。延遲約為 L1 Exit Latency 欄位所述（數 μs 等級）。', en: 'Exit: whichever end has a TLP wakes the link itself, through Recovery back to L0—<b>no software involved</b>. The delay is on the order of the L1 Exit Latency field (microseconds).' })
+    ],
+    nak: [
+      S({ zh: '起點同 ASPM 版本：Function 在 D0，雙方允許 ASPM L1。', en: 'Same start as the ASPM case: the function is in D0 and both ends allow ASPM L1.' }),
+      S({ ds: OFF_T, zh: 'Endpoint 決定進入 L1，累積 Credit 並封鎖 TLP。', en: 'The endpoint decides to enter L1, gathers credits and blocks TLPs.' }),
+      S({ ds: OFF_T, pkt: { t: 'Ack', dir: 'dn', c: 'c-dll' }, log: 'DLLP Ack →', zh: '等待最後一個 TLP 被 ACK。', en: 'It waits for its last TLP to be ACKed.' }),
+      S({ ds: OFF_T, pkt: { t: 'PM_Active_State_Request_L1 ×n', dir: 'up', c: 'c-dll' }, log: 'DLLP PM_Active_State_Request_L1 ← (repeated)',
+        zh: 'Endpoint 重複送出 PM_Active_State_Request_L1。', en: 'The endpoint repeatedly sends PM_Active_State_Request_L1.' }),
+      S({ ds: OFF_T, pkt: { t: 'PM_Active_State_Nak (TLP)', dir: 'dn', c: 'c-tl' }, log: 'TLP  Msg PM_Active_State_Nak → (code 0001 0100b)',
+        zh: 'Root Port 這時無法接受（例如自己還有 TLP 要送），立即以 <b>PM_Active_State_Nak</b> 拒絕。注意它是 <b>TLP Message</b>，不是 DLLP。送出後 Root Port 可以繼續傳任何 TLP/DLLP。', en: 'The Root Port cannot accept right now (e.g. it has TLPs to send), so it immediately rejects with <b>PM_Active_State_Nak</b>. Note this is a <b>TLP Message</b>, not a DLLP. After sending it, the Root Port may resume any TLP/DLLP traffic.' }),
+      S({ up: 'l0s', link: 'L0 (EP Tx in L0s)', log: 'EP Tx → L0s (recommended, Non-Flit, if enabled)',
+        zh: '被拒絕後，建議 Endpoint 若已啟用 L0s 就把自己的 Tx 放進 <b>L0s</b>。在發起下一次請求前，它必須先進出一次 L0s，或者等待至少 <b>10 μs</b>，讓上游分得清是新的請求（§5.4.1.3.1）。Link 仍算 L0。', en: 'After a rejection the endpoint is recommended to put its Tx into <b>L0s</b> if enabled. Before a new request it must either enter and exit L0s or wait at least <b>10 μs</b>, so the upstream side can tell it is a new request (§5.4.1.3.1). The link is still in L0.' })
+    ]
+  };
+  let v = 'pm', k = 0;
+  const layerCls = { T: 'tl', D: 'dll', P: 'phy' };
+  const setLayer = (id, L, on) => { const r = $(id); r.setAttribute('class', on ? layerCls[L] : 'fill-soft stroke-line'); r.style.opacity = on ? 1 : 0.55; };
+  const setLine = (id, labId, st, base) => {
+    const l = $(id);
+    if (st === 'on') { l.setAttribute('class', 's-phy'); l.setAttribute('stroke-dasharray', ''); }
+    else { l.setAttribute('class', 's-muted'); l.setAttribute('stroke-dasharray', '6 6'); }
+    $(labId).textContent = base + (st === 'ei' ? ' — Electrical Idle' : st === 'l0s' ? ' — Tx_L0s' : '');
+  };
+  const pkt = $('l1-pkt');
+  function move(p) {
+    if (!p) { pkt.style.opacity = 0; return; }
+    const w = Math.max(60, p.t.length * 7.2 + 22);
+    const r = $('l1-pktr'); r.setAttribute('x', -w / 2); r.setAttribute('width', w); r.setAttribute('class', p.c);
+    $('l1-pktt').textContent = p.t;
+    const y = p.dir === 'dn' ? 110 : 150;
+    const x0 = p.dir === 'dn' ? 172 + w / 2 : 588 - w / 2, x1 = p.dir === 'dn' ? 588 - w / 2 : 172 + w / 2;
+    pkt.style.transition = 'none'; pkt.style.transform = `translate(${x0}px,${y}px)`; pkt.style.opacity = 1;
+    requestAnimationFrame(() => requestAnimationFrame(() => { pkt.style.transition = 'transform 1.1s ease-in-out'; pkt.style.transform = `translate(${x1}px,${y}px)`; }));
+  }
+  function render() {
+    const st = V[v], s = st[k], zh = Site.lang === 'zh';
+    $('l1-step').textContent = `${k + 1} / ${st.length}`;
+    ['T', 'D', 'P'].forEach(L => { setLayer('l1-us' + L, L, s.us[L]); setLayer('l1-ds' + L, L, s.ds[L]); });
+    setLine('l1-dn', 'l1-dnlab', s.dn, zh ? '→ 往下游方向（RP Tx）' : '→ downstream direction (RP Tx)');
+    setLine('l1-up', 'l1-uplab', s.up, zh ? '← 往上游方向（EP Tx）' : '← upstream direction (EP Tx)');
+    $('l1-state').textContent = 'Link: ' + s.link;
+    $('l1-dstate').textContent = (zh ? 'Endpoint Function：' : 'Endpoint function: ') + s.d;
+    const yes = zh ? '開放' : 'open', no = zh ? '封鎖' : 'blocked';
+    const tx = (st2) => st2 === 'on' ? (zh ? '運作中' : 'active') : st2 === 'ei' ? 'Electrical Idle' : 'L0s';
+    $('l1-stat').innerHTML =
+      `<div><b>Root Port</b><br>${zh ? 'TLP 排程' : 'TLP scheduling'}: ${s.us.T ? yes : no}<br>DLLP: ${s.us.D ? (zh ? '可送' : 'allowed') : (zh ? '停止' : 'stopped')}<br>Tx: ${tx(s.dn)}</div>` +
+      `<div><b>Endpoint</b><br>${zh ? 'TLP 排程' : 'TLP scheduling'}: ${s.ds.T ? yes : no}<br>DLLP: ${s.ds.D ? (zh ? '可送' : 'allowed') : (zh ? '停止' : 'stopped')}<br>Tx: ${tx(s.up)}</div>`;
+    $('l1-text').innerHTML = s[Site.lang];
+    const lg = st.slice(0, k + 1).filter(x => x.log).map(x => x.log);
+    $('l1-log').textContent = (zh ? '線上交換的封包：\n' : 'Exchanged on the link:\n') + (lg.length ? lg.join('\n') : '—');
+    move(s.pkt);
+  }
+  $('l1-next').onclick = () => { k = Math.min(V[v].length - 1, k + 1); render(); };
+  $('l1-prev').onclick = () => { k = Math.max(0, k - 1); render(); };
+  $('l1-reset').onclick = () => { k = 0; render(); };
+  $('l1-var').onchange = (e) => { v = e.target.value; k = 0; render(); };
+  Site.onLang(render);
+})();
+
+/* ---------- Power-state explorer ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const ORDER = ['L0', 'L0p', 'L0s', 'L1.0', 'L1.1', 'L1.2', 'L2/L3 Ready', 'L2', 'L3'];
+  const DEPTH = ['L0', 'L0s', 'L1.0', 'L1.1', 'L1.2', 'L2', 'L3'];
+  const T = (zh, en) => ({ zh, en });
+  function compute(c) {
+    const r = {}; const set = (k, st, why) => { r[k] = { st, why }; };
+    const flit = c.mode === 'f', l0sEn = (c.aspm & 1) && !flit, l1En = (c.aspm & 2) !== 0;
+    let deepest = 'L0', entry, exit, lat, note;
+    if (c.d === 'D0') {
+      set('L0', 'auto', T('正常運作狀態。', 'Normal operating state.'));
+      set('L0p', flit ? 'auto' : 'no', flit ? T('Flit Mode：兩端支援時可自主降低寬度、仍可傳輸（不由 ASPM Control 控制）。', 'Flit Mode: if both ends support it, width can be reduced autonomously while traffic continues (not governed by ASPM Control).') : T('L0p 只存在於 Flit Mode。', 'L0p exists only in Flit Mode.'));
+      set('L0s', flit ? 'no' : (l0sEn ? 'auto' : 'no'), flit ? T('Flit Mode 不支援 L0s（§5.4.1.1）。', 'Flit Mode does not support L0s (§5.4.1.1).') : l0sEn ? T('每個方向的 Tx 閒置後各自進入 Tx_L0s。', 'Each direction\'s Tx enters Tx_L0s on its own when idle.') : T('ASPM Control bit 0 未設定。', 'ASPM Control bit 0 is clear.'));
+      set('L1.0', l1En ? 'auto' : 'no', l1En ? T('ASPM L1：下游元件送 PM_Active_State_Request_L1，上游以 PM_Request_Ack 接受。', 'ASPM L1: the downstream component sends PM_Active_State_Request_L1; upstream accepts with PM_Request_Ack.') : T('D0 時只有 ASPM 能進 L1，而 ASPM Control bit 1 未設定。', 'In D0 only ASPM can enter L1, and ASPM Control bit 1 is clear.'));
+      const l12 = l1En && c.l12 && c.ltr, l11 = l1En && c.l11;
+      set('L1.1', l11 ? 'auto' : 'no', !l1En ? T('需要先能進 ASPM L1。', 'Requires ASPM L1 first.') : c.l11 ? (l12 ? T('當 LTR 低於門檻（L1.2 條件不成立）時使用。', 'Used when LTR is below the threshold (L1.2 conditions not met).') : T('CLKREQ# 放開且 L1.2 條件不成立 → L1.1。', 'CLKREQ# released and L1.2 conditions not met → L1.1.')) : T('ASPM L1.1 Enable 未設定。', 'ASPM L1.1 Enable is clear.'));
+      set('L1.2', l12 ? 'auto' : 'no', !l1En ? T('需要先能進 ASPM L1。', 'Requires ASPM L1 first.') : !c.l12 ? T('ASPM L1.2 Enable 未設定。', 'ASPM L1.2 Enable is clear.') : !c.ltr ? T('ASPM L1.2 要求最近的 LTR（snoop 與 no-snoop）≥ LTR_L1.2_THRESHOLD，目前不成立。', 'ASPM L1.2 needs the latest LTR (snoop and no-snoop) ≥ LTR_L1.2_THRESHOLD; not met now.') : T('CLKREQ# 放開且 LTR ≥ 門檻 → L1.2。', 'CLKREQ# released and LTR ≥ threshold → L1.2.'));
+      set('L2/L3 Ready', 'sw', T('只有在平台廣播 PME_Turn_Off、裝置回 PME_TO_Ack 並送 PM_Enter_L23 之後。', 'Only after the platform broadcasts PME_Turn_Off and the device answers PME_TO_Ack and sends PM_Enter_L23.'));
+      set('L2', 'no', T('需要移除主電源（那時 Function 已是 D3cold）。', 'Requires main power removal (the function would then be D3cold).'));
+      set('L3', 'no', T('需要移除所有電源（D3cold）。', 'Requires all power removed (D3cold).'));
+      deepest = l12 ? 'L1.2' : l11 ? 'L1.1' : l1En ? 'L1.0' : l0sEn ? 'L0s' : 'L0';
+      entry = T('硬體自主（ASPM），閒置後由下游元件發起；軟體只設定 ASPM Control 與 L1 PM Substates 啟用位元。', 'Hardware-autonomous (ASPM), started by the downstream component after idle; software only sets ASPM Control and the L1 PM Substates enables.');
+    } else if (c.d !== 'D3cold') {
+      set('L0', 'trans', T('只短暫回到 L0：完成 Configuration 存取，或送 PM_PME、錯誤 Message、PME_TO_Ack。', 'Only briefly: to complete a configuration access or send PM_PME, an error Message, or PME_TO_Ack.'));
+      set('L0p', 'no', T('非 D0 時 Link 離開 L0。', 'A non-D0 function\'s link leaves L0.'));
+      set('L0s', 'no', T('L0s 只供 D0 的 ASPM 使用。', 'L0s is used only by ASPM in D0.'));
+      set('L1.0', 'auto', T('PCI-PM L1：PMCSR 被寫入後，裝置的 Upstream Port 必須用 PM_Enter_L1 帶 Link 進入 L1（多功能裝置要等所有 Function 都非 D0）。', 'PCI-PM L1: after the PMCSR write, the device\'s upstream port must take the link to L1 with PM_Enter_L1 (a multi-function device waits until all functions are non-D0).'));
+      set('L1.2', c.l12 ? 'auto' : 'no', c.l12 ? T('PCI-PM L1.2 Enable：CLKREQ# 放開即進 L1.2，不比較 LTR。', 'PCI-PM L1.2 Enable: CLKREQ# released → L1.2, no LTR comparison.') : T('PCI-PM L1.2 Enable 未設定。', 'PCI-PM L1.2 Enable is clear.'));
+      set('L1.1', (c.l11 && !c.l12) ? 'auto' : 'no', !c.l11 ? T('PCI-PM L1.1 Enable 未設定。', 'PCI-PM L1.1 Enable is clear.') : c.l12 ? T('PCI-PM L1.2 Enable 已設定時，CLKREQ# 放開一律進 L1.2，不會停在 L1.1。', 'With PCI-PM L1.2 Enable set, releasing CLKREQ# always goes to L1.2, not L1.1.') : T('CLKREQ# 放開 → L1.1。', 'CLKREQ# released → L1.1.'));
+      set('L2/L3 Ready', 'sw', T('PME_Turn_Off / PME_TO_Ack 之後以 PM_Enter_L23 進入，準備斷電。', 'Entered with PM_Enter_L23 after PME_Turn_Off / PME_TO_Ack, to prepare for power removal.'));
+      set('L2', 'no', T('需要主電源被移除（D3cold）。', 'Requires main power removal (D3cold).'));
+      set('L3', 'no', T('需要主電源被移除（D3cold）。', 'Requires main power removal (D3cold).'));
+      deepest = c.l12 ? 'L1.2' : c.l11 ? 'L1.1' : 'L1.0';
+      entry = T('軟體寫 PMCSR → 裝置自動以 PM_Enter_L1 / PM_Request_Ack 進 L1（不會被拒絕）；L1.1/L1.2 由 CLKREQ# 進入。ASPM Control 在這裡不重要。', 'Software writes PMCSR → the device automatically enters L1 with PM_Enter_L1 / PM_Request_Ack (never rejected); L1.1/L1.2 follow via CLKREQ#. ASPM Control does not matter here.');
+    } else {
+      ['L0', 'L0p', 'L0s', 'L1.0', 'L1.1', 'L1.2'].forEach(k => set(k, 'no', T('主電源已移除，Link 不可能運作。', 'Main power is gone; the link cannot operate.')));
+      set('L2/L3 Ready', 'trans', T('斷電前經過的集合點（PME_Turn_Off → PME_TO_Ack → PM_Enter_L23）。', 'The staging point passed on the way down (PME_Turn_Off → PME_TO_Ack → PM_Enter_L23).'));
+      set('L2', c.vaux ? 'auto' : 'no', c.vaux ? T('有 Vaux：喚醒邏輯（WAKE#/Beacon）與 PME context 靠輔助電源。', 'Vaux present: wake logic (WAKE#/Beacon) and PME context run on auxiliary power.') : T('沒有 Vaux 就不是 L2。', 'Without Vaux it cannot be L2.'));
+      set('L3', c.vaux ? 'no' : 'auto', c.vaux ? T('有 Vaux 時為 L2，而非 L3。', 'With Vaux it is L2, not L3.') : T('完全無電。', 'No power at all.'));
+      deepest = c.vaux ? 'L2' : 'L3';
+      entry = T('不是寫暫存器進入：平台在 L2/L3 Ready 之後移除主電源。', 'Not entered by a register write: the platform removes main power after L2/L3 Ready.');
+    }
+    // exit path
+    const exitL1 = {
+      'L0': T('無需退出。', 'Nothing to exit.'),
+      'L0s': T('有 TLP/DLLP 要送的一端以 FTS 快速回到 L0。', 'The side with a TLP/DLLP to send returns to L0 quickly using FTS.'),
+      'L1.0': T('任一端需要送 TLP → 離開 Electrical Idle → Recovery → L0。', 'Either end needs to send a TLP → leave Electrical Idle → Recovery → L0.'),
+      'L1.1': T('任一端拉低 CLKREQ# → 參考時脈恢復 → L1.0 → Recovery → L0。', 'Either end asserts CLKREQ# → refclk restarts → L1.0 → Recovery → L0.'),
+      'L1.2': T('拉低 CLKREQ#（在 L1.2 至少待 T_L1.2=4 μs 後）→ L1.2.Exit：PHY 上電、等 T_POWER_ON → L1.0 → Recovery（重建共模電壓，T_COMMONMODE）→ L0。', 'Assert CLKREQ# (after ≥ T_L1.2 = 4 μs in L1.2) → L1.2.Exit: power up PHY, wait T_POWER_ON → L1.0 → Recovery (restore common mode, T_COMMONMODE) → L0.')
+    };
+    const latL = {
+      'L0': T('—', '—'), 'L0s': T('奈秒到數 μs（L0s Exit Latency：&lt;64 ns … &gt;4 μs）', 'ns to a few μs (L0s Exit Latency: &lt;64 ns … &gt;4 μs)'),
+      'L1.0': T('數 μs（L1 Exit Latency：&lt;1 μs … &gt;64 μs）', 'microseconds (L1 Exit Latency: &lt;1 μs … &gt;64 μs)'),
+      'L1.1': T('L1 exit latency ＋ 時脈重啟時間（平台需納入 LTR 考量）', 'L1 exit latency + refclk restart time (platform must account for it with LTR)'),
+      'L1.2': T('數十 μs 到數 ms：T_POWER_ON（0–3100 μs）＋ T_COMMONMODE（0–255 μs）＋ L1 exit', 'tens of μs to ms: T_POWER_ON (0–3100 μs) + T_COMMONMODE (0–255 μs) + L1 exit')
+    };
+    if (c.d === 'D0') { exit = exitL1[deepest]; lat = latL[deepest]; note = T('Function 一直在 D0，驅動程式看不到這些轉換（只會感受到延遲）。', 'The function stays in D0; the driver never sees these transitions (only their latency).'); }
+    else if (c.d !== 'D3cold') {
+      const rec = { D1: '0', D2: '200 μs', D3hot: '10 ms' }[c.d];
+      exit = T(`軟體寫 PMCSR=D0：這個 CfgWr 本身就會讓上游 Port 喚醒 Link（${deepest} → … → L0）。` + (c.pme ? '或由裝置自己喚醒 Link 並送 PM_PME 請軟體處理。' : '因 PME_En=0，裝置不能主動要求喚醒。'),
+        `Software writes PMCSR=D0: that CfgWr itself makes the upstream port wake the link (${deepest} → … → L0).` + (c.pme ? ' Or the device wakes the link itself and sends PM_PME to ask software.' : ' With PME_En=0 the device cannot request a wake itself.'));
+      lat = T(`Link：${latL[deepest].zh}；之後 ${c.d}→D0 軟體至少等 ${rec}（Table 5-14）`, `Link: ${latL[deepest].en}; then ${c.d}→D0 needs ≥ ${rec} before access (Table 5-14)`);
+      note = T('L0s 與 ASPM Control 在非 D0 狀態無關緊要。', 'L0s and ASPM Control are irrelevant in non-D0 states.');
+    } else {
+      exit = (c.vaux && c.pme) ? T('裝置以 WAKE# 或 Beacon 要求喚醒 → 平台恢復主電源與時脈、解除 Fundamental Reset → LDn（Detect…）→ L0 → 送 PM_PME → 軟體清除 PME_Status 並完整重新初始化（D0uninitialized）。', 'Device asserts WAKE# or Beacon → platform restores power and clock, releases Fundamental Reset → LDn (Detect…) → L0 → device sends PM_PME → software clears PME_Status and fully re-initializes (D0uninitialized).')
+        : T('裝置無法自行喚醒（' + (!c.vaux ? '沒有 Vaux' : 'PME_En=0') + '）；只能等平台重新上電。', 'The device cannot wake the system (' + (!c.vaux ? 'no Vaux' : 'PME_En=0') + '); only the platform re-applying power brings it back.');
+      lat = T('上電＋重置＋Link 訓練；重置後至少 100 ms 才能送 Configuration Request（§6.6.1）', 'Power-up + reset + link training; ≥ 100 ms after reset before Configuration Requests (§6.6.1)');
+      note = T('L2 與 L3 的差別只在於有沒有 Vaux（§5.2 Table 5-1 Note 5）。', 'L2 and L3 differ only by the presence and use of Vaux (§5.2 Table 5-1 Note 5).');
+    }
+    return { r, deepest, entry, exit, lat, note };
+  }
+  const read = () => ({ d: $('pse-d').value, mode: $('pse-mode').value, aspm: +$('pse-aspm').value, l11: $('pse-l11').checked, l12: $('pse-l12').checked, ltr: $('pse-ltr').checked, vaux: $('pse-vaux').checked, pme: $('pse-pme').checked });
+  let checked = false;
+  function render() {
+    const c = read(), o = compute(c), L = Site.lang, zh = L === 'zh';
+    $('pse-chips').innerHTML = ORDER.map(k => `<span class="pse-chip ${o.r[k].st}${k === o.deepest ? ' deep' : ''}" title="${o.r[k].why[L].replace(/"/g, '&quot;').replace(/<[^>]+>/g, '')}">${k}</span>`).join('');
+    $('pse-legend').innerHTML = zh ? '<span>🟩 閒置時自動進入</span><span>🟧 需軟體/平台觸發</span><span>🟪 只短暫出現</span><span>外框＝閒置時最深狀態</span>' : '<span>🟩 entered automatically when idle</span><span>🟧 needs software/platform</span><span>🟪 transient only</span><span>outline = deepest idle state</span>';
+    const row = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`;
+    $('pse-tbl').innerHTML = row(zh ? '最深閒置狀態' : 'Deepest idle state', `<b>${o.deepest}</b>`) + row(zh ? '如何進入' : 'How it is entered', o.entry[L]) + row(zh ? '如何喚醒' : 'Exit / wake path', o.exit[L]) + row(zh ? '大約延遲' : 'Approx. latency', o.lat[L]) + row(zh ? '備註' : 'Note', o.note[L]) +
+      ORDER.map(k => row(`<code>${k}</code>`, o.r[k].why[L])).join('');
+    const g = $('pse-guess').value;
+    $('pse-verdict').innerHTML = checked ? (g === o.deepest ? (zh ? `✅ 答對了：${o.deepest}` : `✅ Correct: ${o.deepest}`) : (zh ? `❌ 你猜 ${g}，答案是 <b>${o.deepest}</b>` : `❌ You guessed ${g}; the answer is <b>${o.deepest}</b>`)) : '';
+    $('pse-res').classList.toggle('hidden', !checked);
+    $('pse-hint').textContent = `${c.d} · ${c.mode === 'f' ? 'Flit' : 'Non-Flit'} · ASPM ${['00b', '01b', '10b', '11b'][c.aspm]}`;
+  }
+  ['pse-d', 'pse-mode', 'pse-aspm', 'pse-l11', 'pse-l12', 'pse-ltr', 'pse-vaux', 'pse-pme', 'pse-guess'].forEach(id => $(id).addEventListener('change', () => { checked = false; render(); }));
+  $('pse-check').onclick = () => { checked = true; render(); };
+  Site.onLang(render);
+})();
+</script>
+</body>
+</html>

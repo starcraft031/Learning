@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>虛擬化：SR-IOV、ATS、PASID、ACS</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="09">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">PCIe · Base 6.4 · 09</div>
+  <h1><span class="zh">虛擬化：SR-IOV、ATS、PASID、ACS</span><span class="en">Virtualization: SR-IOV, ATS, PASID, ACS</span></h1>
+  <div class="sub"><span class="zh">PF/VF、ARI、位址轉譯服務、PASID 與 ACS 如何讓裝置安全地直通給 VM。</span><span class="en">PF/VF, ARI, address translation, PASID and ACS: safely assigning devices to VMs.</span></div>
+  <aside class="notes"><p class="zh">這一章來看虛擬化：SR-IOV、ATS、PASID、ACS。PF/VF、ARI、位址轉譯服務、PASID 與 ACS 如何讓裝置安全地直通給 VM。</p><p class="en">This chapter looks at virtualization: SR-IOV, ATS, PASID, ACS. PF/VF, ARI, address translation, PASID and ACS: safely assigning devices to VMs.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">兩台 VM 需要同一張網卡的不同 Queue，還要各自隔離 DMA 位址。需要哪些硬體功能？</p><p class="en">Two VMs need distinct queues on one NIC and isolated DMA addressing. What roles must the hardware provide?</p></div>
+  <aside class="notes"><p class="zh">兩台 VM 需要同一張網卡的不同 Queue，還要各自隔離 DMA 位址。需要哪些硬體功能？</p><p class="en">Two VMs need distinct queues on one NIC and isolated DMA addressing. What roles must the hardware provide?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">PF 控制 VF 生命週期</span><span class="en">A PF controls its VFs</span></h2>
+  <div class="card tl"><p class="zh">Physical Function 管理裝置資源與 VF 啟用。Virtual Function 暴露能被獨立指派的功能介面，但仍消耗同一實體裝置的資源。</p><p class="en">The physical function manages device resources and VF activation. A virtual function exposes an interface that can be assigned independently while sharing the physical device.</p></div>
+  <aside class="notes"><p class="zh">Physical Function 管理裝置資源與 VF 啟用。Virtual Function 暴露能被獨立指派的功能介面，但仍消耗同一實體裝置的資源。</p><p class="en">The physical function manages device resources and VF activation. A virtual function exposes an interface that can be assigned independently while sharing the physical device.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">IOMMU 管理 DMA 轉譯</span><span class="en">The IOMMU translates DMA</span></h2>
+  <div class="card dll"><p class="zh">平台根據裝置請求的身分及相關上下文選用 DMA 映射。配置時要考慮 IOMMU group、interrupt remapping 與設備的實際重置範圍。</p><p class="en">The platform selects a DMA mapping according to the identity and context of the request. Driver setup must account for IOMMU groups, interrupt remapping, and reset scope.</p></div>
+  <aside class="notes"><p class="zh">平台根據裝置請求的身分及相關上下文選用 DMA 映射。配置時要考慮 IOMMU group、interrupt remapping 與設備的實際重置範圍。</p><p class="en">The platform selects a DMA mapping according to the identity and context of the request. Driver setup must account for IOMMU groups, interrupt remapping, and reset scope.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">ATS、PASID 與 PRI 分工</span><span class="en">ATS, PASID, and PRI have separate roles</span></h2>
+  <div class="card phy"><p class="zh">ATS 讓支援裝置取得可快取的位址轉譯，PASID 標出特定處理程序位址空間，PRI 在支援的流程中提交 Page Request。這些功能各有啟用與失效要求。</p><p class="en">ATS lets a capable device obtain translations it can cache. PASID identifies a process address space. PRI can submit page requests in supported flows. Each has its own enable and invalidation requirements.</p></div>
+  <aside class="notes"><p class="zh">ATS 讓支援裝置取得可快取的位址轉譯，PASID 標出特定處理程序位址空間，PRI 在支援的流程中提交 Page Request。這些功能各有啟用與失效要求。</p><p class="en">ATS lets a capable device obtain translations it can cache. PASID identifies a process address space. PRI can submit page requests in supported flows. Each has its own enable and invalidation requirements.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">ACS 與 ARI 影響拓樸</span><span class="en">ACS and ARI affect topology</span></h2>
+  <div class="card sw"><p class="zh">ACS 能依能力與配置控制同層請求的轉送。ARI 擴充功能編號方式。確認路徑的每個 Port 是否支援目前使用的功能。</p><p class="en">ACS controls peer forwarding according to capabilities and configuration. ARI extends function numbering. Check each port on the path for support for the features in use.</p></div>
+  <aside class="notes"><p class="zh">ACS 能依能力與配置控制同層請求的轉送。ARI 擴充功能編號方式。確認路徑的每個 Port 是否支援目前使用的功能。</p><p class="en">ACS controls peer forwarding according to capabilities and configuration. ARI extends function numbering. Check each port on the path for support for the features in use.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">支援 SR-IOV 的 PF 可建立各自可指派的 VF。平台再以 IOMMU 對每個指派的工作負載執行位址轉譯和權限檢查，並按需求配置中斷及重置。</p><p class="en">An SR-IOV physical function can enable separately assignable VFs. The platform uses the IOMMU for address translation and permission checks for each workload, then configures interrupts and reset handling as needed.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">實體功能 PF</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Physical function</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">啟用 VF</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Enable VFs</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">虛擬功能 VF</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Virtual function</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">配置 IOMMU</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Configure IOMMU</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">指派給 VM</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Assign to VM</text></svg></div>
+  <aside class="notes"><p class="zh">支援 SR-IOV 的 PF 可建立各自可指派的 VF。平台再以 IOMMU 對每個指派的工作負載執行位址轉譯和權限檢查，並按需求配置中斷及重置。</p><p class="en">An SR-IOV physical function can enable separately assignable VFs. The platform uses the IOMMU for address translation and permission checks for each workload, then configures interrupts and reset handling as needed.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">哪些元件執行 DMA 頁面轉譯與權限檢查？</p><p class="en">What enforces DMA address translation and permissions?</p></div>
+  <p class="zh">SR-IOV 提供可指派的功能，隔離還依賴 IOMMU、平台拓樸與系統軟體的配置。</p><p class="en">SR-IOV provides assignable functions. Isolation also depends on the IOMMU, topology, and system software configuration.</p>
+  <aside class="notes"><p class="zh">哪些元件執行 DMA 頁面轉譯與權限檢查？SR-IOV 提供可指派的功能，隔離還依賴 IOMMU、平台拓樸與系統軟體的配置。這一題的答案是已配置的 IOMMU。</p><p class="en">What enforces DMA address translation and permissions? SR-IOV provides assignable functions. Isolation also depends on the IOMMU, topology, and system software configuration. The answer is The configured IOMMU.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
+  <ul><li><span class="mono">第 9、10 章 / Ch 9–10</span> <span class="zh">先讀 SR-IOV 與 ATS 的架構。</span><span class="en">Begin with the SR-IOV and ATS architectures.</span></li><li><span class="mono">§6.12、§6.13、§6.20</span> <span class="zh">按標題查 ACS、ARI 及相關擴充功能。</span><span class="en">Use the section headings to locate ACS, ARI, and related extensions.</span></li></ul>
+  <p class="zh">接著閱讀第 10 章。</p><p class="en">Continue with Chapter 10.</p>
+  <aside class="notes"><p class="zh">先讀 SR-IOV 與 ATS 的架構。按標題查 ACS、ARI 及相關擴充功能。接著閱讀第 10 章。</p><p class="en">Begin with the SR-IOV and ATS architectures. Use the section headings to locate ACS, ARI, and related extensions. Continue with Chapter 10.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

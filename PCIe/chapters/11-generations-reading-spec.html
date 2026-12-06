@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>世代演進與如何閱讀規格</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-root="../" data-page="chapter" data-ch="11">
+
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+<header class="ch-head">
+  <div class="kicker">PCIe · CHAPTER 11</div>
+  <h1><span class="zh">世代演進與如何閱讀規格</span><span class="en">Generations &amp; how to read the spec</span></h1>
+  <div class="ch-meta"><span class="pill">Base 6.4</span><span class="pill spec">Ch 8, Revision History</span></div>
+</header>
+<div class="box goals">
+  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
+  <ul>
+    <li><span class="zh">解釋「分開版本與協商結果」與「從線速估算單向上限」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
+    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
+    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  </ul>
+</div>
+<div class="box tldr"><p class="zh">Gen1→Gen8 速度與編碼對照、電氣子區塊概觀，以及閱讀 2000 頁規格的方法。</p><p class="en">Gen1→Gen8 speeds and encodings, electrical overview, and how to navigate a 2000-page spec.</p></div>
+<div class="box predict">
+  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">兩張卡都標為 PCIe 6.0。如何判斷插到同一台主機時會用同一個速率和頻寬？</p><p class="en">Two cards advertise PCIe 6.0. How do you tell whether they will run at the same speed and bandwidth in one host?</p>
+</div>
+<h2 id="concept-1"><span class="zh">1. 分開版本與協商結果</span><span class="en">1. Distinguish spec revision from negotiation</span></h2>
+<p class="zh">Base Specification 版本描述一套規則。Link Status 顯示目前協商到的速率及寬度，部署時兩者都應記錄。</p><p class="en">A Base Specification revision identifies a rule set. Link Status reports the trained speed and width. Record both for a deployment.</p>
+<h2 id="concept-2"><span class="zh">2. 從線速估算單向上限</span><span class="en">2. Estimate a one-way line-rate bound</span></h2>
+<p class="zh">用 32 GT/s、x4、128b/130b 做例子。乘上四條 Lane 和 128 除以 130 的比例，再除以 8，可得約 15.75 GB/s 的單向編碼後上限。</p><p class="en">For 32 GT/s, x4, and 128b/130b, multiply by four lanes and the ratio 128 over 130, then divide by eight. The one-way upper bound after line coding is about 15.75 gigabytes per second.</p>
+<h2 id="concept-3"><span class="zh">3. 量測時把開銷列出</span><span class="en">3. Account for overhead in measurements</span></h2>
+<p class="zh">實際有效負載還受到 Header、Completion 形態、封包尺寸、Credit、平台路徑及軟體影響。先固定方向與工作負載，再做公平比較。</p><p class="en">Actual payload rate also depends on headers, completion shape, packet size, credits, the platform path, and software. Hold direction and workload constant when comparing results.</p>
+<h2 id="concept-4"><span class="zh">4. 依問題選規格入口</span><span class="en">4. Choose the spec entry by question</span></h2>
+<p class="zh">拓樸先回第 1 章，交易從第 2 章，重送翻第 3 章，訓練看第 4 章，暫存器查第 7 章。切換規格版本時先看 Revision History 與適用的勘誤。</p><p class="en">Start with Chapter 1 for topology, 2 for transactions, 3 for replay, 4 for training, and 7 for registers. Review revision history and relevant errata when changing baselines.</p>
+<h3><span class="zh">用速率比對世代</span><span class="en">Compare generations by transfer rate</span></h3>
+<div class="table-wrap"><table>
+  <thead><tr><th><span class="zh">世代</span><span class="en">Generation</span></th><th><span class="zh">速率（GT/s／Lane）</span><span class="en">Rate (GT/s per lane)</span></th><th><span class="zh">編碼或模式</span><span class="en">Coding or mode</span></th></tr></thead>
+  <tbody>
+    <tr><th scope="row">1, 2</th><td>2.5, 5</td><td>NRZ, 8b/10b</td></tr>
+    <tr><th scope="row">3, 4, 5</th><td>8, 16, 32</td><td>NRZ, 128b/130b</td></tr>
+    <tr><th scope="row">6, 7</th><td>64, 128</td><td>PAM4, Flit Mode</td></tr>
+    <tr><th scope="row">8 <span class="zh">草案</span><span class="en">draft</span></th><td>256 <span class="zh">規劃目標</span><span class="en">target</span></td><td><span class="zh">請以定稿條件為準</span><span class="en">Use the final specification for requirements.</span></td></tr>
+  </tbody>
+</table></div>
+<p><a href="https://pcisig.com/pci-express-6.0-specification">PCIe 6.0</a> · <a href="https://pcisig.com/faq?field_category_value%255B%5D=pci_express_4.0&amp;page=3">PCIe 7.0 FAQ</a> · <a href="https://pcisig.com/blog/pcier-80-specification-draft-05-now-available-track-2560-gts-transfer-speeds-2028">PCIe 8.0 draft announcement</a></p>
+<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
+<div class="widget lesson-trace" data-lesson-trace>
+  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
+  <div class="w-body">
+    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
+    <div class="w-controls">
+      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
+      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
+      <span class="hint" data-trace-progress aria-live="polite"></span>
+    </div>
+    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">分開版本與協商結果</span><span class="en">Distinguish spec revision from negotiation</span></span></h3><p class="zh">Base Specification 版本描述一套規則。Link Status 顯示目前協商到的速率及寬度，部署時兩者都應記錄。</p><p class="en">A Base Specification revision identifies a rule set. Link Status reports the trained speed and width. Record both for a deployment.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">從線速估算單向上限</span><span class="en">Estimate a one-way line-rate bound</span></span></h3><p class="zh">用 32 GT/s、x4、128b/130b 做例子。乘上四條 Lane 和 128 除以 130 的比例，再除以 8，可得約 15.75 GB/s 的單向編碼後上限。</p><p class="en">For 32 GT/s, x4, and 128b/130b, multiply by four lanes and the ratio 128 over 130, then divide by eight. The one-way upper bound after line coding is about 15.75 gigabytes per second.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">量測時把開銷列出</span><span class="en">Account for overhead in measurements</span></span></h3><p class="zh">實際有效負載還受到 Header、Completion 形態、封包尺寸、Credit、平台路徑及軟體影響。先固定方向與工作負載，再做公平比較。</p><p class="en">Actual payload rate also depends on headers, completion shape, packet size, credits, the platform path, and software. Hold direction and workload constant when comparing results.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">依問題選規格入口</span><span class="en">Choose the spec entry by question</span></span></h3><p class="zh">拓樸先回第 1 章，交易從第 2 章，重送翻第 3 章，訓練看第 4 章，暫存器查第 7 章。切換規格版本時先看 Revision History 與適用的勘誤。</p><p class="en">Start with Chapter 1 for topology, 2 for transactions, 3 for replay, 4 for training, and 7 for registers. Review revision history and relevant errata when changing baselines.</p></div>
+    <div data-trace-step class="lesson-step" hidden><p class="zh">同時確認兩端的能力、實際訓練得到的速率與寬度、運作模式和應用封包。測量時分清單方向、雙方向總和及有效資料量。</p><p class="en">Confirm both ends&#x27; capabilities, the trained speed and width, the active mode, and the workload packet mix. Distinguish one-way throughput, bidirectional total, and useful payload.</p></div>
+  </div>
+</div>
+<div class="box ok">
+  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
+  <p class="zh">同時確認兩端的能力、實際訓練得到的速率與寬度、運作模式和應用封包。測量時分清單方向、雙方向總和及有效資料量。</p><p class="en">Confirm both ends&#x27; capabilities, the trained speed and width, the active mode, and the workload packet mix. Distinguish one-way throughput, bidirectional total, and useful payload.</p>
+</div>
+<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
+<div class="box warn"><p class="zh">GT/s 表示每條 Lane 的傳輸速率。把它換成有效 GB/s 前，先確定編碼、方向、Lane 數與封包開銷。</p><p class="en">GT/s expresses a transfer rate per lane. Before estimating useful GB/s, identify encoding, direction, lane count, and protocol overhead.</p></div>
+<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
+<p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
+<div class="table-wrap"><table class="specmap">
+  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
+  <tbody>
+<tr><th scope="row">§1.2、Table 1-1</th><td><span class="zh">查速率、調變與編碼關係。</span><span class="en">Compare transfer rates, modulation, and coding.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><th scope="row">第 8 章、Revision History</th><td><span class="zh">在相同基準版本下核對電氣條件和版本差異。</span><span class="en">Check electrical conditions and revision changes against a pinned baseline.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
+  </tbody>
+</table></div>
+<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">1. 哪些欄位能告訴你實際 Link 速率與寬度？</span><span class="en">1. What reports actual link speed and width?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Link Status</span><span class="en">Link Status</span></label>
+    <label><input type="radio" value="b"><span class="zh">文件封面上的 Base Specification 版本</span><span class="en">The spec revision on a document cover</span></label>
+    <div class="explain"><span class="zh">答案為「Link Status」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Link Status.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. x4 的上限應先指定什麼條件？</span><span class="en">2. What should a quoted x4 bandwidth bound first specify?</span></div>
+    <label><input type="radio" value="a"><span class="zh">裝置的 BAR 數目</span><span class="en">The number of device BARs</span></label>
+    <label><input type="radio" value="b"><span class="zh">方向、速率及編碼</span><span class="en">Direction, rate, and encoding</span></label>
+    <div class="explain"><span class="zh">答案為「方向、速率及編碼」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Direction, rate, and encoding.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？Base Specification 版本描述一套規則。Link Status 顯示目前協商到的速率及寬度，部署時兩者都應記錄。</span><span class="en">3. Which concept explains the following? A Base Specification revision identifies a rule set. Link Status reports the trained speed and width. Record both for a deployment.</span></div>
+    <label><input type="radio" value="a"><span class="zh">分開版本與協商結果</span><span class="en">Distinguish spec revision from negotiation</span></label>
+    <label><input type="radio" value="b"><span class="zh">量測時把開銷列出</span><span class="en">Account for overhead in measurements</span></label>
+    <div class="explain"><span class="zh">Base Specification 版本描述一套規則。Link Status 顯示目前協商到的速率及寬度，部署時兩者都應記錄。</span><span class="en">A Base Specification revision identifies a rule set. Link Status reports the trained speed and width. Record both for a deployment.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？實際有效負載還受到 Header、Completion 形態、封包尺寸、Credit、平台路徑及軟體影響。先固定方向與工作負載，再做公平比較。</span><span class="en">4. Which concept explains the following? Actual payload rate also depends on headers, completion shape, packet size, credits, the platform path, and software. Hold direction and workload constant when comparing results.</span></div>
+    <label><input type="radio" value="a"><span class="zh">從線速估算單向上限</span><span class="en">Estimate a one-way line-rate bound</span></label>
+    <label><input type="radio" value="b"><span class="zh">量測時把開銷列出</span><span class="en">Account for overhead in measurements</span></label>
+    <div class="explain"><span class="zh">實際有效負載還受到 Header、Completion 形態、封包尺寸、Credit、平台路徑及軟體影響。先固定方向與工作負載，再做公平比較。</span><span class="en">Actual payload rate also depends on headers, completion shape, packet size, credits, the platform path, and software. Hold direction and workload constant when comparing results.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. PCIe 6.4 第 4 章的哪一節說明 Receiver Lane Margining？</span><span class="en">5. Which section in PCIe 6.4 Chapter 4 covers receiver lane margining?</span></div>
+    <label><input type="radio" value="a">§4.2.16</label>
+    <label><input type="radio" value="b">§4.2.18</label>
+    <div class="explain"><span class="zh">答案是 §4.2.18。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §4.2.18. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+  </div>
+</div>
+<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+<div class="media" data-slug="11-generations-reading-spec"></div>
+</main>
+<nav class="toc"></nav>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+</body>
+</html>

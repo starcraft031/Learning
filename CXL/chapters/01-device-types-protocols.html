@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>三種裝置、三個協定</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-root="../" data-page="chapter" data-ch="01">
+
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+<header class="ch-head">
+  <div class="kicker">CXL · CHAPTER 01</div>
+  <h1><span class="zh">三種裝置、三個協定</span><span class="en">Three device types, three protocols</span></h1>
+  <div class="ch-meta"><span class="pill">Rev 3.2</span><span class="pill spec">§2.1–2.3, Ch 3</span></div>
+</header>
+<div class="box goals">
+  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
+  <ul>
+    <li><span class="zh">解釋「每種類型都有 CXL.io」與「Type 1 從主機記憶體取資料」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
+    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
+    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  </ul>
+</div>
+<div class="box tldr"><p class="zh">Type 1/2/3 與 CXL.io/.cache/.mem 的對應；HDM-H、HDM-D、HDM-DB 是什麼。</p><p class="en">How Type 1/2/3 map to CXL.io/.cache/.mem; what HDM-H, HDM-D and HDM-DB mean.</p></div>
+<div class="box predict">
+  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">加速器要快取主機資料，又有本地記憶體要供主機存取。應先研究哪一類 CXL 裝置？</p><p class="en">An accelerator caches host data and has local memory the host must access. Which type is the starting point?</p>
+</div>
+<h2 id="concept-1"><span class="zh">1. 每種類型都有 CXL.io</span><span class="en">1. Every device type uses CXL.io</span></h2>
+<p class="zh">主機以 CXL.io 探索及配置裝置，包含讀設定空間與使用其資源。接著再依應用選擇需要的一致性與記憶體協定。</p><p class="en">The host uses CXL.io to discover and configure devices, including configuration reads and access to their resources. Coherence and memory protocols follow the use case.</p>
+<h2 id="concept-2"><span class="zh">2. Type 1 從主機記憶體取資料</span><span class="en">2. Type 1 works with host memory</span></h2>
+<p class="zh">沒有需要透過 CXL.mem 暴露給主機的本地記憶體時，支援 CXL.cache 的加速器仍可以一致地快取主機資料。</p><p class="en">An accelerator can cache host data coherently through CXL.cache without exposing local memory to the host through CXL.mem.</p>
+<h2 id="concept-3"><span class="zh">3. Type 2 也有裝置記憶體</span><span class="en">3. Type 2 also provides device memory</span></h2>
+<p class="zh">Type 2 加速器可同時使用主機資料及自己的本地記憶體。設計時分開主機快取一致性和主機對裝置記憶體的存取。</p><p class="en">A Type 2 accelerator can work with host data and its own local memory. Treat coherence for host memory and host access to device memory as separate system paths.</p>
+<h2 id="concept-4"><span class="zh">4. Type 3 提供主機記憶體容量</span><span class="en">4. Type 3 provides host memory capacity</span></h2>
+<p class="zh">Type 3 通常用於記憶體擴充。主機透過 CXL.io 做管理及透過 CXL.mem 存取已映射容量。容量可能依裝置設計為 volatile 或 persistent。</p><p class="en">Type 3 commonly serves memory expansion. The host manages it through CXL.io and accesses mapped capacity through CXL.mem. Capacity may be volatile or persistent, depending on the device.</p>
+<h3><span class="zh">區分 Host-Managed Device Memory 方式</span><span class="en">Distinguish HDM coherence modes</span></h3>
+<p class="zh">讀 Type 2 與 Type 3 的案例時，另外標示 HDM-H、HDM-D 或 HDM-DB。§2.2.1 與 §2.2.2 分別提供 Back-Invalidate 與 Bias-based Coherency 的入口。第 04 章再用交易方向對照。</p><p class="en">When reading a Type 2 or Type 3 example, record whether it uses HDM-H, HDM-D, or HDM-DB. Sections 2.2.1 and 2.2.2 are entry points for back-invalidate and bias-based coherence. Chapter 04 compares the transaction flows.</p>
+<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
+<div class="widget lesson-trace" data-lesson-trace>
+  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
+  <div class="w-body">
+    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
+    <div class="w-controls">
+      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
+      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
+      <span class="hint" data-trace-progress aria-live="polite"></span>
+    </div>
+    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">每種類型都有 CXL.io</span><span class="en">Every device type uses CXL.io</span></span></h3><p class="zh">主機以 CXL.io 探索及配置裝置，包含讀設定空間與使用其資源。接著再依應用選擇需要的一致性與記憶體協定。</p><p class="en">The host uses CXL.io to discover and configure devices, including configuration reads and access to their resources. Coherence and memory protocols follow the use case.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">Type 1 從主機記憶體取資料</span><span class="en">Type 1 works with host memory</span></span></h3><p class="zh">沒有需要透過 CXL.mem 暴露給主機的本地記憶體時，支援 CXL.cache 的加速器仍可以一致地快取主機資料。</p><p class="en">An accelerator can cache host data coherently through CXL.cache without exposing local memory to the host through CXL.mem.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">Type 2 也有裝置記憶體</span><span class="en">Type 2 also provides device memory</span></span></h3><p class="zh">Type 2 加速器可同時使用主機資料及自己的本地記憶體。設計時分開主機快取一致性和主機對裝置記憶體的存取。</p><p class="en">A Type 2 accelerator can work with host data and its own local memory. Treat coherence for host memory and host access to device memory as separate system paths.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">Type 3 提供主機記憶體容量</span><span class="en">Type 3 provides host memory capacity</span></span></h3><p class="zh">Type 3 通常用於記憶體擴充。主機透過 CXL.io 做管理及透過 CXL.mem 存取已映射容量。容量可能依裝置設計為 volatile 或 persistent。</p><p class="en">Type 3 commonly serves memory expansion. The host manages it through CXL.io and accesses mapped capacity through CXL.mem. Capacity may be volatile or persistent, depending on the device.</p></div>
+    <div data-trace-step class="lesson-step" hidden><p class="zh">Type 2 同時有 CXL.io、CXL.cache 和 CXL.mem 的角色，符合這個加速器案例。類型確認後仍要檢查實際裝置及主機支援的功能。</p><p class="en">Type 2 combines the roles of CXL.io, CXL.cache, and CXL.mem for this accelerator example. Verify what the actual device and host implement after identifying the type.</p></div>
+  </div>
+</div>
+<div class="box ok">
+  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
+  <p class="zh">Type 2 同時有 CXL.io、CXL.cache 和 CXL.mem 的角色，符合這個加速器案例。類型確認後仍要檢查實際裝置及主機支援的功能。</p><p class="en">Type 2 combines the roles of CXL.io, CXL.cache, and CXL.mem for this accelerator example. Verify what the actual device and host implement after identifying the type.</p>
+</div>
+<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
+<div class="box warn"><p class="zh">裝置 Type 提供架構分類。部署時仍要檢查協商功能、支援的記憶體模式與軟體政策。</p><p class="en">The device type is an architectural classification. A deployment still needs negotiated feature, memory mode, and software-policy checks.</p></div>
+<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
+<p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+<div class="table-wrap"><table class="specmap">
+  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
+  <tbody>
+<tr><th scope="row">§2.1–2.3</th><td><span class="zh">比較 Type 1、Type 2、Type 3。</span><span class="en">Compare Type 1, Type 2, and Type 3 devices.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><th scope="row">§3.1–3.3</th><td><span class="zh">依流量方向選讀 CXL.io、CXL.cache、CXL.mem。</span><span class="en">Use traffic direction to pick CXL.io, CXL.cache, or CXL.mem.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
+  </tbody>
+</table></div>
+<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">1. 典型的記憶體擴充器是哪一類？</span><span class="en">1. What is the typical device type for memory expansion?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Type 3</span><span class="en">Type 3</span></label>
+    <label><input type="radio" value="b"><span class="zh">Type 1</span><span class="en">Type 1</span></label>
+    <div class="explain"><span class="zh">答案為「Type 3」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Type 3.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. 哪個協定提供組態存取？</span><span class="en">2. Which protocol carries configuration accesses?</span></div>
+    <label><input type="radio" value="a"><span class="zh">CXL.mem</span><span class="en">CXL.mem</span></label>
+    <label><input type="radio" value="b"><span class="zh">CXL.io</span><span class="en">CXL.io</span></label>
+    <div class="explain"><span class="zh">答案為「CXL.io」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “CXL.io.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？主機以 CXL.io 探索及配置裝置，包含讀設定空間與使用其資源。接著再依應用選擇需要的一致性與記憶體協定。</span><span class="en">3. Which concept explains the following? The host uses CXL.io to discover and configure devices, including configuration reads and access to their resources. Coherence and memory protocols follow the use case.</span></div>
+    <label><input type="radio" value="a"><span class="zh">每種類型都有 CXL.io</span><span class="en">Every device type uses CXL.io</span></label>
+    <label><input type="radio" value="b"><span class="zh">Type 2 也有裝置記憶體</span><span class="en">Type 2 also provides device memory</span></label>
+    <div class="explain"><span class="zh">主機以 CXL.io 探索及配置裝置，包含讀設定空間與使用其資源。接著再依應用選擇需要的一致性與記憶體協定。</span><span class="en">The host uses CXL.io to discover and configure devices, including configuration reads and access to their resources. Coherence and memory protocols follow the use case.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？Type 2 加速器可同時使用主機資料及自己的本地記憶體。設計時分開主機快取一致性和主機對裝置記憶體的存取。</span><span class="en">4. Which concept explains the following? A Type 2 accelerator can work with host data and its own local memory. Treat coherence for host memory and host access to device memory as separate system paths.</span></div>
+    <label><input type="radio" value="a"><span class="zh">Type 1 從主機記憶體取資料</span><span class="en">Type 1 works with host memory</span></label>
+    <label><input type="radio" value="b"><span class="zh">Type 2 也有裝置記憶體</span><span class="en">Type 2 also provides device memory</span></label>
+    <div class="explain"><span class="zh">Type 2 加速器可同時使用主機資料及自己的本地記憶體。設計時分開主機快取一致性和主機對裝置記憶體的存取。</span><span class="en">A Type 2 accelerator can work with host data and its own local memory. Treat coherence for host memory and host access to device memory as separate system paths.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. CXL 3.2 §2.2 中，哪一節對應 HDM-DB 的 Back-Invalidate Snoop？</span><span class="en">5. Which CXL 3.2 §2.2 subsection covers Back-Invalidate snooping for HDM-DB?</span></div>
+    <label><input type="radio" value="a">§2.2.2</label>
+    <label><input type="radio" value="b">§2.2.1</label>
+    <div class="explain"><span class="zh">答案是 §2.2.1。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §2.2.1. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+  </div>
+</div>
+<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+<div class="media" data-slug="01-device-types-protocols"></div>
+</main>
+<nav class="toc"></nav>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+</body>
+</html>

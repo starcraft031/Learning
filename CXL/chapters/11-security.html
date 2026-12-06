@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>安全性：IDE 與 TSP</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-root="../" data-page="chapter" data-ch="11">
+
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+<header class="ch-head">
+  <div class="kicker">CXL · CHAPTER 11</div>
+  <h1><span class="zh">安全性：IDE 與 TSP</span><span class="en">Security: IDE &amp; TSP</span></h1>
+  <div class="ch-meta"><span class="pill">Rev 3.2</span><span class="pill spec">Ch 11</span></div>
+</header>
+<div class="box goals">
+  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
+  <ul>
+    <li><span class="zh">解釋「先畫出要保護的界面」與「CXL.io 與 cachemem 的 IDE 分別查」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
+    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
+    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  </ul>
+</div>
+<div class="box tldr"><p class="zh">CXL.cachemem IDE、金鑰管理 CXL_IDE_KM，以及讓機密 VM 使用 CXL 記憶體的 TSP。</p><p class="en">CXL.cachemem IDE, CXL_IDE_KM key management, and TSP for confidential VMs using CXL memory.</p></div>
+<div class="box predict">
+  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">主機啟用了 CXL Link 上的 IDE。這是否足以指定哪個 TEE 可以使用某段 Type 3 memory？</p><p class="en">A host enables IDE on its CXL link. Is that sufficient to determine which TEE may use a region of Type 3 memory?</p>
+</div>
+<h2 id="concept-1"><span class="zh">1. 先畫出要保護的界面</span><span class="en">1. Identify the protected boundaries</span></h2>
+<p class="zh">畫出主機、交換器及記憶體裝置的信任邊界。將憑證與量測、線上資料及指定記憶體範圍列成三個獨立的驗證項目。</p><p class="en">Draw trust boundaries for the host, switch, and memory device. Treat credentials and measurements, data in flight, and assigned address ranges as independent checks.</p>
+<h2 id="concept-2"><span class="zh">2. CXL.io 與 cachemem 的 IDE 分別查</span><span class="en">2. Look up IDE for I/O and cachemem separately</span></h2>
+<p class="zh">CXL.io 有 PCIe 相關的 IDE 機制。CXL.cachemem 則有自己的保護規則。配置前確認雙方模式、能力、信任域與流量路徑。</p><p class="en">CXL.io uses PCIe-related IDE mechanisms. CXL.cachemem has its own protection rules. Confirm both sides&#x27; modes, capabilities, trust domains, and traffic paths.</p>
+<h2 id="concept-3"><span class="zh">3. 金鑰管理是獨立流程</span><span class="en">3. Key management is a separate process</span></h2>
+<p class="zh">保護機制需要安全協調金鑰與相關狀態，並依支援的流程開始與結束保護。檢查時應有可追蹤的狀態、版本和錯誤通報。</p><p class="en">Protection requires coordinating keys and associated state and entering or leaving protection through a supported flow. Capture state, version, and error information for verification.</p>
+<h2 id="concept-4"><span class="zh">4. TSP 面向受信任記憶體使用</span><span class="en">4. TSP addresses trusted use of memory</span></h2>
+<p class="zh">CXL 3.2 的 Trusted Execution Environments Security Protocol 定義支援裝置與主機之間的安全控制。實作需按裝置能力及平台信任策略選擇條件。</p><p class="en">CXL 3.2&#x27;s Trusted Execution Environments Security Protocol defines security controls for supporting host and device combinations. Device capabilities and platform trust policy guide deployment.</p>
+<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
+<div class="widget lesson-trace" data-lesson-trace>
+  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
+  <div class="w-body">
+    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
+    <div class="w-controls">
+      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
+      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
+      <span class="hint" data-trace-progress aria-live="polite"></span>
+    </div>
+    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">先畫出要保護的界面</span><span class="en">Identify the protected boundaries</span></span></h3><p class="zh">畫出主機、交換器及記憶體裝置的信任邊界。將憑證與量測、線上資料及指定記憶體範圍列成三個獨立的驗證項目。</p><p class="en">Draw trust boundaries for the host, switch, and memory device. Treat credentials and measurements, data in flight, and assigned address ranges as independent checks.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">CXL.io 與 cachemem 的 IDE 分別查</span><span class="en">Look up IDE for I/O and cachemem separately</span></span></h3><p class="zh">CXL.io 有 PCIe 相關的 IDE 機制。CXL.cachemem 則有自己的保護規則。配置前確認雙方模式、能力、信任域與流量路徑。</p><p class="en">CXL.io uses PCIe-related IDE mechanisms. CXL.cachemem has its own protection rules. Confirm both sides&#x27; modes, capabilities, trust domains, and traffic paths.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">金鑰管理是獨立流程</span><span class="en">Key management is a separate process</span></span></h3><p class="zh">保護機制需要安全協調金鑰與相關狀態，並依支援的流程開始與結束保護。檢查時應有可追蹤的狀態、版本和錯誤通報。</p><p class="en">Protection requires coordinating keys and associated state and entering or leaving protection through a supported flow. Capture state, version, and error information for verification.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">TSP 面向受信任記憶體使用</span><span class="en">TSP addresses trusted use of memory</span></span></h3><p class="zh">CXL 3.2 的 Trusted Execution Environments Security Protocol 定義支援裝置與主機之間的安全控制。實作需按裝置能力及平台信任策略選擇條件。</p><p class="en">CXL 3.2&#x27;s Trusted Execution Environments Security Protocol defines security controls for supporting host and device combinations. Device capabilities and platform trust policy guide deployment.</p></div>
+    <div data-trace-step class="lesson-step" hidden><p class="zh">IDE 保護配置範圍內的傳輸。平台要另外確認記憶體資源的存取策略、信任建立方式，以及在支援時 CXL TSP 提供的安全性機制。</p><p class="en">IDE protects transfers within its configured scope. The platform must also check memory-access policy, how it establishes trust, and the applicable CXL TSP mechanisms where supported.</p></div>
+  </div>
+</div>
+<div class="box ok">
+  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
+  <p class="zh">IDE 保護配置範圍內的傳輸。平台要另外確認記憶體資源的存取策略、信任建立方式，以及在支援時 CXL TSP 提供的安全性機制。</p><p class="en">IDE protects transfers within its configured scope. The platform must also check memory-access policy, how it establishes trust, and the applicable CXL TSP mechanisms where supported.</p>
+</div>
+<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
+<div class="box warn"><p class="zh">連結上的機密性、裝置認證和位址範圍的存取政策應逐項查驗。各自涵蓋不同的信任邊界。</p><p class="en">Check link confidentiality, device authentication, and address-range access policy independently. They protect different trust boundaries.</p></div>
+<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
+<p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+<div class="table-wrap"><table class="specmap">
+  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
+  <tbody>
+<tr><th scope="row">§11.1–11.4</th><td><span class="zh">比較 CXL.io IDE、cachemem IDE 及金鑰管理。</span><span class="en">Compare CXL.io IDE, cachemem IDE, and key management.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><th scope="row">§11.5</th><td><span class="zh">查 CXL TSP 的角色、能力與條件。</span><span class="en">Read the roles, capabilities, and requirements of CXL TSP.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
+  </tbody>
+</table></div>
+<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">1. 哪一項負責已配置連結上的傳輸保護？</span><span class="en">1. What protects traffic on a configured link?</span></div>
+    <label><input type="radio" value="a"><span class="zh">IDE</span><span class="en">IDE</span></label>
+    <label><input type="radio" value="b"><span class="zh">HDM interleave granularity</span><span class="en">HDM interleave granularity</span></label>
+    <div class="explain"><span class="zh">答案為「IDE」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “IDE.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. 查可信任環境使用 CXL 記憶體的額外控制，先找哪個協定？</span><span class="en">2. Which protocol addresses additional controls for trusted CXL memory use?</span></div>
+    <label><input type="radio" value="a"><span class="zh">PCIe MSI</span><span class="en">PCIe MSI</span></label>
+    <label><input type="radio" value="b"><span class="zh">CXL TSP</span><span class="en">CXL TSP</span></label>
+    <div class="explain"><span class="zh">答案為「CXL TSP」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “CXL TSP.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？畫出主機、交換器及記憶體裝置的信任邊界。將憑證與量測、線上資料及指定記憶體範圍列成三個獨立的驗證項目。</span><span class="en">3. Which concept explains the following? Draw trust boundaries for the host, switch, and memory device. Treat credentials and measurements, data in flight, and assigned address ranges as independent checks.</span></div>
+    <label><input type="radio" value="a"><span class="zh">先畫出要保護的界面</span><span class="en">Identify the protected boundaries</span></label>
+    <label><input type="radio" value="b"><span class="zh">金鑰管理是獨立流程</span><span class="en">Key management is a separate process</span></label>
+    <div class="explain"><span class="zh">畫出主機、交換器及記憶體裝置的信任邊界。將憑證與量測、線上資料及指定記憶體範圍列成三個獨立的驗證項目。</span><span class="en">Draw trust boundaries for the host, switch, and memory device. Treat credentials and measurements, data in flight, and assigned address ranges as independent checks.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？保護機制需要安全協調金鑰與相關狀態，並依支援的流程開始與結束保護。檢查時應有可追蹤的狀態、版本和錯誤通報。</span><span class="en">4. Which concept explains the following? Protection requires coordinating keys and associated state and entering or leaving protection through a supported flow. Capture state, version, and error information for verification.</span></div>
+    <label><input type="radio" value="a"><span class="zh">CXL.io 與 cachemem 的 IDE 分別查</span><span class="en">Look up IDE for I/O and cachemem separately</span></label>
+    <label><input type="radio" value="b"><span class="zh">金鑰管理是獨立流程</span><span class="en">Key management is a separate process</span></label>
+    <div class="explain"><span class="zh">保護機制需要安全協調金鑰與相關狀態，並依支援的流程開始與結束保護。檢查時應有可追蹤的狀態、版本和錯誤通報。</span><span class="en">Protection requires coordinating keys and associated state and entering or leaving protection through a supported flow. Capture state, version, and error information for verification.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. CXL 3.2 §11.5 中，哪一節說明 TSP 的威脅模型？</span><span class="en">5. Which CXL 3.2 §11.5 subsection describes the TSP threat model?</span></div>
+    <label><input type="radio" value="a">§11.5.4</label>
+    <label><input type="radio" value="b">§11.5.3</label>
+    <div class="explain"><span class="zh">答案是 §11.5.3。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §11.5.3. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+  </div>
+</div>
+<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+<div class="media" data-slug="11-security"></div>
+</main>
+<nav class="toc"></nav>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+</body>
+</html>

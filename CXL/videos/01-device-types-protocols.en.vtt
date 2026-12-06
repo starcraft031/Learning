@@ -1,0 +1,73 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.569
+This chapter looks at three device types, three protocols.
+
+00:00:04.652 --> 00:00:11.601
+How Type 1/2/3 map to CXL.io/.cache/.mem;
+
+00:00:11.684 --> 00:00:16.618
+what HDM-H, HDM-D and HDM-DB mean.
+
+00:00:17.200 --> 00:00:22.498
+An accelerator caches host data and has local memory the host must access.
+
+00:00:22.582 --> 00:00:25.106
+Which type is the starting point?
+
+00:00:25.600 --> 00:00:33.278
+The host uses CXL.io to discover and configure devices, including configuration reads and access to
+
+00:00:33.361 --> 00:00:35.176
+their resources.
+
+00:00:35.259 --> 00:00:39.063
+Coherence and memory protocols follow the use case.
+
+00:00:39.600 --> 00:00:46.578
+An accelerator can cache host data coherently through CXL.cache without exposing local memory to
+
+00:00:46.661 --> 00:00:49.825
+the host through CXL.mem.
+
+00:00:50.400 --> 00:00:55.269
+A Type 2 accelerator can work with host data and its own local memory.
+
+00:00:55.352 --> 00:01:01.205
+Treat coherence for host memory and host access to device memory as separate system paths.
+
+00:01:01.800 --> 00:01:05.119
+Type 3 commonly serves memory expansion.
+
+00:01:05.202 --> 00:01:12.160
+The host manages it through CXL.io and accesses mapped capacity through CXL.mem.
+
+00:01:12.244 --> 00:01:16.902
+Capacity may be volatile or persistent, depending on the device.
+
+00:01:17.400 --> 00:01:26.748
+Type 2 combines the roles of CXL.io, CXL.cache, and CXL.mem for this accelerator example.
+
+00:01:26.831 --> 00:01:31.890
+Verify what the actual device and host implement after identifying the type.
+
+00:01:32.400 --> 00:01:36.049
+Which protocol carries configuration accesses?
+
+00:01:36.132 --> 00:01:39.816
+The device type is an architectural classification.
+
+00:01:39.899 --> 00:01:45.823
+A deployment still needs negotiated feature, memory mode, and software-policy checks.
+
+00:01:45.906 --> 00:01:48.675
+The answer is CXL.io.
+
+00:01:49.200 --> 00:01:53.239
+Compare Type 1, Type 2, and Type 3 devices.
+
+00:01:53.322 --> 00:02:01.036
+Use traffic direction to pick CXL.io, CXL.cache, or CXL.mem.
+
+00:02:01.119 --> 00:02:03.393
+Continue with Chapter 2.

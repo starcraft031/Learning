@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data Link Layer：可靠傳輸</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="04">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">PCIe · Base 6.4 · 04</div>
+  <h1><span class="zh">Data Link Layer：可靠傳輸</span><span class="en">Data Link Layer: reliable delivery</span></h1>
+  <div class="sub"><span class="zh">DLLP、Sequence Number、LCRC、ACK/NAK 與 Replay Buffer；Flit Mode 下的重送改變。</span><span class="en">DLLPs, sequence numbers, LCRC, ACK/NAK and the replay buffer; what changes in Flit Mode.</span></div>
+  <aside class="notes"><p class="zh">這一章來看Data Link Layer：可靠傳輸。DLLP、Sequence Number、LCRC、ACK/NAK 與 Replay Buffer；Flit Mode 下的重送改變。</p><p class="en">This chapter looks at data Link Layer: reliable delivery. DLLPs, sequence numbers, LCRC, ACK/NAK and the replay buffer; what changes in Flit Mode.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">Switch 與 Endpoint 間有短暫傳輸錯誤。哪一端能重送，原 CPU 需要重新發出 MMIO 讀取嗎？</p><p class="en">A brief error corrupts a packet between a switch and endpoint. Which side can replay it, and does the CPU need to reissue its MMIO read?</p></div>
+  <aside class="notes"><p class="zh">Switch 與 Endpoint 間有短暫傳輸錯誤。哪一端能重送，原 CPU 需要重新發出 MMIO 讀取嗎？</p><p class="en">A brief error corrupts a packet between a switch and endpoint. Which side can replay it, and does the CPU need to reissue its MMIO read?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">傳送端保留副本</span><span class="en">The transmitter keeps a copy</span></h2>
+  <div class="card tl"><p class="zh">在 Non-Flit Mode，Link 傳送端為 TLP 加上自己的序號和 LCRC。在取得足夠的確認前，傳送端保留可用於重送的副本。</p><p class="en">In non-Flit Mode the link transmitter adds its own sequence number and LCRC. It keeps a copy for retry until the required acknowledgment arrives.</p></div>
+  <aside class="notes"><p class="zh">在 Non-Flit Mode，Link 傳送端為 TLP 加上自己的序號和 LCRC。在取得足夠的確認前，傳送端保留可用於重送的副本。</p><p class="en">In non-Flit Mode the link transmitter adds its own sequence number and LCRC. It keeps a copy for retry until the required acknowledgment arrives.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">接收端核對序號及 LCRC</span><span class="en">The receiver checks sequence and LCRC</span></h2>
+  <div class="card dll"><p class="zh">接收端檢查封包是否完整，以及是否為預期序號。序號也幫助判別已處理過的重複封包，避免重送時重複上交交易。</p><p class="en">The receiver checks packet integrity and the expected sequence number. The sequence check also identifies duplicates so replay does not deliver the same transaction twice.</p></div>
+  <aside class="notes"><p class="zh">接收端檢查封包是否完整，以及是否為預期序號。序號也幫助判別已處理過的重複封包，避免重送時重複上交交易。</p><p class="en">The receiver checks packet integrity and the expected sequence number. The sequence check also identifies duplicates so replay does not deliver the same transaction twice.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">NAK 或逾時觸發重送</span><span class="en">NAK or timeout can trigger replay</span></h2>
+  <div class="card phy"><p class="zh">NAK 告知傳送端有錯誤需要重送。若等不到 ACK，Replay Timer 也可觸發重送。排查時先定位出錯方向和最早仍未確認的單元。</p><p class="en">A NAK tells the sender that retry is needed. A replay timer can also trigger retry when acknowledgment does not arrive. Identify the failing link direction and the earliest unacknowledged unit.</p></div>
+  <aside class="notes"><p class="zh">NAK 告知傳送端有錯誤需要重送。若等不到 ACK，Replay Timer 也可觸發重送。排查時先定位出錯方向和最早仍未確認的單元。</p><p class="en">A NAK tells the sender that retry is needed. A replay timer can also trigger retry when acknowledgment does not arrive. Identify the failing link direction and the earliest unacknowledged unit.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">Flit Mode 改變保護粒度</span><span class="en">Flit Mode changes the unit of protection</span></h2>
+  <div class="card sw"><p class="zh">Flit Mode 以 Flit 為保護與重送單元，搭配 FEC 和 CRC。在 trace 中先確認模式，再決定要追蹤 TLP 序號或 Flit 的確認狀態。</p><p class="en">Flit Mode protects and retries flits, using FEC and CRC. Find the mode in a trace before looking for a TLP sequence number or flit acknowledgment state.</p></div>
+  <aside class="notes"><p class="zh">Flit Mode 以 Flit 為保護與重送單元，搭配 FEC 和 CRC。在 trace 中先確認模式，再決定要追蹤 TLP 序號或 Flit 的確認狀態。</p><p class="en">Flit Mode protects and retries flits, using FEC and CRC. Find the mode in a trace before looking for a TLP sequence number or flit acknowledgment state.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">在可恢復的 Non-Flit Mode 範例中，該段 Link 的傳送端保留 TLP 副本，依確認狀態從 Replay Buffer 重送。交易層原有請求仍等待 Completion。</p><p class="en">In this recoverable non-Flit Mode example, the transmitting side of that link retains the TLP and replays it from its retry buffer. The original request remains outstanding at the transaction layer.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">Link 傳送端</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Link transmitter</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">保留副本</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Keep a copy</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">Replay Buffer</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Replay buffer</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">必要時重送</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Replay if needed</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">Link 接收端</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Link receiver</text></svg></div>
+  <aside class="notes"><p class="zh">在可恢復的 Non-Flit Mode 範例中，該段 Link 的傳送端保留 TLP 副本，依確認狀態從 Replay Buffer 重送。交易層原有請求仍等待 Completion。</p><p class="en">In this recoverable non-Flit Mode example, the transmitting side of that link retains the TLP and replays it from its retry buffer. The original request remains outstanding at the transaction layer.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">在 Non-Flit Mode，誰持有供重送的副本？</p><p class="en">Who holds a copy for replay in non-Flit Mode?</p></div>
+  <p class="zh">ACK 可以累積確認同一段 Link 上的多筆 TLP，而且確認的範圍在該 Link。</p><p class="en">An ACK can cover several TLPs cumulatively and applies to that one link.</p>
+  <aside class="notes"><p class="zh">在 Non-Flit Mode，誰持有供重送的副本？ACK 可以累積確認同一段 Link 上的多筆 TLP，而且確認的範圍在該 Link。這一題的答案是該段 Link 的傳送端。</p><p class="en">Who holds a copy for replay in non-Flit Mode? An ACK can cover several TLPs cumulatively and applies to that one link. The answer is The transmitting side of the affected link.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
+  <ul><li><span class="mono">第 3 章 / Ch 3</span> <span class="zh">先讀 DLLP、Sequence Number、LCRC 與重送流程。</span><span class="en">Read the DLLP, sequence number, LCRC, and replay rules first.</span></li><li><span class="mono">§2.2</span> <span class="zh">需要時回看資料封包格式與 ECRC。</span><span class="en">Look up TLP format and ECRC as needed.</span></li></ul>
+  <p class="zh">接著閱讀第 05 章。</p><p class="en">Continue with Chapter 5.</p>
+  <aside class="notes"><p class="zh">先讀 DLLP、Sequence Number、LCRC 與重送流程。需要時回看資料封包格式與 ECRC。接著閱讀第 05 章。</p><p class="en">Read the DLLP, sequence number, LCRC, and replay rules first. Look up TLP format and ECRC as needed. Continue with Chapter 5.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

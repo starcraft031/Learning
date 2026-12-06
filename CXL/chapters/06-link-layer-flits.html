@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Link Layer、Flit、ARB/MUX 與 Flex Bus</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-root="../" data-page="chapter" data-ch="06">
+
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+<header class="ch-head">
+  <div class="kicker">CXL · CHAPTER 06</div>
+  <h1><span class="zh">Link Layer、Flit、ARB/MUX 與 Flex Bus</span><span class="en">Link layer, flits, ARB/MUX &amp; Flex Bus</span></h1>
+  <div class="ch-meta"><span class="pill">Rev 3.2</span><span class="pill spec">Ch 4, 5, 6</span></div>
+</header>
+<div class="box goals">
+  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
+  <ul>
+    <li><span class="zh">解釋「分清交易和 Link Layer」與「68B 與 256B 有各自格式」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
+    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
+    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  </ul>
+</div>
+<div class="box tldr"><p class="zh">68B 與 256B Flit、Slot 與重送、ARB/MUX 的 vLSM，以及 PCIe/CXL 模式協商。</p><p class="en">68B vs 256B flits, slots and retry, ARB/MUX vLSMs, and PCIe/CXL mode negotiation.</p></div>
+<div class="box predict">
+  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">分析一段 CXL trace，記錄中同時出現 CXL.io 流量及 CXL.mem 請求。為何要先確認 Flit mode？</p><p class="en">A CXL trace shows CXL.io traffic and CXL.mem requests. Why should you check the flit mode first?</p>
+</div>
+<h2 id="concept-1"><span class="zh">1. 分清交易和 Link Layer</span><span class="en">1. Separate transactions from the link layer</span></h2>
+<p class="zh">Transaction Layer 定義訊息含義，Link Layer 處理可靠傳輸及封裝。先判斷 trace 看到的是 Opcode、Flit 欄位或實體層訓練符號。</p><p class="en">The transaction layer defines message meaning. The link layer handles packaging and reliable transfer. First determine whether a trace shows an opcode, a flit field, or a physical training symbol.</p>
+<h2 id="concept-2"><span class="zh">2. 68B 與 256B 有各自格式</span><span class="en">2. 68B and 256B have distinct formats</span></h2>
+<p class="zh">CXL.cachemem 的 68B 與 256B Flit 有各自的 packing 和 Link 保護方式。實際支援取決於兩端能力與協商。</p><p class="en">The 68B and 256B formats for CXL.cachemem have distinct packing and link protection. Actual use depends on both ends&#x27; capabilities and negotiation.</p>
+<h2 id="concept-3"><span class="zh">3. ARB/MUX 共享實體連結</span><span class="en">3. ARB/MUX shares a physical link</span></h2>
+<p class="zh">有多種協定流量可送時，ARB/MUX 依模式執行仲裁與多工，對端再依封裝規則拆分。它與交易層協定各有責任。</p><p class="en">When several protocol flows are ready, ARB/MUX arbitrates and multiplexes according to mode. The receiver separates the streams according to framing rules.</p>
+<h2 id="concept-4"><span class="zh">4. 錯誤處理依承載模式</span><span class="en">4. Recovery follows the transport mode</span></h2>
+<p class="zh">遇到錯誤先確認是 Link 保護、重送或交易回應。依當前模式讀 CRC、FEC 與 retry 規則，並用 Flit 識別資訊追蹤重送。</p><p class="en">On error, identify whether you are seeing link protection, retry, or a transaction response. Use the selected mode&#x27;s CRC, FEC, and retry rules to follow the affected flit.</p>
+<h3><span class="zh">從 Slot Format 到 vLSM</span><span class="en">From slot format to vLSM</span></h3>
+<p class="zh">先用 §4.2.3 或 §4.3.3 辨識相應模式的 Slot，再用 packing 規則把訊息串回來。若 Link 已經建立但協定流量仍未就緒，讀第 5 章的 ARB/MUX 虛擬 Link State Machine（vLSM）。</p><p class="en">Find the slot layout for the selected mode in §4.2.3 or §4.3.3, then use the packing rules to recover messages. If the physical link is up but protocol traffic is unavailable, check the ARB/MUX virtual link state machine in Chapter 5.</p>
+<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
+<div class="widget lesson-trace" data-lesson-trace>
+  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
+  <div class="w-body">
+    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
+    <div class="w-controls">
+      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
+      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
+      <span class="hint" data-trace-progress aria-live="polite"></span>
+    </div>
+    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">分清交易和 Link Layer</span><span class="en">Separate transactions from the link layer</span></span></h3><p class="zh">Transaction Layer 定義訊息含義，Link Layer 處理可靠傳輸及封裝。先判斷 trace 看到的是 Opcode、Flit 欄位或實體層訓練符號。</p><p class="en">The transaction layer defines message meaning. The link layer handles packaging and reliable transfer. First determine whether a trace shows an opcode, a flit field, or a physical training symbol.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">68B 與 256B 有各自格式</span><span class="en">68B and 256B have distinct formats</span></span></h3><p class="zh">CXL.cachemem 的 68B 與 256B Flit 有各自的 packing 和 Link 保護方式。實際支援取決於兩端能力與協商。</p><p class="en">The 68B and 256B formats for CXL.cachemem have distinct packing and link protection. Actual use depends on both ends&#x27; capabilities and negotiation.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">ARB/MUX 共享實體連結</span><span class="en">ARB/MUX shares a physical link</span></span></h3><p class="zh">有多種協定流量可送時，ARB/MUX 依模式執行仲裁與多工，對端再依封裝規則拆分。它與交易層協定各有責任。</p><p class="en">When several protocol flows are ready, ARB/MUX arbitrates and multiplexes according to mode. The receiver separates the streams according to framing rules.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">錯誤處理依承載模式</span><span class="en">Recovery follows the transport mode</span></span></h3><p class="zh">遇到錯誤先確認是 Link 保護、重送或交易回應。依當前模式讀 CRC、FEC 與 retry 規則，並用 Flit 識別資訊追蹤重送。</p><p class="en">On error, identify whether you are seeing link protection, retry, or a transaction response. Use the selected mode&#x27;s CRC, FEC, and retry rules to follow the affected flit.</p></div>
+    <div data-trace-step class="lesson-step" hidden><p class="zh">不同運作模式有不同的 Flit 格式、封裝、CRC 與重送規則。先確認訓練結果及目前模式，再依對應章節解碼。</p><p class="en">Different modes select different flit formats, framing, CRC, and retry rules. Confirm link negotiation and the active mode before choosing the correct decoder rules.</p></div>
+  </div>
+</div>
+<div class="box ok">
+  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
+  <p class="zh">不同運作模式有不同的 Flit 格式、封裝、CRC 與重送規則。先確認訓練結果及目前模式，再依對應章節解碼。</p><p class="en">Different modes select different flit formats, framing, CRC, and retry rules. Confirm link negotiation and the active mode before choosing the correct decoder rules.</p>
+</div>
+<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
+<div class="box warn"><p class="zh">Flit 用於傳輸與鏈路保護，交易層的請求或資料可能依模式拆裝到 Flit。讀 trace 時應分別標註兩層。</p><p class="en">A flit is a unit of transport and link protection. Transaction-layer requests and data are packed according to mode. Annotate both levels in a trace.</p></div>
+<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
+<p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+<div class="table-wrap"><table class="specmap">
+  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
+  <tbody>
+<tr><th scope="row">§4.1–4.3</th><td><span class="zh">比較 CXL.io Link Layer、68B 與 256B Flit。</span><span class="en">Compare CXL.io link operation with the 68B and 256B formats.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><th scope="row">第 5、6 章 / Ch 5–6</th><td><span class="zh">查 ARB/MUX、Flex Bus framing、訓練及 retry buffer。</span><span class="en">Locate arbitration, Flex Bus framing, training, and retry buffers.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
+  </tbody>
+</table></div>
+<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">1. 在哪一層查 Flit 的重送規則？</span><span class="en">1. Where should you look up flit retry rules?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Link Layer 與 PHY 的對應模式章節</span><span class="en">The applicable link and physical layer mode sections</span></label>
+    <label><input type="radio" value="b"><span class="zh">Memory Device 的 Mailbox Identify</span><span class="en">Memory-device mailbox Identify</span></label>
+    <div class="explain"><span class="zh">答案為「Link Layer 與 PHY 的對應模式章節」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “The applicable link and physical layer mode sections.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. ARB/MUX 解決什麼？</span><span class="en">2. What does ARB/MUX handle?</span></div>
+    <label><input type="radio" value="a"><span class="zh">PCIe BAR 的對齊</span><span class="en">PCIe BAR alignment</span></label>
+    <label><input type="radio" value="b"><span class="zh">共享 Link 上的仲裁與多工</span><span class="en">Arbitration and multiplexing on the shared link</span></label>
+    <div class="explain"><span class="zh">答案為「共享 Link 上的仲裁與多工」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Arbitration and multiplexing on the shared link.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？Transaction Layer 定義訊息含義，Link Layer 處理可靠傳輸及封裝。先判斷 trace 看到的是 Opcode、Flit 欄位或實體層訓練符號。</span><span class="en">3. Which concept explains the following? The transaction layer defines message meaning. The link layer handles packaging and reliable transfer. First determine whether a trace shows an opcode, a flit field, or a physical training symbol.</span></div>
+    <label><input type="radio" value="a"><span class="zh">分清交易和 Link Layer</span><span class="en">Separate transactions from the link layer</span></label>
+    <label><input type="radio" value="b"><span class="zh">ARB/MUX 共享實體連結</span><span class="en">ARB/MUX shares a physical link</span></label>
+    <div class="explain"><span class="zh">Transaction Layer 定義訊息含義，Link Layer 處理可靠傳輸及封裝。先判斷 trace 看到的是 Opcode、Flit 欄位或實體層訓練符號。</span><span class="en">The transaction layer defines message meaning. The link layer handles packaging and reliable transfer. First determine whether a trace shows an opcode, a flit field, or a physical training symbol.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？有多種協定流量可送時，ARB/MUX 依模式執行仲裁與多工，對端再依封裝規則拆分。它與交易層協定各有責任。</span><span class="en">4. Which concept explains the following? When several protocol flows are ready, ARB/MUX arbitrates and multiplexes according to mode. The receiver separates the streams according to framing rules.</span></div>
+    <label><input type="radio" value="a"><span class="zh">68B 與 256B 有各自格式</span><span class="en">68B and 256B have distinct formats</span></label>
+    <label><input type="radio" value="b"><span class="zh">ARB/MUX 共享實體連結</span><span class="en">ARB/MUX shares a physical link</span></label>
+    <div class="explain"><span class="zh">有多種協定流量可送時，ARB/MUX 依模式執行仲裁與多工，對端再依封裝規則拆分。它與交易層協定各有責任。</span><span class="en">When several protocol flows are ready, ARB/MUX arbitrates and multiplexes according to mode. The receiver separates the streams according to framing rules.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. 在 CXL 3.2 §4.3 內，哪一節是一般 Credit Return 的節名？</span><span class="en">5. Which CXL 3.2 §4.3 subsection is titled for regular credit return?</span></div>
+    <label><input type="radio" value="a">§4.3.5</label>
+    <label><input type="radio" value="b">§4.3.7</label>
+    <div class="explain"><span class="zh">答案是 §4.3.5。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §4.3.5. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+  </div>
+</div>
+<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+<div class="media" data-slug="06-link-layer-flits"></div>
+</main>
+<nav class="toc"></nav>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+</body>
+</html>

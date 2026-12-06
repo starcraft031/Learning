@@ -1,0 +1,82 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.519
+This chapter looks at flow control & ordering.
+
+00:00:03.602 --> 00:00:14.930
+Credits (PH/PD/NPH/NPD/CplH/CplD), ordering rules, Relaxed Ordering and Virtual Channels.
+
+00:00:15.400 --> 00:00:21.278
+The receiver has room for one more posted header but advertises zero posted data credits.
+
+00:00:21.362 --> 00:00:24.251
+Can a memory write with a payload go out?
+
+00:00:24.800 --> 00:00:28.029
+A receiver advertises its own capacity.
+
+00:00:28.112 --> 00:00:35.560
+Posted, non-posted, and completion traffic have separate header and data counts, so another class
+
+00:00:35.644 --> 00:00:38.858
+may have room when one credit pool runs out.
+
+00:00:39.400 --> 00:00:42.869
+Initialization establishes the starting limits.
+
+00:00:42.952 --> 00:00:49.630
+Later UpdateFC messages carry cumulative values and the sender compares them modulo the field width.
+
+00:00:49.714 --> 00:00:53.362
+A smaller displayed value can indicate wraparound.
+
+00:00:53.800 --> 00:00:58.804
+Read the ordering table with an earlier packet and a second packet that might pass it.
+
+00:00:58.887 --> 00:01:02.751
+Check traffic class, direction, and attributes.
+
+00:01:02.834 --> 00:01:07.018
+Relaxed Ordering changes the answer only where the rules allow it.
+
+00:01:07.600 --> 00:01:12.178
+Traffic classes map to virtual channels according to configuration.
+
+00:01:12.262 --> 00:01:17.900
+VCs can manage scheduling and resources independently while sharing a physical link.
+
+00:01:17.983 --> 00:01:22.457
+Check the revision and configured credit mode when analyzing Flit Mode.
+
+00:01:23.000 --> 00:01:27.828
+The write needs enough posted header and posted data credits at the same time.
+
+00:01:27.912 --> 00:01:34.815
+After freeing receive capacity, the receiver advertises its new cumulative state in UpdateFC and
+
+00:01:34.898 --> 00:01:37.517
+the transmitter reevaluates.
+
+00:01:38.000 --> 00:01:40.654
+Which decision belongs to ordering?
+
+00:01:40.737 --> 00:01:43.461
+Credits track receive capacity.
+
+00:01:43.545 --> 00:01:47.384
+Ordering rules decide which packets can pass each other.
+
+00:01:47.467 --> 00:01:50.941
+Both checks affect when transmission can proceed.
+
+00:01:51.024 --> 00:01:54.778
+The answer is Whether one TLP can pass another.
+
+00:01:55.200 --> 00:02:00.264
+Read the ordering table, traffic classes, and flow-control rules first.
+
+00:02:00.347 --> 00:02:03.516
+Look up data-link support for flow control.
+
+00:02:03.599 --> 00:02:05.943
+Continue with Chapter 4.

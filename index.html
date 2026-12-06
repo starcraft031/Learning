@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="繁體中文與英文的 PCIe、CXL 規格導讀、互動教材與旁白影片。">
+<title>PCIe / CXL 規格導讀</title>
+<link rel="stylesheet" href="PCIe/assets/site.css">
+<style>
+  body { background: var(--bg-soft); }
+  .course-home { margin: 6vh auto 0; }
+  .course-home h1 { margin-bottom: 12px; }
+  .course-home .lead { color: var(--muted); max-width: 45em; }
+  .course-home .cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 18px; margin: 32px 0; }
+  .course-home .card { padding: 22px; }
+  .course-home .card h2 { margin: 4px 0 12px; }
+  .course-home .card p { flex: 0 0 auto; margin-bottom: 8px; }
+  .course-home .card .entry { margin-top: auto; padding-top: 16px; color: var(--accent); font-weight: 650; }
+  .course-home footer { color: var(--muted); font-size: .9rem; }
+</style>
+</head>
+<body>
+<main class="content course-home">
+  <header>
+    <h1>PCIe / CXL 規格導讀</h1>
+    <p class="lead" lang="en">PCIe and CXL Specification Guides</p>
+    <p>從一次 MMIO 讀取開始，接著追蹤 CXL 記憶體存取。每章提供中英文教材、互動練習、投影片和旁白影片。</p>
+    <p class="lead" lang="en">Start with an MMIO read, then trace an access to CXL memory. Each chapter includes bilingual lessons, exercises, slides, and narrated videos.</p>
+  </header>
+  <div class="cards">
+    <a class="card" href="PCIe/index.html">
+      <span class="num">PCI Express Base 6.4</span>
+      <h2>PCIe 規格導讀</h2>
+      <p>12 章，從拓樸、列舉和 TLP 到 Link 訓練與系統功能。</p>
+      <p lang="en">12 chapters on enumeration, packets, link training, and system features.</p>
+      <span class="entry">進入 PCIe 課程 →</span>
+    </a>
+    <a class="card" href="CXL/index.html">
+      <span class="num">Compute Express Link 3.2</span>
+      <h2>CXL 規格導讀</h2>
+      <p>13 章，從裝置類型和一致性到 HDM 位址解碼、記憶體池化與錯誤處理。</p>
+      <p lang="en">13 chapters on devices, coherence, address decoding, memory pooling, and error handling.</p>
+      <span class="entry">進入 CXL 課程 →</span>
+    </a>
+  </div>
+  <footer>
+    <p>建議先讀完 PCIe 00–05，再開始 CXL。<span lang="en"> Start with PCIe 00–05 before moving to CXL.</span></p>
+  </footer>
+</main>
+</body>
+</html>

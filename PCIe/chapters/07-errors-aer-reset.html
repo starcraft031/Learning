@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>錯誤處理、AER 與 Reset</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-root="../" data-page="chapter" data-ch="07">
+
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+<header class="ch-head">
+  <div class="kicker">PCIe · CHAPTER 07</div>
+  <h1><span class="zh">錯誤處理、AER 與 Reset</span><span class="en">Errors, AER &amp; reset</span></h1>
+  <div class="ch-meta"><span class="pill">Base 6.4</span><span class="pill spec">Ch 6.2, 6.6, 7.8.4</span></div>
+</header>
+<div class="box goals">
+  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
+  <ul>
+    <li><span class="zh">解釋「先分辨錯誤等級」與「用 AER 找線索」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
+    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
+    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  </ul>
+</div>
+<div class="box tldr"><p class="zh">Correctable / Non-Fatal / Fatal、錯誤訊息如何上報、AER 暫存器、各種 Reset 與 DPC。</p><p class="en">Correctable / non-fatal / fatal errors, error messages, AER registers, resets and DPC.</p></div>
+<div class="box predict">
+  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">驅動程式看到 Correctable Receiver Error 持續增加。是否需要立即重置整段匯流排？</p><p class="en">A driver sees a rising count of correctable receiver errors. Should it reset the entire bus immediately?</p>
+</div>
+<h2 id="concept-1"><span class="zh">1. 先分辨錯誤等級</span><span class="en">1. Classify severity first</span></h2>
+<p class="zh">Correctable 錯誤由硬體處理。Uncorrectable 錯誤再依影響分類為 Non-Fatal 或 Fatal。實際上報也受平台配置及使能位元影響。</p><p class="en">Hardware handles correctable errors. Uncorrectable errors are classified as non-fatal or fatal according to their impact. Reporting also depends on platform configuration and enable bits.</p>
+<h2 id="concept-2"><span class="zh">2. 用 AER 找線索</span><span class="en">2. Read AER for evidence</span></h2>
+<p class="zh">AER Status 記錄錯誤，Mask 影響上報，Severity 幫助分類不可修正錯誤。結合裝置與上游 Port 日誌，利用可用的 Header Log 辨識關聯封包。</p><p class="en">AER status records errors, masks affect reporting, and severity classifies uncorrectable errors. Combine function and upstream port logs and use a header log where available to identify the associated packet.</p>
+<h2 id="concept-3"><span class="zh">3. 圍堵保護上游</span><span class="en">3. Containment protects the upstream system</span></h2>
+<p class="zh">支援 DPC 的 Port 可在符合條件時隔離下游流量。系統仍需依平台流程完成診斷、恢復 Link 與重新初始化受影響的功能。</p><p class="en">A DPC-capable port can contain downstream traffic when a qualifying event occurs. The platform still must diagnose the issue, recover the link, and initialize affected functions where required.</p>
+<h2 id="concept-4"><span class="zh">4. 依範圍選重置</span><span class="en">4. Choose reset by scope</span></h2>
+<p class="zh">Function Level Reset 用於支援該機制的單一 Function。Link 或下游匯流排層級的重置影響範圍更大，重置前要考慮連帶裝置及軟體狀態。</p><p class="en">Function Level Reset targets one supporting function. Link or downstream bus resets affect a wider scope. Account for other devices and software state before resetting.</p>
+<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
+<div class="widget lesson-trace" data-lesson-trace>
+  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
+  <div class="w-body">
+    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
+    <div class="w-controls">
+      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
+      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
+      <span class="hint" data-trace-progress aria-live="polite"></span>
+    </div>
+    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">先分辨錯誤等級</span><span class="en">Classify severity first</span></span></h3><p class="zh">Correctable 錯誤由硬體處理。Uncorrectable 錯誤再依影響分類為 Non-Fatal 或 Fatal。實際上報也受平台配置及使能位元影響。</p><p class="en">Hardware handles correctable errors. Uncorrectable errors are classified as non-fatal or fatal according to their impact. Reporting also depends on platform configuration and enable bits.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">用 AER 找線索</span><span class="en">Read AER for evidence</span></span></h3><p class="zh">AER Status 記錄錯誤，Mask 影響上報，Severity 幫助分類不可修正錯誤。結合裝置與上游 Port 日誌，利用可用的 Header Log 辨識關聯封包。</p><p class="en">AER status records errors, masks affect reporting, and severity classifies uncorrectable errors. Combine function and upstream port logs and use a header log where available to identify the associated packet.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">圍堵保護上游</span><span class="en">Containment protects the upstream system</span></span></h3><p class="zh">支援 DPC 的 Port 可在符合條件時隔離下游流量。系統仍需依平台流程完成診斷、恢復 Link 與重新初始化受影響的功能。</p><p class="en">A DPC-capable port can contain downstream traffic when a qualifying event occurs. The platform still must diagnose the issue, recover the link, and initialize affected functions where required.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">依範圍選重置</span><span class="en">Choose reset by scope</span></span></h3><p class="zh">Function Level Reset 用於支援該機制的單一 Function。Link 或下游匯流排層級的重置影響範圍更大，重置前要考慮連帶裝置及軟體狀態。</p><p class="en">Function Level Reset targets one supporting function. Link or downstream bus resets affect a wider scope. Account for other devices and software state before resetting.</p></div>
+    <div data-trace-step class="lesson-step" hidden><p class="zh">先確認嚴重度、計數趨勢、出錯的 Port 及 Link 是否仍在運作。可修正錯誤通常由硬體復原，若需進一步處置，選擇符合錯誤範圍及平台支援的復原流程。</p><p class="en">First identify severity, trend, the reporting port, and whether the link still works. Hardware normally recovers from correctable errors. Choose an appropriate, supported recovery scope if further action is needed.</p></div>
+  </div>
+</div>
+<div class="box ok">
+  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
+  <p class="zh">先確認嚴重度、計數趨勢、出錯的 Port 及 Link 是否仍在運作。可修正錯誤通常由硬體復原，若需進一步處置，選擇符合錯誤範圍及平台支援的復原流程。</p><p class="en">First identify severity, trend, the reporting port, and whether the link still works. Hardware normally recovers from correctable errors. Choose an appropriate, supported recovery scope if further action is needed.</p>
+</div>
+<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
+<div class="box warn"><p class="zh">錯誤上報、下游隔離及重置是各自獨立的機制。排查時先定位目前發生在哪個階段。</p><p class="en">Reporting, downstream containment, and reset are separate mechanisms. Identify the stage your system has reached before diagnosing it.</p></div>
+<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
+<p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
+<div class="table-wrap"><table class="specmap">
+  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
+  <tbody>
+<tr><th scope="row">§6.2、§7.8.4</th><td><span class="zh">對照錯誤分類及 AER Status、Mask、Severity。</span><span class="en">Compare error categories with AER status, mask, and severity.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><th scope="row">§6.6</th><td><span class="zh">查需要使用的重置範圍及軟體復原條件。</span><span class="en">Look up reset scope and software recovery requirements.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
+  </tbody>
+</table></div>
+<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">1. 要看錯誤是否被遮罩，先查哪類暫存器？</span><span class="en">1. Which register class tells you whether reporting is masked?</span></div>
+    <label><input type="radio" value="a"><span class="zh">AER Mask</span><span class="en">AER mask</span></label>
+    <label><input type="radio" value="b"><span class="zh">BAR Base Address</span><span class="en">BAR base address</span></label>
+    <div class="explain"><span class="zh">答案為「AER Mask」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “AER mask.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. 要限制重置到單一支援的功能，選哪種機制？</span><span class="en">2. Which mechanism can limit reset to one supporting function?</span></div>
+    <label><input type="radio" value="a"><span class="zh">重置整段下游匯流排</span><span class="en">Reset the entire downstream bus</span></label>
+    <label><input type="radio" value="b"><span class="zh">Function Level Reset</span><span class="en">Function Level Reset</span></label>
+    <div class="explain"><span class="zh">答案為「Function Level Reset」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Function Level Reset.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？Correctable 錯誤由硬體處理。Uncorrectable 錯誤再依影響分類為 Non-Fatal 或 Fatal。實際上報也受平台配置及使能位元影響。</span><span class="en">3. Which concept explains the following? Hardware handles correctable errors. Uncorrectable errors are classified as non-fatal or fatal according to their impact. Reporting also depends on platform configuration and enable bits.</span></div>
+    <label><input type="radio" value="a"><span class="zh">先分辨錯誤等級</span><span class="en">Classify severity first</span></label>
+    <label><input type="radio" value="b"><span class="zh">圍堵保護上游</span><span class="en">Containment protects the upstream system</span></label>
+    <div class="explain"><span class="zh">Correctable 錯誤由硬體處理。Uncorrectable 錯誤再依影響分類為 Non-Fatal 或 Fatal。實際上報也受平台配置及使能位元影響。</span><span class="en">Hardware handles correctable errors. Uncorrectable errors are classified as non-fatal or fatal according to their impact. Reporting also depends on platform configuration and enable bits.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？支援 DPC 的 Port 可在符合條件時隔離下游流量。系統仍需依平台流程完成診斷、恢復 Link 與重新初始化受影響的功能。</span><span class="en">4. Which concept explains the following? A DPC-capable port can contain downstream traffic when a qualifying event occurs. The platform still must diagnose the issue, recover the link, and initialize affected functions where required.</span></div>
+    <label><input type="radio" value="a"><span class="zh">用 AER 找線索</span><span class="en">Read AER for evidence</span></label>
+    <label><input type="radio" value="b"><span class="zh">圍堵保護上游</span><span class="en">Containment protects the upstream system</span></label>
+    <div class="explain"><span class="zh">支援 DPC 的 Port 可在符合條件時隔離下游流量。系統仍需依平台流程完成診斷、恢復 Link 與重新初始化受影響的功能。</span><span class="en">A DPC-capable port can contain downstream traffic when a qualifying event occurs. The platform still must diagnose the issue, recover the link, and initialize affected functions where required.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. PCIe 6.4 §6.2 中，哪一節說明 Downstream Port Containment？</span><span class="en">5. Which PCIe 6.4 §6.2 subsection covers Downstream Port Containment?</span></div>
+    <label><input type="radio" value="a">§6.2.9</label>
+    <label><input type="radio" value="b">§6.2.11</label>
+    <div class="explain"><span class="zh">答案是 §6.2.11。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §6.2.11. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+  </div>
+</div>
+<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+<div class="media" data-slug="07-errors-aer-reset"></div>
+</main>
+<nav class="toc"></nav>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+</body>
+</html>

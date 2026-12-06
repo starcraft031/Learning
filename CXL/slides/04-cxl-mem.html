@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CXL.mem：主機存取裝置記憶體</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="04">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">CXL · Rev 3.2 · 04</div>
+  <h1><span class="zh">CXL.mem：主機存取裝置記憶體</span><span class="en">CXL.mem: host access to device memory</span></h1>
+  <div class="sub"><span class="zh">M2S/S2M 訊息、MemRd/MemWr、MetaData、Back-Invalidate（BI）與典型交易流程。</span><span class="en">M2S/S2M messages, MemRd/MemWr, metadata, Back-Invalidate (BI) and typical flows.</span></div>
+  <aside class="notes"><p class="zh">這一章來看CXL.mem：主機存取裝置記憶體。M2S/S2M 訊息、MemRd/MemWr、MetaData、Back-Invalidate（BI）與典型交易流程。</p><p class="en">This chapter looks at cXL.mem: host access to device memory. M2S/S2M messages, MemRd/MemWr, metadata, Back-Invalidate (BI) and typical flows.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">CPU 讀一個已映射的 CXL memory 位址。主機和裝置分別在交易中負責什麼？</p><p class="en">The CPU reads a mapped CXL memory address. What roles do the host and device play in the transaction?</p></div>
+  <aside class="notes"><p class="zh">CPU 讀一個已映射的 CXL memory 位址。主機和裝置分別在交易中負責什麼？</p><p class="en">The CPU reads a mapped CXL memory address. What roles do the host and device play in the transaction?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">以 Master 和 Subordinate 辨認方向</span><span class="en">Roles explain message direction</span></h2>
+  <div class="card tl"><p class="zh">在主機存取裝置記憶體的例子中，通常由 Master 端發出 M2S 要求。Subordinate 端回覆 S2M，必要時帶回讀取資料。</p><p class="en">In a host access to device memory, the master normally issues an M2S request. The subordinate returns S2M responses and read data where appropriate.</p></div>
+  <aside class="notes"><p class="zh">在主機存取裝置記憶體的例子中，通常由 Master 端發出 M2S 要求。Subordinate 端回覆 S2M，必要時帶回讀取資料。</p><p class="en">In a host access to device memory, the master normally issues an M2S request. The subordinate returns S2M responses and read data where appropriate.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先區分讀要求與帶資料的寫要求</span><span class="en">Distinguish read requests from writes with data</span></h2>
+  <div class="card dll"><p class="zh">讀取先送出要求並等裝置回資料。寫入需將資料送往裝置並追蹤其要求的完成資訊。從訊息類別可縮小應查的 Opcode 表範圍。</p><p class="en">A read starts with a request and waits for device data. A write sends data and tracks its required completion information. The message class narrows the opcode tables to consult.</p></div>
+  <aside class="notes"><p class="zh">讀取先送出要求並等裝置回資料。寫入需將資料送往裝置並追蹤其要求的完成資訊。從訊息類別可縮小應查的 Opcode 表範圍。</p><p class="en">A read starts with a request and waits for device data. A write sends data and tracks its required completion information. The message class narrows the opcode tables to consult.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">HDM 類型影響一致性流程</span><span class="en">HDM type influences coherence flows</span></h2>
+  <div class="card phy"><p class="zh">讀 HDM-H、HDM-D、HDM-DB 的流程時，逐項標出誰擁有資料、誰管理快取，以及目前記憶體模式對相關訊息的要求。</p><p class="en">When comparing HDM-H, HDM-D, and HDM-DB flows, mark the data owner, coherence manager, and message requirements of the selected memory mode.</p></div>
+  <aside class="notes"><p class="zh">讀 HDM-H、HDM-D、HDM-DB 的流程時，逐項標出誰擁有資料、誰管理快取，以及目前記憶體模式對相關訊息的要求。</p><p class="en">When comparing HDM-H, HDM-D, and HDM-DB flows, mark the data owner, coherence manager, and message requirements of the selected memory mode.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">Back-Invalidate 有特定用途</span><span class="en">Back-invalidate has a specific role</span></h2>
+  <div class="card sw"><p class="zh">在支援的模式下，裝置可以主動要求主機處理其快取副本。閱讀交易圖時，用 BISnp 和 BIRsp 的方向及完成條件辨別這段流程。</p><p class="en">In supported modes the device can initiate handling of host cache copies. Use the direction and completion conditions of BISnp and BIRsp to identify this part of a trace.</p></div>
+  <aside class="notes"><p class="zh">在支援的模式下，裝置可以主動要求主機處理其快取副本。閱讀交易圖時，用 BISnp 和 BIRsp 的方向及完成條件辨別這段流程。</p><p class="en">In supported modes the device can initiate handling of host cache copies. Use the direction and completion conditions of BISnp and BIRsp to identify this part of a trace.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">Host 經 HDM 解碼把請求導至目標裝置，主機端在一般 host 存取案例中扮演 Master，Device 端處理請求並回傳適用的資料或回應。</p><p class="en">HDM decoding steers the host&#x27;s request to the target device. For ordinary host access, the host is the master and the device handles the request and returns the appropriate response or data.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">Host Master</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Host master</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">M2S 要求</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">M2S request</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">HDM 路由</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">HDM routing</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">選擇目標</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Select target</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">Device Subordinate</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Device subordinate</text></svg></div>
+  <aside class="notes"><p class="zh">Host 經 HDM 解碼把請求導至目標裝置，主機端在一般 host 存取案例中扮演 Master，Device 端處理請求並回傳適用的資料或回應。</p><p class="en">HDM decoding steers the host&#x27;s request to the target device. For ordinary host access, the host is the master and the device handles the request and returns the appropriate response or data.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">什麼應先用來判斷訊息的 Opcode 表？</p><p class="en">What should you check to locate the applicable opcode table?</p></div>
+  <p class="zh">確認記憶體的一致性類型後，再判斷 Metadata、Snoop 及 Back-Invalidate 的適用情境。</p><p class="en">Identify the memory coherence type before interpreting metadata, snoop behavior, or back-invalidate traffic.</p>
+  <aside class="notes"><p class="zh">什麼應先用來判斷訊息的 Opcode 表？確認記憶體的一致性類型後，再判斷 Metadata、Snoop 及 Back-Invalidate 的適用情境。這一題的答案是方向及訊息類別。</p><p class="en">What should you check to locate the applicable opcode table? Identify the memory coherence type before interpreting metadata, snoop behavior, or back-invalidate traffic. The answer is Direction and message class.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+  <ul><li><span class="mono">§3.3</span> <span class="zh">先辨識 Master、Subordinate、訊息方向和 Opcode。</span><span class="en">Identify master and subordinate roles, message directions, and opcodes.</span></li><li><span class="mono">§3.5–3.6</span> <span class="zh">比較 device-attached memory 交易與 Type 3 HDM-H 流程。</span><span class="en">Compare flows to device-attached memory and Type 3 HDM-H.</span></li></ul>
+  <p class="zh">接著閱讀第 05 章。</p><p class="en">Continue with Chapter 5.</p>
+  <aside class="notes"><p class="zh">先辨識 Master、Subordinate、訊息方向和 Opcode。比較 device-attached memory 交易與 Type 3 HDM-H 流程。接著閱讀第 05 章。</p><p class="en">Identify master and subordinate roles, message directions, and opcodes. Compare flows to device-attached memory and Type 3 HDM-H. Continue with Chapter 5.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

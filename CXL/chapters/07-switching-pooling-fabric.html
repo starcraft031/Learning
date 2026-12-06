@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Switch、Pooling 與 Fabric</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-root="../" data-page="chapter" data-ch="07">
+
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+<header class="ch-head">
+  <div class="kicker">CXL · CHAPTER 07</div>
+  <h1><span class="zh">Switch、Pooling 與 Fabric</span><span class="en">Switching, pooling &amp; fabric</span></h1>
+  <div class="ch-meta"><span class="pill">Rev 3.2</span><span class="pill spec">§2.4–2.8, Ch 7</span></div>
+</header>
+<div class="box goals">
+  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
+  <ul>
+    <li><span class="zh">解釋「Switch 負責連接與轉送」與「Pool 讓容量可配置」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
+    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
+    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  </ul>
+</div>
+<div class="box tldr"><p class="zh">VCS/vPPB、MLD 與 LD、Fabric Manager、Multi-Headed Device、G-FAM 與 Port Based Routing。</p><p class="en">VCS/vPPB, MLDs and LDs, the Fabric Manager, multi-headed devices, G-FAM and port-based routing.</p></div>
+<div class="box predict">
+  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">兩個主機要從同一台 CXL Switch 後方的資源池分配記憶體。看到同一個池是否代表共享同一條 Cache Line？</p><p class="en">Two hosts allocate memory from a pool behind the same CXL switch. Does seeing one pool mean both automatically share the same cache line?</p>
+</div>
+<h2 id="concept-1"><span class="zh">1. Switch 負責連接與轉送</span><span class="en">1. Switches connect and forward</span></h2>
+<p class="zh">先畫 Upstream 與 Downstream Port，再依協定區分 CXL.io 和 cachemem 流量的轉送。注意一段 Link 與整個路徑的能力可能不同。</p><p class="en">Draw upstream and downstream ports, then distinguish CXL.io forwarding from cachemem traffic. A link&#x27;s capabilities and those of the full path can differ.</p>
+<h2 id="concept-2"><span class="zh">2. Pool 讓容量可配置</span><span class="en">2. A pool makes capacity assignable</span></h2>
+<p class="zh">Fabric Manager 可在支援的架構中管理資源分配和綁定。分配後還要在主機端建立相符的 decode region。</p><p class="en">In a supporting architecture, a fabric manager can manage allocation and binding. The host still has to establish a matching decode region after allocation.</p>
+<h2 id="concept-3"><span class="zh">3. Logical Device 切分實體資源</span><span class="en">3. Logical devices partition resources</span></h2>
+<p class="zh">MLD 可暴露多個 Logical Device，讓同一個實體裝置的容量可依配置提供給不同主機。多個主機連線的裝置則還要釐清各 head 的拓樸。</p><p class="en">An MLD can expose several logical devices and allocate capacity from one physical device to different hosts. A multi-headed device also requires mapping the topology for each head.</p>
+<h2 id="concept-4"><span class="zh">4. Fabric 規則定義可達性</span><span class="en">4. Fabric rules define reachability</span></h2>
+<p class="zh">支援 fabric 的系統有特定路由、管理及隔離規則。討論 PBR、HBR 或共享記憶體前，先檢查 CXL 版本、每個埠角色與支援功能。</p><p class="en">Fabric systems have routing, management, and isolation rules. Before discussing PBR, HBR, or shared memory, check the CXL revision, port roles, and supported features.</p>
+<h3><span class="zh">從 VCS、vPPB 讀到 Fabric</span><span class="en">From virtual switches to a fabric</span></h3>
+<p class="zh">在 Virtual CXL Switch（VCS）配置中，先畫出可見的 virtual PCI-to-PCI bridges（vPPBs），再檢查實體端口或邏輯裝置的綁定。若題目加入多層切換，依第 7 章確認 HBR、PBR 的路由方式，以及 G-FAM 的連接條件。</p><p class="en">For a virtual CXL switch, first draw the visible virtual PCI-to-PCI bridges, then inspect the binding to a physical port or logical device. For a multiswitch case, use Chapter 7 to check HBR and PBR routing and the conditions for G-FAM.</p>
+<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
+<div class="widget lesson-trace" data-lesson-trace>
+  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
+  <div class="w-body">
+    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
+    <div class="w-controls">
+      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
+      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
+      <span class="hint" data-trace-progress aria-live="polite"></span>
+    </div>
+    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">Switch 負責連接與轉送</span><span class="en">Switches connect and forward</span></span></h3><p class="zh">先畫 Upstream 與 Downstream Port，再依協定區分 CXL.io 和 cachemem 流量的轉送。注意一段 Link 與整個路徑的能力可能不同。</p><p class="en">Draw upstream and downstream ports, then distinguish CXL.io forwarding from cachemem traffic. A link&#x27;s capabilities and those of the full path can differ.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">Pool 讓容量可配置</span><span class="en">A pool makes capacity assignable</span></span></h3><p class="zh">Fabric Manager 可在支援的架構中管理資源分配和綁定。分配後還要在主機端建立相符的 decode region。</p><p class="en">In a supporting architecture, a fabric manager can manage allocation and binding. The host still has to establish a matching decode region after allocation.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">Logical Device 切分實體資源</span><span class="en">Logical devices partition resources</span></span></h3><p class="zh">MLD 可暴露多個 Logical Device，讓同一個實體裝置的容量可依配置提供給不同主機。多個主機連線的裝置則還要釐清各 head 的拓樸。</p><p class="en">An MLD can expose several logical devices and allocate capacity from one physical device to different hosts. A multi-headed device also requires mapping the topology for each head.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">Fabric 規則定義可達性</span><span class="en">Fabric rules define reachability</span></span></h3><p class="zh">支援 fabric 的系統有特定路由、管理及隔離規則。討論 PBR、HBR 或共享記憶體前，先檢查 CXL 版本、每個埠角色與支援功能。</p><p class="en">Fabric systems have routing, management, and isolation rules. Before discussing PBR, HBR, or shared memory, check the CXL revision, port roles, and supported features.</p></div>
+    <div data-trace-step class="lesson-step" hidden><p class="zh">在簡化的池化案例，管理者可把不同容量分給不同主機。若要共享同一範圍，必須使用適用的裝置、拓樸及一致性機制，並依配置追蹤所有權。</p><p class="en">In a basic pool, the manager can allocate distinct capacity to different hosts. Sharing one range requires the appropriate devices, topology, and coherence mechanisms, with ownership tracked according to configuration.</p></div>
+  </div>
+</div>
+<div class="box ok">
+  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
+  <p class="zh">在簡化的池化案例，管理者可把不同容量分給不同主機。若要共享同一範圍，必須使用適用的裝置、拓樸及一致性機制，並依配置追蹤所有權。</p><p class="en">In a basic pool, the manager can allocate distinct capacity to different hosts. Sharing one range requires the appropriate devices, topology, and coherence mechanisms, with ownership tracked according to configuration.</p>
+</div>
+<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
+<div class="box warn"><p class="zh">Pooling 說明如何分配容量，Sharing 說明主機如何共同存取範圍。Switch 能轉送封包只是其中一個條件。</p><p class="en">Pooling describes allocation of capacity. Sharing describes joint access to a range. Switch forwarding is one prerequisite.</p></div>
+<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
+<p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+<div class="table-wrap"><table class="specmap">
+  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
+  <tbody>
+<tr><th scope="row">§2.4–2.8</th><td><span class="zh">區分 MLD、Multi-Headed Device、Fabric 與 G-FAM。</span><span class="en">Separate MLD, multi-headed devices, fabrics, and G-FAM.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><th scope="row">第 7 章 / Ch 7</th><td><span class="zh">查 switch 轉送、Fabric Manager 和 Fabric 路由。</span><span class="en">Inspect switch forwarding, fabric management, and fabric routing.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
+  </tbody>
+</table></div>
+<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">1. 把 Pool 切出不同容量給兩台 Host，直接完成了什麼？</span><span class="en">1. What does allocating separate slices to two hosts directly accomplish?</span></div>
+    <label><input type="radio" value="a"><span class="zh">容量分配</span><span class="en">Capacity allocation</span></label>
+    <label><input type="radio" value="b"><span class="zh">同一個位址範圍的跨主機共享</span><span class="en">Sharing one address range across hosts</span></label>
+    <div class="explain"><span class="zh">答案為「容量分配」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Capacity allocation.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. Host 要使用已分配的容量，還需建立什麼？</span><span class="en">2. What does a host still need to use allocated capacity?</span></div>
+    <label><input type="radio" value="a"><span class="zh">新的 PCIe TLP Header 類型</span><span class="en">A new PCIe TLP header type</span></label>
+    <label><input type="radio" value="b"><span class="zh">對應的 HDM decode region</span><span class="en">A matching HDM decode region</span></label>
+    <div class="explain"><span class="zh">答案為「對應的 HDM decode region」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “A matching HDM decode region.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？先畫 Upstream 與 Downstream Port，再依協定區分 CXL.io 和 cachemem 流量的轉送。注意一段 Link 與整個路徑的能力可能不同。</span><span class="en">3. Which concept explains the following? Draw upstream and downstream ports, then distinguish CXL.io forwarding from cachemem traffic. A link&#x27;s capabilities and those of the full path can differ.</span></div>
+    <label><input type="radio" value="a"><span class="zh">Switch 負責連接與轉送</span><span class="en">Switches connect and forward</span></label>
+    <label><input type="radio" value="b"><span class="zh">Logical Device 切分實體資源</span><span class="en">Logical devices partition resources</span></label>
+    <div class="explain"><span class="zh">先畫 Upstream 與 Downstream Port，再依協定區分 CXL.io 和 cachemem 流量的轉送。注意一段 Link 與整個路徑的能力可能不同。</span><span class="en">Draw upstream and downstream ports, then distinguish CXL.io forwarding from cachemem traffic. A link&#x27;s capabilities and those of the full path can differ.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？MLD 可暴露多個 Logical Device，讓同一個實體裝置的容量可依配置提供給不同主機。多個主機連線的裝置則還要釐清各 head 的拓樸。</span><span class="en">4. Which concept explains the following? An MLD can expose several logical devices and allocate capacity from one physical device to different hosts. A multi-headed device also requires mapping the topology for each head.</span></div>
+    <label><input type="radio" value="a"><span class="zh">Pool 讓容量可配置</span><span class="en">A pool makes capacity assignable</span></label>
+    <label><input type="radio" value="b"><span class="zh">Logical Device 切分實體資源</span><span class="en">Logical devices partition resources</span></label>
+    <div class="explain"><span class="zh">MLD 可暴露多個 Logical Device，讓同一個實體裝置的容量可依配置提供給不同主機。多個主機連線的裝置則還要釐清各 head 的拓樸。</span><span class="en">An MLD can expose several logical devices and allocate capacity from one physical device to different hosts. A multi-headed device also requires mapping the topology for each head.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. 查 CXL 3.2 §7.6 哪一節可以直接找到 MLD Component Management？</span><span class="en">5. Where under CXL 3.2 §7.6 can you find MLD component management?</span></div>
+    <label><input type="radio" value="a">§7.6.6</label>
+    <label><input type="radio" value="b">§7.6.5</label>
+    <div class="explain"><span class="zh">答案是 §7.6.5。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §7.6.5. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+  </div>
+</div>
+<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+<div class="media" data-slug="07-switching-pooling-fabric"></div>
+</main>
+<nav class="toc"></nav>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+</body>
+</html>

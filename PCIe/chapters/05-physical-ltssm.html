@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Physical Layer 與 LTSSM</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-root="../" data-page="chapter" data-ch="05">
+
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+<header class="ch-head">
+  <div class="kicker">PCIe · CHAPTER 05</div>
+  <h1><span class="zh">Physical Layer 與 LTSSM</span><span class="en">Physical Layer &amp; LTSSM</span></h1>
+  <div class="ch-meta"><span class="pill">Base 6.4</span><span class="pill spec">Ch 4</span></div>
+</header>
+<div class="box goals">
+  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
+  <ul>
+    <li><span class="zh">解釋「Lane 提供雙向實體通道」與「從 Detect 走到 L0」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
+    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
+    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  </ul>
+</div>
+<div class="box tldr"><p class="zh">Lane/Link、8b/10b → 128b/130b → PAM4+FEC、Ordered Sets、LTSSM 狀態機與等化（Equalization）。</p><p class="en">Lanes, 8b/10b → 128b/130b → PAM4+FEC, ordered sets, the LTSSM and equalization.</p></div>
+<div class="box predict">
+  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">一張支援 x16 的裝置最後只跑 x8。要先查 BAR 或 Link 訓練結果？</p><p class="en">An x16-capable device comes up at x8. Should you inspect the BAR or the link training result first?</p>
+</div>
+<h2 id="concept-1"><span class="zh">1. Lane 提供雙向實體通道</span><span class="en">1. A lane provides two physical directions</span></h2>
+<p class="zh">每條 Lane 有各自的發送與接收差動對。Link 寬度代表使用的 Lane 數，速率代表每條 Lane 的速率。需要頻寬時先指定方向。</p><p class="en">Each lane has separate differential transmit and receive pairs. Width is the number of active lanes and speed gives the rate per lane. Specify direction before quoting bandwidth.</p>
+<h2 id="concept-2"><span class="zh">2. 從 Detect 走到 L0</span><span class="en">2. Follow Detect through L0</span></h2>
+<p class="zh">簡化來看，Detect 找出對端，Polling 交換訓練序列，Configuration 建立 Lane 等參數，L0 才開始正常傳輸。遇到重複進入 Recovery，要用記錄找出回退條件。</p><p class="en">In a simplified trace, Detect finds the partner, Polling exchanges training sequences, and Configuration establishes lane parameters. Normal traffic starts in L0. If Recovery keeps recurring, look for the condition that caused the fallback.</p>
+<h2 id="concept-3"><span class="zh">3. 等化改善接收品質</span><span class="en">3. Equalization improves receiver margin</span></h2>
+<p class="zh">高速通道的損耗會讓接收波形變差。等化會調整傳送端及接收端條件。觀察訓練是否能在要求的速率完成，並確認是否回落到較低速率。</p><p class="en">Loss in a high-speed channel distorts the received signal. Equalization adjusts transmit and receive behavior. Check whether training finishes at the requested rate and whether the link falls back to a lower rate.</p>
+<h2 id="concept-4"><span class="zh">4. 編碼隨世代演進</span><span class="en">4. Coding changes across generations</span></h2>
+<p class="zh">較早速率使用 8b/10b，後續一段速率採 128b/130b。64 GT/s 引入 PAM4、Flit、CRC 與 FEC。先找出實際運作模式，再比較線速及可用頻寬。</p><p class="en">The earliest rates use 8b/10b, later rates use 128b/130b, and 64 GT/s introduces PAM4 along with flits, CRC, and FEC. Identify the active mode before deriving usable bandwidth from line rate.</p>
+<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
+<div class="widget lesson-trace" data-lesson-trace>
+  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
+  <div class="w-body">
+    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
+    <div class="w-controls">
+      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
+      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
+      <span class="hint" data-trace-progress aria-live="polite"></span>
+    </div>
+    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">Lane 提供雙向實體通道</span><span class="en">A lane provides two physical directions</span></span></h3><p class="zh">每條 Lane 有各自的發送與接收差動對。Link 寬度代表使用的 Lane 數，速率代表每條 Lane 的速率。需要頻寬時先指定方向。</p><p class="en">Each lane has separate differential transmit and receive pairs. Width is the number of active lanes and speed gives the rate per lane. Specify direction before quoting bandwidth.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">從 Detect 走到 L0</span><span class="en">Follow Detect through L0</span></span></h3><p class="zh">簡化來看，Detect 找出對端，Polling 交換訓練序列，Configuration 建立 Lane 等參數，L0 才開始正常傳輸。遇到重複進入 Recovery，要用記錄找出回退條件。</p><p class="en">In a simplified trace, Detect finds the partner, Polling exchanges training sequences, and Configuration establishes lane parameters. Normal traffic starts in L0. If Recovery keeps recurring, look for the condition that caused the fallback.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">等化改善接收品質</span><span class="en">Equalization improves receiver margin</span></span></h3><p class="zh">高速通道的損耗會讓接收波形變差。等化會調整傳送端及接收端條件。觀察訓練是否能在要求的速率完成，並確認是否回落到較低速率。</p><p class="en">Loss in a high-speed channel distorts the received signal. Equalization adjusts transmit and receive behavior. Check whether training finishes at the requested rate and whether the link falls back to a lower rate.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">編碼隨世代演進</span><span class="en">Coding changes across generations</span></span></h3><p class="zh">較早速率使用 8b/10b，後續一段速率採 128b/130b。64 GT/s 引入 PAM4、Flit、CRC 與 FEC。先找出實際運作模式，再比較線速及可用頻寬。</p><p class="en">The earliest rates use 8b/10b, later rates use 128b/130b, and 64 GT/s introduces PAM4 along with flits, CRC, and FEC. Identify the active mode before deriving usable bandwidth from line rate.</p></div>
+    <div data-trace-step class="lesson-step" hidden><p class="zh">先比較兩端的 Link 能力、實際協商寬度及速率，再沿著 LTSSM 觀察 Detect、Polling、Configuration 到 L0 的過程。插槽接線與訊號品質也可能限制寬度。</p><p class="en">First compare each end&#x27;s capabilities with the negotiated width and speed. Trace the LTSSM through Detect, Polling, Configuration, and L0. Slot wiring and signal quality can also limit width.</p></div>
+  </div>
+</div>
+<div class="box ok">
+  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
+  <p class="zh">先比較兩端的 Link 能力、實際協商寬度及速率，再沿著 LTSSM 觀察 Detect、Polling、Configuration 到 L0 的過程。插槽接線與訊號品質也可能限制寬度。</p><p class="en">First compare each end&#x27;s capabilities with the negotiated width and speed. Trace the LTSSM through Detect, Polling, Configuration, and L0. Slot wiring and signal quality can also limit width.</p>
+</div>
+<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
+<div class="box warn"><p class="zh">Link 的最大能力、當下速率和實際協商寬度是不同資訊，排錯時應分欄記錄。</p><p class="en">Maximum capability, current speed, and negotiated width are separate observations. Record each when troubleshooting.</p></div>
+<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
+<p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
+<div class="table-wrap"><table class="specmap">
+  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
+  <tbody>
+<tr><th scope="row">第 4 章 / Ch 4</th><td><span class="zh">沿著 LTSSM 與 Ordered Set 章節查訓練過程。</span><span class="en">Follow the LTSSM and ordered-set descriptions.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><th scope="row">§1.2</th><td><span class="zh">查速率、調變、編碼與 Lane 的關係。</span><span class="en">Look up data rates, modulation, encoding, and lanes.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
+  </tbody>
+</table></div>
+<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">1. 哪個狀態允許正常傳輸？</span><span class="en">1. Which state supports normal traffic?</span></div>
+    <label><input type="radio" value="a"><span class="zh">L0</span><span class="en">L0</span></label>
+    <label><input type="radio" value="b"><span class="zh">Detect</span><span class="en">Detect</span></label>
+    <div class="explain"><span class="zh">答案為「L0」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “L0.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. x8 與 x16 首先描述什麼？</span><span class="en">2. What do x8 and x16 describe first?</span></div>
+    <label><input type="radio" value="a"><span class="zh">每條 Lane 的 GT/s</span><span class="en">GT/s on each lane</span></label>
+    <label><input type="radio" value="b"><span class="zh">協商使用的 Lane 數</span><span class="en">The number of lanes in use</span></label>
+    <div class="explain"><span class="zh">答案為「協商使用的 Lane 數」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “The number of lanes in use.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？每條 Lane 有各自的發送與接收差動對。Link 寬度代表使用的 Lane 數，速率代表每條 Lane 的速率。需要頻寬時先指定方向。</span><span class="en">3. Which concept explains the following? Each lane has separate differential transmit and receive pairs. Width is the number of active lanes and speed gives the rate per lane. Specify direction before quoting bandwidth.</span></div>
+    <label><input type="radio" value="a"><span class="zh">Lane 提供雙向實體通道</span><span class="en">A lane provides two physical directions</span></label>
+    <label><input type="radio" value="b"><span class="zh">等化改善接收品質</span><span class="en">Equalization improves receiver margin</span></label>
+    <div class="explain"><span class="zh">每條 Lane 有各自的發送與接收差動對。Link 寬度代表使用的 Lane 數，速率代表每條 Lane 的速率。需要頻寬時先指定方向。</span><span class="en">Each lane has separate differential transmit and receive pairs. Width is the number of active lanes and speed gives the rate per lane. Specify direction before quoting bandwidth.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？高速通道的損耗會讓接收波形變差。等化會調整傳送端及接收端條件。觀察訓練是否能在要求的速率完成，並確認是否回落到較低速率。</span><span class="en">4. Which concept explains the following? Loss in a high-speed channel distorts the received signal. Equalization adjusts transmit and receive behavior. Check whether training finishes at the requested rate and whether the link falls back to a lower rate.</span></div>
+    <label><input type="radio" value="a"><span class="zh">從 Detect 走到 L0</span><span class="en">Follow Detect through L0</span></label>
+    <label><input type="radio" value="b"><span class="zh">等化改善接收品質</span><span class="en">Equalization improves receiver margin</span></label>
+    <div class="explain"><span class="zh">高速通道的損耗會讓接收波形變差。等化會調整傳送端及接收端條件。觀察訓練是否能在要求的速率完成，並確認是否回落到較低速率。</span><span class="en">Loss in a high-speed channel distorts the received signal. Equalization adjusts transmit and receive behavior. Check whether training finishes at the requested rate and whether the link falls back to a lower rate.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. PCIe 6.4 §4.2 中，哪一節是 8.0 GT/s 以上的 Link Equalization 程序？</span><span class="en">5. Which PCIe 6.4 §4.2 subsection covers link equalization for 8.0 GT/s and higher rates?</span></div>
+    <label><input type="radio" value="a">§4.2.5</label>
+    <label><input type="radio" value="b">§4.2.4</label>
+    <div class="explain"><span class="zh">答案是 §4.2.4。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §4.2.4. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+  </div>
+</div>
+<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+<div class="media" data-slug="05-physical-ltssm"></div>
+</main>
+<nav class="toc"></nav>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+</body>
+</html>

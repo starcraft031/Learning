@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>04 CXL.mem</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-root="../" data-page="chapter" data-ch="04">
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+
+<header class="ch-head">
+  <span class="kicker">CHAPTER 04</span>
+  <h1><span class="zh">CXL.mem：主機存取裝置記憶體</span><span class="en">CXL.mem: host access to device memory</span></h1>
+  <div class="ch-meta">
+    <span class="pill spec">CXL Spec Rev 3.2 · §3.3, §3.5–3.6, Appendix C</span>
+    <span class="pill">⏱ 50 min</span>
+    <span class="pill"><span class="zh">先備：第 01 章（HDM-H/D/DB）、第 03 章（MESI、Snoop）</span><span class="en">Prereq: Ch 01 (HDM-H/D/DB), Ch 03 (MESI, snoops)</span></span>
+  </div>
+</header>
+
+<div class="box goals">
+  <div class="box-title">🎯 <span class="zh">學完本章，你能夠…</span><span class="en">After this chapter you can…</span></div>
+  <ul class="zh">
+    <li>說出 CXL.mem 的六個訊息類別（M2S Req / RwD / BIRsp，S2M NDR / DRS / BISnp）各自的方向與用途。</li>
+    <li>給定一個 M2S 請求（Opcode + MetaField + MetaValue + SnpType），預測裝置會回哪些 S2M 訊息。</li>
+    <li>解釋 Meta0-State 的 I / S / A 代表「裝置記下的<b>主機</b>快取狀態」，以及 HDM-H 為什麼不解讀它。</li>
+    <li>逐步追蹤 HDM-H 讀寫，以及 HDM-DB 裝置發出 Back-Invalidate Snoop 的流程。</li>
+    <li>在規格 §3.3 的表格與 Appendix C 查出任一 Opcode 的編碼與合法組合。</li>
+  </ul>
+  <ul class="en">
+    <li>Name the six CXL.mem message classes (M2S Req / RwD / BIRsp, S2M NDR / DRS / BISnp), their direction and purpose.</li>
+    <li>Given an M2S request (opcode + MetaField + MetaValue + SnpType), predict which S2M messages the device returns.</li>
+    <li>Explain that Meta0-State I / S / A is "the <b>host's</b> caching state as recorded by the device", and why HDM-H does not interpret it.</li>
+    <li>Trace HDM-H reads and writes, and an HDM-DB device issuing a Back-Invalidate Snoop.</li>
+    <li>Look up any opcode's encoding and legal combinations in the §3.3 tables and Appendix C.</li>
+  </ul>
+</div>
+
+<div class="box tldr">
+  <div class="box-title">💡 <span class="zh">一句話總結</span><span class="en">In one sentence</span></div>
+  <p class="zh">CXL.mem 讓主機（Master）用 64 位元組 cacheline 為單位的讀寫訊息，直接 Load/Store 裝置上的記憶體（Subordinate）；兩個 2 位元的 Meta 欄位與 SnpType 告訴裝置「主機打算怎麼快取這條線」，而 CXL 3.0 新增的 BISnp/BIRsp 通道則讓裝置反過來要求主機交出快取。</p>
+  <p class="en">CXL.mem lets the host (Master) load and store device-attached memory (Subordinate) with 64-byte-cacheline read and write messages; two 2-bit metadata fields plus SnpType tell the device how the host intends to cache the line, and the BISnp/BIRsp channels added in CXL 3.0 let the device ask the host to give a line back.</p>
+</div>
+
+<div class="box predict">
+  <div class="box-title">🤔 <span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">情境 A：CPU 從一個 Type 3 記憶體擴充卡（HDM-H）讀 64 B。情境 B：CPU 對一個 Type 2 加速器的 HDM-DB 記憶體做「讀取以取得獨佔權」（read for ownership）。<b>兩種情境下，裝置各會回幾個訊息？是什麼？</b>先寫下答案，在第 5 節的流程動畫中對照。</p>
+  <p class="en">Case A: the CPU reads 64 B from a Type 3 memory expander (HDM-H). Case B: the CPU does a read-for-ownership to a Type 2 accelerator's HDM-DB memory. <b>How many messages does the device send back in each case, and which ones?</b> Write it down and compare with the flow animator in section 5.</p>
+</div>
+
+<h2 id="why"><span class="zh">1. CXL.mem 要解決什麼：Master 與 Subordinate</span><span class="en">1. What CXL.mem is for: Master and Subordinate</span></h2>
+<p class="zh">在 PCIe 上，CPU 要使用裝置的記憶體只能透過 <span class="g" data-term="CXL.io">CXL.io</span>（也就是 PCIe）的 MMIO：不可快取、延遲高，資料常常要先複製到主機記憶體。CXL.mem 換了一個思路：讓裝置上的記憶體直接出現在系統實體位址空間中，CPU 的<b>一致性引擎</b>（Home Agent）像使用自家 DRAM 一樣對它發出 cacheline 讀寫。這段記憶體叫 <span class="g">HDM</span>（Host-managed Device Memory）。</p>
+<p class="en">On PCIe, a CPU can only use device memory through <span class="g" data-term="CXL.io">CXL.io</span> (i.e., PCIe) MMIO: uncacheable, high latency, and data often gets copied to host memory first. CXL.mem takes a different approach: the device's memory appears directly in the system physical address space, and the CPU's <b>coherency engine</b> (home agent) issues cacheline reads and writes to it just as it would to local DRAM. That memory is called <span class="g">HDM</span> (Host-managed Device Memory).</p>
+<p class="zh">§3.3.1 用兩個角色描述這個協定：<b>Master</b> 是發出請求的一方（CPU 的一致性引擎），<b>Subordinate</b> 是回應的一方（記憶體裝置）。因此訊息方向叫 <span class="g">M2S</span>（Master to Subordinate）與 <span class="g">S2M</span>。注意這和 <span class="g" data-term="CXL.cache">CXL.cache</span> 正好相反：CXL.cache 是<b>裝置</b>快取<b>主機</b>記憶體，CXL.mem 是<b>主機</b>使用<b>裝置</b>記憶體。</p>
+<p class="en">§3.3.1 describes the protocol with two roles: the <b>Master</b> sources requests (the CPU coherency engine) and the <b>Subordinate</b> responds (the memory device). Message directions are therefore <span class="g">M2S</span> (Master to Subordinate) and <span class="g">S2M</span>. Note this is the mirror image of <span class="g" data-term="CXL.cache">CXL.cache</span>: CXL.cache lets a <b>device</b> cache <b>host</b> memory; CXL.mem lets the <b>host</b> use <b>device</b> memory.</p>
+<p class="zh">同一個 CXL.mem 協定服務三種一致性模型（§3.3.1，詳見第 01 章）：</p>
+<p class="en">The same CXL.mem protocol serves three coherence models (§3.3.1; see Chapter 01):</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">區域</span><span class="en">Region</span></th><th><span class="zh">誰會快取</span><span class="en">Who caches it</span></th><th><span class="zh">裝置需要 DCOH？</span><span class="en">Device needs a DCOH?</span></th><th><span class="zh">一致性怎麼解決</span><span class="en">How coherence is resolved</span></th></tr>
+<tr><td><span class="g">HDM-H</span></td><td><span class="zh">只有主機（Type 3 專用）</span><span class="en">Host only (Type 3 only)</span></td><td><span class="zh">不需要</span><span class="en">No</span></td><td><span class="zh">主機自己管；Meta 欄位由主機自訂用途</span><span class="en">Host handles it; metadata use is host-defined</span></td></tr>
+<tr><td><span class="g">HDM-D</span></td><td><span class="zh">主機 + 裝置（舊式 Type 2）</span><span class="en">Host + device (legacy Type 2)</span></td><td><span class="zh">需要</span><span class="en">Yes</span></td><td><span class="zh">裝置走 CXL.cache D2H 請求；主機以 MemRdFwd/MemWrFwd 回應</span><span class="en">Device uses CXL.cache D2H requests; host answers with MemRdFwd/MemWrFwd</span></td></tr>
+<tr><td><span class="g">HDM-DB</span></td><td><span class="zh">主機 + 裝置（Type 2 或 Type 3）</span><span class="en">Host + device (Type 2 or Type 3)</span></td><td><span class="zh">需要</span><span class="en">Yes</span></td><td><span class="zh">裝置走 CXL.mem 的 BISnp 通道（Back-Invalidate）</span><span class="en">Device uses the CXL.mem BISnp channel (Back-Invalidate)</span></td></tr>
+</table></div>
+<p class="zh">對 HDM-D/HDM-DB，規格假設裝置內有一個 <span class="g">DCOH</span>（Device Coherency Engine）：它負責依 CXL.mem 命令去 snoop 裝置自己的快取，並更新 Metadata（§3.3.1）。</p>
+<p class="en">For HDM-D/HDM-DB the spec assumes a <span class="g">DCOH</span> (device coherency engine) inside the device: it snoops the device's own caches as CXL.mem commands require and updates the metadata (§3.3.1).</p>
+
+<h2 id="channels"><span class="zh">2. 六個訊息類別（通道）</span><span class="en">2. Six message classes (channels)</span></h2>
+<p class="zh">§3.3.1–3.3.2 定義了每個方向各三個訊息類別。它們<b>彼此獨立</b>運作以確保 forward progress；同一通道內原則上沒有排序規則（例外見第 6 節）。</p>
+<p class="en">§3.3.1–3.3.2 define three message classes in each direction. They work <b>independently</b> to guarantee forward progress; within a channel there are, in general, no ordering rules (exceptions in section 6).</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 330" role="img" aria-label="CXL.mem channels between Master and Subordinate">
+  <defs>
+    <marker id="m4r" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-phy"/></marker>
+    <marker id="m4l" markerWidth="10" markerHeight="10" refX="1" refY="5" orient="auto"><path d="M10,0 L0,5 L10,10 z" class="c-phy"/></marker>
+  </defs>
+  <rect x="20" y="30" width="170" height="270" rx="10" class="acc" stroke-width="2"/>
+  <text x="105" y="58" text-anchor="middle" class="txt" font-weight="700" font-size="15">Host</text>
+  <text x="105" y="78" text-anchor="middle" class="txt-muted" font-size="12">Master</text>
+  <text x="105" y="96" text-anchor="middle" class="txt-muted" font-size="11">(CPU coherency engine / HA)</text>
+  <rect x="590" y="30" width="170" height="270" rx="10" class="phy" stroke-width="2"/>
+  <text x="675" y="58" text-anchor="middle" class="txt" font-weight="700" font-size="15">Device</text>
+  <text x="675" y="78" text-anchor="middle" class="txt-muted" font-size="12">Subordinate</text>
+  <text x="675" y="96" text-anchor="middle" class="txt-muted" font-size="11">(memory controller / DCOH)</text>
+  <g font-size="12.5">
+    <line x1="195" y1="125" x2="585" y2="125" class="s-phy" stroke-width="3" marker-end="url(#m4r)"/>
+    <text x="390" y="118" text-anchor="middle" class="txt"><tspan font-weight="700">M2S Req</tspan> — MemRd, MemInv, MemSpecRd…</text>
+    <line x1="195" y1="160" x2="585" y2="160" class="s-phy" stroke-width="3" marker-end="url(#m4r)"/>
+    <text x="390" y="153" text-anchor="middle" class="txt"><tspan font-weight="700">M2S RwD</tspan> — MemWr, MemWrPtl (+64 B data)</text>
+    <line x1="195" y1="195" x2="585" y2="195" class="s-phy" stroke-width="3" stroke-dasharray="7 4" marker-end="url(#m4r)"/>
+    <text x="390" y="188" text-anchor="middle" class="txt"><tspan font-weight="700">M2S BIRsp</tspan> — BIRspI / S / E</text>
+    <line x1="195" y1="230" x2="585" y2="230" class="s-phy" stroke-width="3" marker-start="url(#m4l)"/>
+    <text x="390" y="223" text-anchor="middle" class="txt"><tspan font-weight="700">S2M NDR</tspan> — Cmp, Cmp-S, Cmp-E…</text>
+    <line x1="195" y1="265" x2="585" y2="265" class="s-phy" stroke-width="3" marker-start="url(#m4l)"/>
+    <text x="390" y="258" text-anchor="middle" class="txt"><tspan font-weight="700">S2M DRS</tspan> — MemData (+64 B data)</text>
+    <line x1="195" y1="300" x2="585" y2="300" class="s-phy" stroke-width="3" stroke-dasharray="7 4" marker-start="url(#m4l)"/>
+    <text x="390" y="293" text-anchor="middle" class="txt"><tspan font-weight="700">S2M BISnp</tspan> — BISnpCur / Data / Inv</text>
+  </g>
+  <text x="390" y="22" text-anchor="middle" class="txt-muted" font-size="11.5">dashed = Back-Invalidate channels (256B / PBR flits only; required for HDM-DB)</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 4-1　CXL.mem 的六個訊息類別（對應規格 Figure 3-18/3-19）。實線是「請求 → 回應」主幹，虛線是 CXL 3.0 加入的 Back-Invalidate 通道，方向剛好相反：由裝置發出 Snoop、主機回應。</span><span class="en">Figure 4-1. The six CXL.mem message classes (spec Figures 3-18/3-19). Solid lines are the main request → response path; dashed lines are the Back-Invalidate channels added in CXL 3.0, which run the other way: the device snoops and the host responds.</span></figcaption>
+</figure>
+
+<div class="table-wrap"><table>
+<tr><th><span class="zh">類別</span><span class="en">Class</span></th><th><span class="zh">方向</span><span class="en">Direction</span></th><th><span class="zh">內容</span><span class="en">Carries</span></th><th><span class="zh">帶資料？</span><span class="en">Data?</span></th><th>§</th></tr>
+<tr><td><b>Req</b> (Request)</td><td>M2S</td><td><span class="zh">讀、失效（invalidate）與信號</span><span class="en">Reads, invalidates and signals</span></td><td><span class="zh">否</span><span class="en">No</span></td><td>3.3.5</td></tr>
+<tr><td><b>RwD</b> (Request with Data)</td><td>M2S</td><td><span class="zh">寫入（以及 BIConflict、MemRdFill 這兩個「借用」RwD 通道的訊息）</span><span class="en">Writes (plus BIConflict and MemRdFill, which "borrow" the RwD channel)</span></td><td><span class="zh">64 B</span><span class="en">64 B</span></td><td>3.3.6</td></tr>
+<tr><td><b>BIRsp</b> (Back-Invalidate Response)</td><td>M2S</td><td><span class="zh">主機對 BISnp 的回應</span><span class="en">Host responses to BISnp</span></td><td><span class="zh">否</span><span class="en">No</span></td><td>3.3.7</td></tr>
+<tr><td><b>NDR</b> (No Data Response)</td><td>S2M</td><td><span class="zh">完成（Cmp*）與 BI-ConflictAck</span><span class="en">Completions (Cmp*) and BI-ConflictAck</span></td><td><span class="zh">否</span><span class="en">No</span></td><td>3.3.9</td></tr>
+<tr><td><b>DRS</b> (Data Response)</td><td>S2M</td><td><span class="zh">讀取資料</span><span class="en">Read data</span></td><td><span class="zh">64 B</span><span class="en">64 B</span></td><td>3.3.10</td></tr>
+<tr><td><b>BISnp</b> (Back-Invalidate Snoop)</td><td>S2M</td><td><span class="zh">裝置要求主機改變快取狀態</span><span class="en">Device asks the host to change its cache state</span></td><td><span class="zh">否</span><span class="en">No</span></td><td>3.3.8</td></tr>
+</table></div>
+<p class="zh">幾個貫穿所有通道的欄位（以 256B Flit 為例，§3.3.5–3.3.10 的欄位表）：</p>
+<p class="en">A few fields recur across channels (widths for 256B flits, from the field tables in §3.3.5–3.3.10):</p>
+<ul class="zh">
+  <li><b>Address[51:6]</b>（46 位元）：Host Physical Address，以 64 B cacheline 為單位，所以沒有 [5:0]。</li>
+  <li><b>Tag</b>（16 位元）：Master 預先配置的追蹤項目編號，裝置在 NDR/DRS 中原樣送回。規格特別註明 Tag <b>沒有</b>必須唯一的要求。例外：MemRdFwd/MemWrFwd 的 Tag 放的是 CXL.cache 請求的 CQID。</li>
+  <li><b>LD-ID[3:0]</b>（4 位元）：<span class="g">MLD</span> 裡的 Logical Device 編號；PBR Flit 改用 SPID/DPID（各 12 位元）。</li>
+  <li><b>Poison</b>（1 位元）：只出現在帶資料的 RwD 與 DRS，表示這 64 B 資料有錯。</li>
+  <li><b>DevLoad</b>（2 位元）：只在 NDR 與 DRS，裝置回報自己的負載（第 6 節）。</li>
+  <li><b>BI-ID / BITag</b>（各 12 位元）：BISnp/BIRsp 用來識別發出 Snoop 的裝置與該 Snoop 的追蹤編號（BI-ID 的分配見 §9.14）。</li>
+</ul>
+<ul class="en">
+  <li><b>Address[51:6]</b> (46 bits): the Host Physical Address at 64 B cacheline granularity, hence no bits [5:0].</li>
+  <li><b>Tag</b> (16 bits): a Master tracking entry pre-allocated for the transaction and reflected back in NDR/DRS. The spec notes the Tag has <b>no</b> explicit requirement to be unique. Exception: in MemRdFwd/MemWrFwd the Tag carries the CQID of a CXL.cache request.</li>
+  <li><b>LD-ID[3:0]</b> (4 bits): the logical device inside an <span class="g">MLD</span>; PBR flits use SPID/DPID (12 bits each) instead.</li>
+  <li><b>Poison</b> (1 bit): only in the data-carrying RwD and DRS; marks the 64 B of data as bad.</li>
+  <li><b>DevLoad</b> (2 bits): only in NDR and DRS; the device reports its load (section 6).</li>
+  <li><b>BI-ID / BITag</b> (12 bits each): in BISnp/BIRsp, identify the snooping device and the snoop's tracking ID (BI-ID assignment in §9.14).</li>
+</ul>
+<div class="box note">
+  <div class="box-title">📌 <span class="zh">BI 通道只存在於 256B Flit</span><span class="en">BI channels exist only with 256B flits</span></div>
+  <p class="zh">§3.3.7、§3.3.8 明寫 BIRsp 與 BISnp「not supported in 68B Flit mode」；§2.2.1 也說所有實作 256B Flit 的裝置都必須支援 HDM-DB，而 HDM-D 流程則保留給 68B Flit 相容。所以 CXL 1.1/2.0 時代（68B Flit）的 Type 2 裝置只能用 HDM-D。</p>
+  <p class="en">§3.3.7 and §3.3.8 state BIRsp and BISnp are "not supported in 68B Flit mode"; §2.2.1 adds that every device implementing 256B flits must support HDM-DB, while HDM-D flows remain for 68B-flit compatibility. So CXL 1.1/2.0-era (68B flit) Type 2 devices can only use HDM-D.</p>
+</div>
+
+<h2 id="opcodes"><span class="zh">3. Opcode：請求與回應</span><span class="en">3. Opcodes: requests and responses</span></h2>
+<p class="zh">每個通道有自己的 Opcode 表。M2S 的 Opcode 是 4 位元，NDR 與 DRS 只有 3 位元。下表列出最常用的（TEE 版本是同名命令加上 TEE 屬性，留到第 11 章）：</p>
+<p class="en">Each channel has its own opcode table. M2S opcodes are 4 bits; NDR and DRS opcodes are only 3 bits. The most common ones are below (TEE variants are the same commands with a TEE attribute, covered in Chapter 11):</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">通道</span><span class="en">Channel</span></th><th>Opcode</th><th><span class="zh">編碼</span><span class="en">Enc.</span></th><th><span class="zh">意義</span><span class="en">Meaning</span></th></tr>
+<tr><td rowspan="8">M2S Req<br><small>Table 3-35</small></td><td>MemInv</td><td>0000b</td><td><span class="zh">失效請求，不讀寫資料；主要用來更新 Metadata 或取得所有權</span><span class="en">Invalidate, no data read or write; mainly to update metadata or gain ownership</span></td></tr>
+<tr><td>MemRd</td><td>0001b</td><td><span class="zh">一般讀取；可同時更新 Metadata、要求 Snoop</span><span class="en">Normal read; may also update metadata and request snoops</span></td></tr>
+<tr><td>MemRdData</td><td>0010b</td><td><span class="zh">讀取，MetaValue 被忽略；若 Meta0-State 是 I 就改成 A，否則不變</span><span class="en">Read with MetaValue ignored; if Meta0-State is I it becomes A, else unchanged</span></td></tr>
+<tr><td>MemRdFwd / MemWrFwd</td><td>0011b / 0100b</td><td><span class="zh">只用於 HDM-D：其實是主機對裝置 CXL.cache D2H 讀/寫的<b>回應</b>，放在 Req 通道以維持排序</span><span class="en">HDM-D only: actually the host's <b>response</b> to a device's CXL.cache D2H read/write, sent on Req to keep ordering</span></td></tr>
+<tr><td>MemSpecRd</td><td>1000b</td><td><span class="zh">推測性讀取：在主機解決一致性前先啟動 DRAM 存取；<b>沒有</b>完成訊息，可被丟棄</span><span class="en">Speculative read started before the host resolves coherence; <b>no</b> completion, may be dropped</span></td></tr>
+<tr><td>MemInvNT</td><td>1001b</td><td><span class="zh">同 MemInv，但提示「非暫時性、很快會寫回」（TSP 鎖定時同一編碼解讀為 MemInvP）</span><span class="en">Like MemInv with a "non-temporal, writeback soon" hint (decoded as MemInvP when TSP-locked)</span></td></tr>
+<tr><td>MemClnEvct</td><td>1010b</td><td><span class="zh">主機把乾淨（E/S）的線丟掉、變 I，讓裝置清理 Snoop Filter；只用於 HDM-DB</span><span class="en">Host drops a clean (E/S) line to I so the device can clean its snoop filter; HDM-DB only</span></td></tr>
+<tr><td>TEUpdate …</td><td>1101b</td><td><span class="zh">TSP 用的 TE 狀態更新（第 11 章）</span><span class="en">TE-state update for TSP (Chapter 11)</span></td></tr>
+<tr><td rowspan="4">M2S RwD<br><small>Table 3-41</small></td><td>MemWr</td><td>0001b</td><td><span class="zh">整條 cacheline 寫入</span><span class="en">Full-cacheline write</span></td></tr>
+<tr><td>MemWrPtl</td><td>0010b</td><td><span class="zh">部分寫入，附 64 個 Byte Enable（256B Flit 放在 Trailer）</span><span class="en">Partial write with 64 byte enables (in a trailer for 256B flits)</span></td></tr>
+<tr><td>BIConflict</td><td>0100b</td><td><span class="zh">BISnp 衝突握手的一部分，64 B 酬載保留為 0</span><span class="en">Part of the BISnp conflict handshake; 64 B payload reserved as zeros</span></td></tr>
+<tr><td>MemRdFill</td><td>0101b</td><td><span class="zh">不改變一致性狀態的單純讀取（主機端加密下合併部分寫入用）</span><span class="en">Plain read that never changes coherence state (for partial-write merging with host-side encryption)</span></td></tr>
+<tr><td rowspan="5">S2M NDR<br><small>Table 3-50</small></td><td>Cmp</td><td>000b</td><td><span class="zh">寫入、讀取、失效的完成</span><span class="en">Completion for writebacks, reads and invalidates</span></td></tr>
+<tr><td>Cmp-S</td><td>001b</td><td><span class="zh">告訴主機：你拿到 Shared</span><span class="en">Tells the host it has Shared</span></td></tr>
+<tr><td>Cmp-E</td><td>010b</td><td><span class="zh">告訴主機：你拿到 Exclusive 所有權</span><span class="en">Tells the host it has Exclusive ownership</span></td></tr>
+<tr><td>Cmp-M</td><td>011b</td><td><span class="zh">Modified 狀態（主機選擇性支援，裝置必須能關掉它）</span><span class="en">Modified state (optional for hosts; devices must be able to disable it)</span></td></tr>
+<tr><td>BI-ConflictAck</td><td>100b</td><td><span class="zh">回應 BIConflict，完成衝突握手</span><span class="en">Answers BIConflict, completing the conflict handshake</span></td></tr>
+<tr><td rowspan="2">S2M DRS<br><small>Table 3-53</small></td><td>MemData</td><td>000b</td><td><span class="zh">讀取資料</span><span class="en">Read data</span></td></tr>
+<tr><td>MemData-NXM</td><td>001b</td><td><span class="zh">位址無法解碼到任何區域（Non-existent Memory）：資料全 1，若啟用則設 Poison</span><span class="en">Address decodes to no region (non-existent memory): data all 1s, poisoned if poison is enabled</span></td></tr>
+<tr><td rowspan="2">S2M BISnp<br><small>Table 3-47</small></td><td>BISnpCur / BISnpData / BISnpInv</td><td>0000b / 0001b / 0010b</td><td><span class="zh">裝置要求：目前值（不改主機狀態）/ Shared 或 Exclusive / Exclusive</span><span class="en">Device wants: current value (no host state needed) / Shared or Exclusive / Exclusive</span></td></tr>
+<tr><td>BISnp*Blk</td><td>0100b–0110b</td><td><span class="zh">一次 snoop 2 或 4 條相鄰對齊的 cacheline（128 B / 256 B）</span><span class="en">Snoop 2 or 4 aligned contiguous lines (128 B / 256 B) at once</span></td></tr>
+<tr><td rowspan="2">M2S BIRsp<br><small>Table 3-45</small></td><td>BIRspI / BIRspS / BIRspE</td><td>0000b / 0001b / 0010b</td><td><span class="zh">主機完成 snoop，自己的狀態是 I / S / E</span><span class="en">Host finished the snoop; its state is I / S / E</span></td></tr>
+<tr><td>BIRsp*Blk</td><td>0100b–0110b</td><td><span class="zh">同上，但一次回應整個 Block</span><span class="en">Same, for the whole block at once</span></td></tr>
+</table></div>
+
+<h2 id="meta"><span class="zh">4. MetaField、MetaValue 與 SnpType</span><span class="en">4. MetaField, MetaValue and SnpType</span></h2>
+<p class="zh">M2S Req 與 RwD 除了 Opcode，還帶三個小欄位，合起來描述「主機打算怎麼處理這條線」：</p>
+<p class="en">Besides the opcode, M2S Req and RwD carry three small fields that together say "what the host intends to do with this line":</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">欄位（寬度）</span><span class="en">Field (width)</span></th><th><span class="zh">編碼</span><span class="en">Encodings</span></th><th><span class="zh">說明</span><span class="en">Notes</span></th></tr>
+<tr><td>MetaField (2b)<br><small>Table 3-36</small></td><td>00b Meta0-State · 01b Extended Meta-State (EMS) · 10b Reserved · 11b No-Op</td><td><span class="zh">要更新哪一個 Metadata 欄位；No-Op 表示不動 Metadata（此時 MetaValue 保留）</span><span class="en">Which metadata field to update; No-Op means leave metadata alone (MetaValue reserved)</span></td></tr>
+<tr><td>MetaValue (2b)<br><small>Table 3-37</small></td><td>00b I · 01b Explicit No-Op (EMS only) · 10b A · 11b S</td><td><span class="zh">要寫入 Meta0-State 的新值（HDM-D/DB 的定義）</span><span class="en">New value for Meta0-State (HDM-D/DB definition)</span></td></tr>
+<tr><td>SnpType (3b)<br><small>Table 3-38</small></td><td>000b No-Op · 001b SnpData · 010b SnpCur · 011b SnpInv · 1xxb Reserved</td><td><span class="zh">DCOH 是否需要 snoop 裝置快取，以及主機需要的最低狀態</span><span class="en">Whether the DCOH must snoop device caches, and the minimum state the host needs</span></td></tr>
+</table></div>
+
+<h3><span class="zh">Meta0-State：裝置替主機記帳</span><span class="en">Meta0-State: the device keeps the host's books</span></h3>
+<p class="zh">最容易誤解的是 MetaValue 的 I / S / A。它描述的<b>不是裝置快取</b>的狀態，而是「<b>主機</b>（可能）持有這條線的什麼副本」（Table 3-37）：</p>
+<p class="en">The most misunderstood part is MetaValue's I / S / A. It does <b>not</b> describe the device cache; it records "what copy the <b>host</b> may hold" (Table 3-37):</p>
+<ul class="zh">
+  <li><b>I</b>（00b）：主機沒有可快取的副本 → DCOH 可以放心把獨佔權交給裝置自己。</li>
+  <li><b>S</b>（11b）：主機最多只有 Shared 副本 → 裝置要讀可以直接讀；要獨佔則必須先解決與主機的一致性。</li>
+  <li><b>A</b>（10b，Any）：主機可能持有 S、E 或 M → 裝置在取得任何副本前都必須先和主機解決一致性。</li>
+</ul>
+<ul class="en">
+  <li><b>I</b> (00b): the host has no cacheable copy → the DCOH may grant exclusive ownership to the device itself.</li>
+  <li><b>S</b> (11b): the host has at most a shared copy → the device may read freely; for exclusivity it must first resolve coherence with the host.</li>
+  <li><b>A</b> (10b, Any): the host may hold S, E or M → the device must resolve coherence with the host before taking any copy.</li>
+</ul>
+<p class="zh">換句話說，Meta0-State 就是存在<b>裝置記憶體旁邊</b>的一個 2 位元「目錄」（directory），讓主機可以把它當作 CPU socket 的粗略 snoop filter（§3.3.1）。若裝置不儲存 Metadata，DCOH 仍必須用主機送來的 MetaValue 來<b>解讀命令</b>。</p>
+<p class="en">In other words, Meta0-State is a 2-bit <b>directory</b> stored <b>alongside device memory</b>, which the host can use as a coarse snoop filter for CPU sockets (§3.3.1). If the device does not store metadata, the DCOH must still use the host-supplied MetaValue to <b>interpret the command</b>.</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 250" role="img" aria-label="Meta0-State as host-state directory">
+  <rect x="20" y="20" width="220" height="200" rx="10" class="acc" stroke-width="2"/>
+  <text x="130" y="46" text-anchor="middle" class="txt" font-weight="700" font-size="14">Host caches</text>
+  <g font-size="12" class="t-mono">
+    <rect x="40" y="62" width="180" height="30" rx="5" class="fill-panel stroke-line" stroke-width="1.5"/><text x="50" y="82" class="txt">line X : M</text>
+    <rect x="40" y="100" width="180" height="30" rx="5" class="fill-panel stroke-line" stroke-width="1.5"/><text x="50" y="120" class="txt">line Y : S</text>
+    <rect x="40" y="138" width="180" height="30" rx="5" class="fill-panel stroke-line" stroke-width="1.5"/><text x="50" y="158" class="txt-muted">line Z : (not cached)</text>
+  </g>
+  <rect x="520" y="20" width="240" height="200" rx="10" class="phy" stroke-width="2"/>
+  <text x="640" y="46" text-anchor="middle" class="txt" font-weight="700" font-size="14">Device memory (HDM-DB)</text>
+  <g font-size="12" class="t-mono">
+    <rect x="535" y="62" width="150" height="30" rx="5" class="fill-panel stroke-line" stroke-width="1.5"/><text x="545" y="82" class="txt">X : 64 B data</text>
+    <rect x="690" y="62" width="55" height="30" rx="5" class="dll" stroke-width="1.5"/><text x="717" y="82" text-anchor="middle" class="txt">A</text>
+    <rect x="535" y="100" width="150" height="30" rx="5" class="fill-panel stroke-line" stroke-width="1.5"/><text x="545" y="120" class="txt">Y : 64 B data</text>
+    <rect x="690" y="100" width="55" height="30" rx="5" class="dll" stroke-width="1.5"/><text x="717" y="120" text-anchor="middle" class="txt">S</text>
+    <rect x="535" y="138" width="150" height="30" rx="5" class="fill-panel stroke-line" stroke-width="1.5"/><text x="545" y="158" class="txt">Z : 64 B data</text>
+    <rect x="690" y="138" width="55" height="30" rx="5" class="dll" stroke-width="1.5"/><text x="717" y="158" text-anchor="middle" class="txt">I</text>
+  </g>
+  <text x="717" y="190" text-anchor="middle" class="txt-muted" font-size="11">Meta0-State</text>
+  <text x="717" y="205" text-anchor="middle" class="txt-muted" font-size="11">(host state)</text>
+  <g stroke-width="1.5" class="s-muted" stroke-dasharray="4 3" fill="none">
+    <line x1="222" y1="77" x2="688" y2="77"/><line x1="222" y1="115" x2="688" y2="115"/><line x1="222" y1="153" x2="688" y2="153"/>
+  </g>
+  <text x="380" y="70" text-anchor="middle" class="txt" font-size="11.5">M ⊂ "Any"</text>
+  <text x="380" y="108" text-anchor="middle" class="txt" font-size="11.5">at most Shared</text>
+  <text x="380" y="146" text-anchor="middle" class="txt" font-size="11.5">no host copy → device may own it</text>
+  <text x="390" y="240" text-anchor="middle" class="txt-muted" font-size="11.5">The device never sees host cache tags; it only knows what the host told it via MetaValue.</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 4-2　Meta0-State 是裝置記下的「主機可能持有的狀態」，比主機實際狀態保守（主機可以默默把 E 降成 S 或 I，§3.3.12.1 Note）。</span><span class="en">Figure 4-2. Meta0-State is the device's record of the state the host <i>may</i> hold, conservative relative to the real host state (the host may silently degrade E→S or →I, §3.3.12.1 note).</span></figcaption>
+</figure>
+
+<p class="zh"><b>HDM-H 不一樣</b>：Table 3-37 的註腳說明，HDM-H 的 Meta0-State 定義是「主機自訂」的；Appendix C.2 也寫明主機可以任意使用這 2 位元，裝置不應解讀（唯一的例外是 MemRdData：裝置要把 I 改成 A）。對 HDM-H，SnpType 永遠是 No-Op，因為裝置上沒有 DCOH 要 snoop。</p>
+<p class="en"><b>HDM-H is different</b>: Table 3-37's footnote says Meta0-State for HDM-H is host-specific, and Appendix C.2 states the host may use the 2 bits arbitrarily and the device should not interpret them (the one exception is MemRdData, where the device changes I to A). For HDM-H, SnpType is always No-Op because there is no DCOH to snoop.</p>
+
+<h3><span class="zh">合法組合：Table 3-39</span><span class="en">Legal combinations: Table 3-39</span></h3>
+<p class="zh">對 HDM-D/HDM-DB，Opcode + MetaValue + SnpType 決定了預期的回應（§3.3.5 Table 3-39；完整清單在 Appendix C Table C-3）：</p>
+<p class="en">For HDM-D/HDM-DB, opcode + MetaValue + SnpType determine the expected response (§3.3.5 Table 3-39; the complete list is Appendix C Table C-3):</p>
+<div class="table-wrap"><table>
+<tr><th>M2S Req</th><th>MetaField / Value</th><th>SnpType</th><th>S2M NDR</th><th>S2M DRS</th><th><span class="zh">主機想要…</span><span class="en">The host wants…</span></th></tr>
+<tr><td>MemRd</td><td>MS0 / A</td><td>SnpInv</td><td>Cmp-E</td><td>MemData</td><td><span class="zh">獨佔副本</span><span class="en">an exclusive copy</span></td></tr>
+<tr><td>MemRd</td><td>MS0 / S</td><td>SnpData</td><td>Cmp-S <span class="zh">或</span><span class="en">or</span> Cmp-E</td><td>MemData</td><td><span class="zh">共享副本</span><span class="en">a shared copy</span></td></tr>
+<tr><td>MemRd</td><td>No-Op</td><td>SnpCur</td><td>Cmp</td><td>MemData</td><td><span class="zh">不快取、但要最新值</span><span class="en">a current, non-cacheable value</span></td></tr>
+<tr><td>MemRd</td><td>No-Op</td><td>SnpInv</td><td>Cmp</td><td>MemData</td><td><span class="zh">不快取的值，並讓裝置失效其快取</span><span class="en">a non-cacheable value, and the device should invalidate its caches</span></td></tr>
+<tr><td>MemInv / MemInvNT</td><td>MS0 / A</td><td>SnpInv</td><td>Cmp-E</td><td>—</td><td><span class="zh">不要資料、只要所有權</span><span class="en">ownership without data</span></td></tr>
+<tr><td>MemInv</td><td>MS0 / I</td><td>SnpInv</td><td>Cmp</td><td>—</td><td><span class="zh">讓裝置把該線從快取沖回記憶體（flush）</span><span class="en">the device to flush the line from its caches</span></td></tr>
+<tr><td>MemRdData</td><td>No-Op</td><td>SnpData</td><td>Cmp-S <span class="zh">或</span><span class="en">or</span> Cmp-E</td><td>MemData</td><td><span class="zh">E 或 S 都可以的可快取副本</span><span class="en">a cacheable copy in E or S</span></td></tr>
+<tr><td>MemClnEvct</td><td>MS0 / I</td><td>No-Op</td><td>Cmp</td><td>—</td><td><span class="zh">放棄乾淨的 E/S 副本，讓裝置清 Snoop Filter</span><span class="en">to drop a clean E/S copy so the device cleans its snoop filter</span></td></tr>
+</table></div>
+<p class="zh">寫入（Table 3-42）一律以 NDR <b>Cmp</b> 完成：MemWr + MS0/I + No-Op 表示「寫回並且不再保留副本」；MS0/A + No-Op 表示「寫回但仍保留副本」；MS0/I + SnpInv 表示「我沒先拿所有權，請裝置先 snoop-invalidate 自己的快取再寫」（弱排序寫入，Figure 3-32）。</p>
+<p class="en">Writes (Table 3-42) always complete with an NDR <b>Cmp</b>: MemWr + MS0/I + No-Op means "write back and keep no copy"; MS0/A + No-Op means "write back and keep a copy"; MS0/I + SnpInv means "I didn't get ownership first — snoop-invalidate your caches, then write" (a weakly ordered write, Figure 3-32).</p>
+
+<h3 id="decoder-h"><span class="zh">互動：CXL.mem 訊息解碼器</span><span class="en">Interactive: CXL.mem message decoder</span></h3>
+<p class="zh">選一個通道與 Opcode，看它用到哪些欄位、每個欄位的意義。對 Req/RwD，再選 MetaField、MetaValue、SnpType 與目標區域，<b>先猜</b>裝置會回什麼，再按「檢查」。</p>
+<p class="en">Pick a channel and opcode to see which fields it uses and what they mean. For Req/RwD, also choose MetaField, MetaValue, SnpType and the target region, <b>guess</b> the device's response, then press "Check".</p>
+
+<div class="widget" id="dec4">
+  <div class="w-head">🔎 <span class="zh">CXL.mem 訊息解碼器</span><span class="en">CXL.mem message decoder</span><span class="hint" id="dec-hint"></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <label><span class="zh">通道</span><span class="en">Channel</span> <select id="dec-ch"></select></label>
+      <label>Opcode <select id="dec-op"></select></label>
+    </div>
+    <div class="w-controls" id="dec-req">
+      <label><span class="zh">區域</span><span class="en">Region</span> <select id="dec-rg"><option value="H">HDM-H</option><option value="D">HDM-D / HDM-DB</option></select></label>
+      <label>MetaField <select id="dec-mf"><option value="MS0">00b Meta0-State</option><option value="NOOP">11b No-Op</option><option value="EMS">01b EMS</option></select></label>
+      <label>MetaValue <select id="dec-mv"><option value="I">00b I</option><option value="A">10b A</option><option value="S">11b S</option></select></label>
+      <label>SnpType <select id="dec-st"><option value="NOOP">000b No-Op</option><option value="SnpData">001b SnpData</option><option value="SnpCur">010b SnpCur</option><option value="SnpInv">011b SnpInv</option></select></label>
+    </div>
+    <div class="w-controls" id="dec-guess-row">
+      <span><span class="zh">你的預測：</span><span class="en">Your guess:</span></span>
+      <select id="dec-guess"></select>
+      <button class="btn primary" id="dec-check"><span class="zh">檢查</span><span class="en">Check</span></button>
+    </div>
+    <div id="dec-out"></div>
+    <div class="w-log" id="dec-fields" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<h2 id="flows"><span class="zh">5. 交易流程：HDM-H 讀寫與 HDM-D/DB 的差別</span><span class="en">5. Transaction flows: HDM-H reads/writes vs HDM-D/DB</span></h2>
+<p class="zh">§3.6 指出，HDM-H 不需要 DCOH，所以流程簡化成只有讀與寫兩類：</p>
+<p class="en">§3.6 points out that HDM-H needs no DCOH, so its flows reduce to just two classes, reads and writes:</p>
+<ul class="zh">
+  <li><b>讀（Figure 3-42）</b>：MemRd → 裝置只回一個 <b>DRS MemData</b>。HDM-D/HDM-DB 的讀取則要回 <b>NDR + DRS 兩個</b>訊息，因為主機需要 Cmp-S/Cmp-E 告訴它最後拿到什麼狀態。</li>
+  <li><b>寫（Figure 3-43）</b>：MemWr/MemWrPtl → 裝置回 <b>NDR Cmp</b>。所有 HDM 區域的寫入流程都一樣。</li>
+</ul>
+<ul class="en">
+  <li><b>Read (Figure 3-42)</b>: MemRd → the device returns only a <b>DRS MemData</b>. HDM-D/HDM-DB reads return <b>both NDR and DRS</b>, because the host needs Cmp-S/Cmp-E to learn the state it ended up with.</li>
+  <li><b>Write (Figure 3-43)</b>: MemWr/MemWrPtl → the device returns an <b>NDR Cmp</b>. The write flow is the same for every HDM region.</li>
+</ul>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 260" role="img" aria-label="HDM-H read vs HDM-DB read">
+  <defs>
+    <marker id="m4a" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" class="c-phy"/></marker>
+  </defs>
+  <text x="190" y="20" text-anchor="middle" class="txt" font-weight="700" font-size="14">HDM-H read (Type 3)</text>
+  <text x="80" y="44" text-anchor="middle" class="txt" font-size="12">Host</text><text x="300" y="44" text-anchor="middle" class="txt" font-size="12">Device</text>
+  <line x1="80" y1="52" x2="80" y2="240" class="s-acc" stroke-width="2"/><line x1="300" y1="52" x2="300" y2="240" class="s-phy" stroke-width="2"/>
+  <line x1="80" y1="80" x2="296" y2="110" class="s-phy" stroke-width="2.5" marker-end="url(#m4a)"/>
+  <text x="190" y="84" text-anchor="middle" class="txt t-mono" font-size="11">MemRd  MF=No-Op  Snp=No-Op</text>
+  <line x1="300" y1="160" x2="84" y2="190" class="s-phy" stroke-width="2.5" marker-end="url(#m4a)"/>
+  <text x="190" y="166" text-anchor="middle" class="txt t-mono" font-size="11">DRS MemData (64 B)</text>
+  <text x="190" y="225" text-anchor="middle" class="txt-muted" font-size="12">1 response message</text>
+
+  <line x1="390" y1="30" x2="390" y2="245" class="stroke-line" stroke-width="1.5" stroke-dasharray="4 4"/>
+
+  <text x="590" y="20" text-anchor="middle" class="txt" font-weight="700" font-size="14">HDM-DB read for ownership</text>
+  <text x="480" y="44" text-anchor="middle" class="txt" font-size="12">Host</text><text x="700" y="44" text-anchor="middle" class="txt" font-size="12">Device (DCOH)</text>
+  <line x1="480" y1="52" x2="480" y2="240" class="s-acc" stroke-width="2"/><line x1="700" y1="52" x2="700" y2="240" class="s-phy" stroke-width="2"/>
+  <line x1="480" y1="80" x2="696" y2="110" class="s-phy" stroke-width="2.5" marker-end="url(#m4a)"/>
+  <text x="590" y="84" text-anchor="middle" class="txt t-mono" font-size="11">MemRd  MS0=A  SnpInv</text>
+  <rect x="706" y="118" width="62" height="26" rx="4" class="fill-soft stroke-line"/><text x="737" y="135" text-anchor="middle" class="txt-muted" font-size="10">snoop dev$</text>
+  <line x1="700" y1="150" x2="484" y2="175" class="s-phy" stroke-width="2.5" marker-end="url(#m4a)"/>
+  <text x="590" y="152" text-anchor="middle" class="txt t-mono" font-size="11">NDR Cmp-E</text>
+  <line x1="700" y1="180" x2="484" y2="205" class="s-phy" stroke-width="2.5" marker-end="url(#m4a)"/>
+  <text x="590" y="186" text-anchor="middle" class="txt t-mono" font-size="11">DRS MemData</text>
+  <text x="590" y="232" text-anchor="middle" class="txt-muted" font-size="12">2 response messages (NDR + DRS, any order)</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 4-3　同樣是 MemRd，HDM-H 只回資料；HDM-DB 還要回一個 NDR 告訴主機最後的一致性狀態。NDR 與 DRS 走不同通道，彼此沒有排序要求。</span><span class="en">Figure 4-3. The same MemRd: HDM-H returns only data; HDM-DB also returns an NDR telling the host its final coherence state. NDR and DRS travel on different channels with no ordering between them.</span></figcaption>
+</figure>
+
+<p class="zh"><b>MemSpecRd</b>（§3.5.3.1，Figure 3-41）是降低延遲的技巧：主機在自己還沒解決一致性（例如還在 snoop 其他 CPU socket）時，先送 MemSpecRd 讓裝置提早開 DRAM；之後真正的 MemRd 到達時，裝置把兩者合併。MemSpecRd 本身沒有完成訊息、可被任意丟棄，裝置負載高時建議丟掉。</p>
+<p class="en"><b>MemSpecRd</b> (§3.5.3.1, Figure 3-41) is a latency trick: while the host is still resolving coherence (say, snooping other CPU sockets), it sends MemSpecRd so the device can open the DRAM early; when the real MemRd arrives, the device merges them. MemSpecRd has no completion and may be dropped at will; dropping it under load is recommended.</p>
+
+<h3 id="anim-h"><span class="zh">互動：CXL.mem 流程動畫（先預測、再揭曉）</span><span class="en">Interactive: CXL.mem flow animator (predict, then reveal)</span></h3>
+<p class="zh">選一個情境，按「下一步」。遇到 ❓ 的步驟時，先選你的答案，箭頭才會顯示真正的訊息。實線＝CXL.mem Req/RwD/NDR/DRS，虛線＝BI 通道，灰色細線＝裝置內部（實作自訂）。</p>
+<p class="en">Pick a scenario and press "Next". At a ❓ step, choose your answer first; then the arrow reveals the real message. Solid = CXL.mem Req/RwD/NDR/DRS, dashed = BI channels, thin grey = inside the device (implementation-specific).</p>
+
+<div class="widget" id="flow4">
+  <div class="w-head">🎬 <span class="zh">CXL.mem 流程動畫</span><span class="en">CXL.mem flow animator</span><span class="hint" id="fl-step"></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <select id="fl-scn"></select>
+      <button class="btn" id="fl-prev">◀ <span class="zh">上一步</span><span class="en">Prev</span></button>
+      <button class="btn primary" id="fl-next"><span class="zh">下一步</span><span class="en">Next</span> ▶</button>
+      <button class="btn" id="fl-reset">↺</button>
+      <span class="hint" id="fl-score" style="margin-left:auto"></span>
+    </div>
+    <svg id="fl-svg" viewBox="0 0 760 420" role="img" aria-label="CXL.mem sequence diagram"></svg>
+    <div id="fl-q" style="margin-top:8px"></div>
+    <div id="fl-text" style="min-height:70px; margin-top:6px"></div>
+  </div>
+</div>
+
+<div class="box ok">
+  <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
+  <p class="zh">情境 A（HDM-H 讀）：只有 <b>1 個</b>回應——DRS MemData。情境 B（HDM-DB 讀取取得獨佔）：<b>2 個</b>——NDR Cmp-E 與 DRS MemData（若主機啟用了 Cmp-M，也可能是 Cmp-M）。差別在於 HDM-DB 的裝置在管理一致性，必須明確告訴主機最終狀態；HDM-H 的一致性完全由主機自己負責。</p>
+  <p class="en">Case A (HDM-H read): just <b>one</b> response, DRS MemData. Case B (HDM-DB read for ownership): <b>two</b>, NDR Cmp-E and DRS MemData (or Cmp-M if the host enabled it). The difference: an HDM-DB device manages coherence and must state the host's final state explicitly; for HDM-H, coherence is entirely the host's job.</p>
+</div>
+
+<h2 id="bi"><span class="zh">6. Back-Invalidate：裝置反過來 snoop 主機</span><span class="en">6. Back-Invalidate: the device snoops the host</span></h2>
+<p class="zh">如果裝置（例如 Type 2 加速器）也想快取或寫自己的 HDM，它必須確定主機手上沒有衝突的副本。HDM-DB 的做法（§3.3.3、§3.5.1）是：裝置維護一個<b>包含式 Snoop Filter</b>（inclusive SF），記錄主機快取了哪些自家 cacheline。SF 的容量遠小於整個 HDM，所以當它滿了、又要記錄新的一條線時，裝置得挑一條「受害者」（SF Victim）並送 <b>BISnp</b> 給主機，要它放棄那條線。</p>
+<p class="en">If the device (say, a Type 2 accelerator) also wants to cache or write its own HDM, it must be sure the host holds no conflicting copy. HDM-DB's approach (§3.3.3, §3.5.1): the device keeps an <b>inclusive snoop filter</b> recording which of its cachelines the host has cached. The SF is far smaller than the whole HDM, so when it is full and a new line must be tracked, the device picks a victim ("SF Victim") and sends a <b>BISnp</b> asking the host to give that line up.</p>
+<ul class="zh">
+  <li><b>BISnpCur</b>：裝置只要最新值，不打算快取；主機可回 BIRspI / BIRspS / BIRspE。</li>
+  <li><b>BISnpData</b>：裝置要 Shared 或 Exclusive；主機可回 BIRspI 或 BIRspS（不可回 BIRspE）。</li>
+  <li><b>BISnpInv</b>：裝置要 Exclusive（包含 SF 容量淘汰）；主機只能回 <b>BIRspI</b>（Table C-5）。</li>
+</ul>
+<ul class="en">
+  <li><b>BISnpCur</b>: the device wants the current value without caching it; the host may answer BIRspI / BIRspS / BIRspE.</li>
+  <li><b>BISnpData</b>: the device wants Shared or Exclusive; the host may answer BIRspI or BIRspS (not BIRspE).</li>
+  <li><b>BISnpInv</b>: the device wants Exclusive (including SF capacity evictions); the host may answer only <b>BIRspI</b> (Table C-5).</li>
+</ul>
+<p class="zh">如果主機手上的副本是 Modified，它必須先用 <b>M2S RwD MemWr</b> 把資料寫回，拿到 Cmp 之後才回 BIRspI（Figure 3-21）。這正是排序規則的關鍵：</p>
+<p class="en">If the host's copy is Modified, it must first write the data back with an <b>M2S RwD MemWr</b> and, after its Cmp, answer BIRspI (Figure 3-21). This is where the ordering rules matter:</p>
+<ul class="zh">
+  <li>M2S <b>Req 可以被 BISnp 擋住</b>（裝置有 BISnp 未完成時，同位址的新 Req 必須等），但 <b>RwD 不能被 BISnp 擋住</b>——否則主機寫不回資料、BISnp 永遠完成不了，形成死結（§3.3.3、§3.3.12）。</li>
+  <li>BIConflict 選擇走 RwD 通道，也是為了享受這個「不會被擋」的特性（Table 3-41）。</li>
+</ul>
+<ul class="en">
+  <li>M2S <b>Req may be blocked by BISnp</b> (while a BISnp is pending, new Reqs to that address must wait), but <b>RwD must not be blocked by BISnp</b>; otherwise the host could not write data back, the BISnp could never finish, and the system would deadlock (§3.3.3, §3.3.12).</li>
+  <li>BIConflict deliberately uses the RwD channel to inherit this "never blocked" property (Table 3-41).</li>
+</ul>
+<p class="zh"><b>衝突處理</b>（§3.5.1.3）：當主機發現收到的 BISnp 和自己一個尚未完成的 M2S Req 是同一位址，就送 <b>BIConflict</b>（Tag 與該 Req 相同），裝置回 <b>BIConflictAck</b>。BIConflictAck 在 NDR 通道中必須「推著」先前的 Cmp* 走，所以主機看順序就知道：先看到 Ack ＝ Early Conflict（Req 還沒被處理），先看到 Cmp-E ＝ Late Conflict（已經拿到 E，必須把 E 降成 I 再回 BIRspI）。</p>
+<p class="en"><b>Conflicts</b> (§3.5.1.3): when the host sees a BISnp to the same address as one of its pending M2S Reqs, it sends <b>BIConflict</b> (with that Req's Tag) and the device replies <b>BIConflictAck</b>. BIConflictAck must push earlier Cmp* messages in the NDR channel, so the host can tell from the order: Ack first = early conflict (the Req has not been processed yet); Cmp-E first = late conflict (the host already owns E and must degrade it to I before answering BIRspI).</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 200" role="img" aria-label="Inclusive snoop filter and BISnp">
+  <rect x="20" y="30" width="200" height="140" rx="10" class="acc" stroke-width="2"/>
+  <text x="120" y="55" text-anchor="middle" class="txt" font-weight="700" font-size="14">Host caches</text>
+  <text x="120" y="85" text-anchor="middle" class="txt t-mono" font-size="12">Y : M</text>
+  <text x="120" y="108" text-anchor="middle" class="txt t-mono" font-size="12">W : S</text>
+  <text x="120" y="131" text-anchor="middle" class="txt t-mono" font-size="12">V : E</text>
+  <rect x="540" y="30" width="220" height="140" rx="10" class="phy" stroke-width="2"/>
+  <text x="650" y="55" text-anchor="middle" class="txt" font-weight="700" font-size="14">DCOH snoop filter (full)</text>
+  <g font-size="12" class="t-mono">
+    <rect x="565" y="68" width="170" height="22" rx="4" class="sw" stroke-width="1.5"/><text x="575" y="84" class="txt">Y  (victim)</text>
+    <rect x="565" y="94" width="170" height="22" rx="4" class="fill-panel stroke-line" stroke-width="1.5"/><text x="575" y="110" class="txt">W</text>
+    <rect x="565" y="120" width="170" height="22" rx="4" class="fill-panel stroke-line" stroke-width="1.5"/><text x="575" y="136" class="txt">V</text>
+  </g>
+  <text x="650" y="162" text-anchor="middle" class="txt-muted" font-size="11">new MemRd X needs an entry</text>
+  <g stroke-width="2.5" fill="none">
+    <line x1="535" y1="70" x2="228" y2="70" class="s-phy" stroke-dasharray="7 4"/>
+    <line x1="228" y1="100" x2="535" y2="100" class="s-phy"/>
+    <line x1="228" y1="128" x2="535" y2="128" class="s-phy" stroke-dasharray="7 4"/>
+  </g>
+  <g font-size="12" text-anchor="middle">
+    <text x="380" y="63" class="txt">① S2M BISnpInv Y</text>
+    <text x="380" y="93" class="txt">② M2S RwD MemWr Y (dirty data) → Cmp</text>
+    <text x="380" y="121" class="txt">③ M2S BIRspI Y → entry freed for X</text>
+  </g>
+  <text x="390" y="192" text-anchor="middle" class="txt-muted" font-size="11.5">Meanwhile new M2S Req to Y is blocked; RwD to Y must still flow.</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 4-4　包含式 Snoop Filter 滿了：裝置用 BISnpInv 淘汰 Y；主機持有 Modified，先經 RwD 寫回，再回 BIRspI（對應規格 Figure 3-21）。</span><span class="en">Figure 4-4. The inclusive snoop filter is full: the device evicts Y with BISnpInv; the host holds it Modified, writes it back over RwD, then answers BIRspI (spec Figure 3-21).</span></figcaption>
+</figure>
+
+<p class="zh"><b>Block BISnp</b>（§3.3.8.1、§3.5.1.4）：BISnp*Blk 一次涵蓋 2 或 4 條自然對齊的相鄰 cacheline，Address[7:6] 改當作 Block Enable（01b 下半 128 B、10b 上半 128 B、11b 整個 256 B，Table 3-48）。主機可以回一個 BIRsp*Blk，也可以逐條回應（此時 BIRsp 的 LowAddr 欄位帶 Address[7:6] 表示是哪一條）。</p>
+<p class="en"><b>Block BISnp</b> (§3.3.8.1, §3.5.1.4): BISnp*Blk covers 2 or 4 naturally aligned contiguous cachelines, reusing Address[7:6] as a block enable (01b lower 128 B, 10b upper 128 B, 11b the full 256 B; Table 3-48). The host may answer with one BIRsp*Blk or per line (then BIRsp's LowAddr field carries Address[7:6] to say which line).</p>
+
+<h2 id="order"><span class="zh">7. 排序、QoS 遙測與 Poison</span><span class="en">7. Ordering, QoS telemetry and poison</span></h2>
+<h3><span class="zh">Forward progress 與排序（§3.3.12）</span><span class="en">Forward progress and ordering (§3.3.12)</span></h3>
+<ul class="zh">
+  <li>NDR 與 DRS 的接收空間必須由請求方<b>預先配置</b>，保證回應一定能被吸收。</li>
+  <li>寫入的資料只保證在<b>寫入完成（收到 Cmp）之後</b>對後續存取可見。</li>
+  <li>CXL.mem 請求在裝置端的進展，不可依賴裝置自己發出的任何請求（CXL.io、CXL.cache 都不行），唯一例外是 BISnp。</li>
+  <li>M2S Req 中的請求不可超越同位址的 MemRdFwd/MemWrFwd（因為那些其實是 HDM-D 的回應）。</li>
+  <li>一條 cacheline 的 S2M 或 M2S 資料傳輸不可與其他傳輸交錯。</li>
+</ul>
+<ul class="en">
+  <li>Space for NDR and DRS must be <b>pre-allocated</b> at the request source, so responses can always sink.</li>
+  <li>Write data is only guaranteed visible to a later access <b>after the write completes (Cmp received)</b>.</li>
+  <li>CXL.mem requests must make progress at the device without depending on any device-initiated request (CXL.io or CXL.cache), except BISnp.</li>
+  <li>A Req must not pass a MemRdFwd/MemWrFwd to the same address (those are really HDM-D responses).</li>
+  <li>The data transfer of one cacheline, S2M or M2S, must not be interleaved with other transfers.</li>
+</ul>
+<h3><span class="zh">QoS 遙測：DevLoad（§3.3.4）</span><span class="en">QoS telemetry: DevLoad (§3.3.4)</span></h3>
+<p class="zh">記憶體裝置在<b>每個</b> NDR 與 DRS 中放 2 位元的 <span class="g">DevLoad</span>，讓主機動態調整發送速率（Table 3-51）：</p>
+<p class="en">A memory device puts a 2-bit <span class="g">DevLoad</span> in <b>every</b> NDR and DRS so the host can adjust its request rate (Table 3-51):</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">編碼</span><span class="en">Enc.</span></th><th>DevLoad</th><th><span class="zh">主機建議反應（Table 3-29）</span><span class="en">Suggested host reaction (Table 3-29)</span></th></tr>
+<tr><td>00b</td><td>Light Load</td><td><span class="zh">稍後減少節流</span><span class="en">Reduce throttling (if any) soon</span></td></tr>
+<tr><td>01b</td><td>Optimal Load</td><td><span class="zh">不變</span><span class="en">No change</span></td></tr>
+<tr><td>10b</td><td>Moderate Overload</td><td><span class="zh">立刻增加節流</span><span class="en">Increase throttling immediately</span></td></tr>
+<tr><td>11b</td><td>Severe Overload</td><td><span class="zh">立刻大幅節流</span><span class="en">Invoke heavy throttling immediately</span></td></tr>
+</table></div>
+<p class="zh">00b 被刻意選為 Light Load：CXL 1.1 裝置永遠回報 Light Load，對主機影響最小。主機端的節流機制是建議性的參考模型，不是強制要求。</p>
+<p class="en">00b was deliberately chosen as Light Load: CXL 1.1 devices always report Light Load, which has the least impact on the host. Host-side throttling is a recommended reference model, not a requirement.</p>
+<h3>Poison</h3>
+<p class="zh">RwD 與 DRS 各有 1 位元 Poison，表示隨附的 64 B 資料有錯：RwD 的 Poison 由裝置決定如何處理，DRS 的 Poison 由主機決定如何處理（細節在第 10 章 RAS）。Poison 只標記<b>這一筆資料</b>，和會擴散到整個一致性域的 <span class="g">Viral</span> 不同。若位址無法解碼（NXM），讀取回 MemData-NXM，資料全 1、啟用 Poison 時並設 Poison（§3.3.11）。</p>
+<p class="en">RwD and DRS each carry a 1-bit Poison marking the attached 64 B as bad: the device decides how to handle a poisoned RwD, the host decides for a poisoned DRS (details in Chapter 10, RAS). Poison marks <b>this data only</b>, unlike <span class="g">Viral</span>, which spreads across the coherency domain. If an address cannot be decoded (NXM), reads return MemData-NXM with all-1s data, poisoned if poison is enabled (§3.3.11).</p>
+
+<h2 id="pitfalls"><span class="zh">8. 常見誤解</span><span class="en">8. Common misconceptions</span></h2>
+<div class="box warn">
+<ul class="zh">
+  <li><b>「CXL.mem 寫入像 PCIe Memory Write 一樣是 Posted」</b>：不是。每個 MemWr/MemWrPtl 都會收到 NDR Cmp，資料在 Cmp 之後才保證可見。</li>
+  <li><b>「每個讀取都會收到 Cmp + Data」</b>：HDM-H 的讀取只回 DRS MemData；只有 HDM-D/HDM-DB 才是 NDR + DRS。</li>
+  <li><b>「MetaValue 是裝置快取的 MESI 狀態」</b>：它是裝置替<b>主機</b>記錄的狀態（I/S/A）；HDM-H 下則是主機自訂的 2 位元，裝置不解讀。</li>
+  <li><b>「Tag 必須唯一」</b>：規格明確說 Tag 沒有唯一性要求；它只是讓回應能被路由回 Master 的追蹤項目。</li>
+  <li><b>「68B Flit 也能用 Back-Invalidate」</b>：BISnp/BIRsp 只存在於 256B 與 PBR Flit。</li>
+  <li><b>「MemSpecRd 也會回資料」</b>：它沒有任何完成訊息；資料要等後續的 MemRd/MemRdData。</li>
+</ul>
+<ul class="en">
+  <li><b>"CXL.mem writes are posted like PCIe memory writes."</b> No. Every MemWr/MemWrPtl gets an NDR Cmp, and the data is only guaranteed visible after it.</li>
+  <li><b>"Every read returns Cmp + data."</b> HDM-H reads return only DRS MemData; NDR + DRS is for HDM-D/HDM-DB.</li>
+  <li><b>"MetaValue is the device cache's MESI state."</b> It is the device's record of the <b>host's</b> state (I/S/A); for HDM-H it is host-defined bits the device does not interpret.</li>
+  <li><b>"Tags must be unique."</b> The spec explicitly says there is no uniqueness requirement; the Tag just routes the response back to the Master's tracking entry.</li>
+  <li><b>"Back-Invalidate works with 68B flits."</b> BISnp/BIRsp exist only with 256B and PBR flits.</li>
+  <li><b>"MemSpecRd returns data."</b> It has no completion at all; data comes with the following MemRd/MemRdData.</li>
+</ul>
+</div>
+
+<h2 id="spec"><span class="zh">9. 規格導讀</span><span class="en">9. Reading the spec</span></h2>
+<p class="zh">對應 <i>Compute Express Link Specification Rev 3.2</i>。<span class="read-1">必讀</span>＝第一次就讀；<span class="read-2">略讀／查閱</span>＝知道有這回事、需要時查；<span class="read-3">先跳過</span>＝之後再看。</p>
+<p class="en">Refers to <i>Compute Express Link Specification Rev 3.2</i>. <span class="read-1">Read</span> = first pass; <span class="read-2">Skim / Look up</span> = know it exists, consult when needed; <span class="read-3">Skip</span> = later.</p>
+<div class="table-wrap"><table class="specmap">
+<tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr>
+<tr><td>§2.2.1–2.2.2</td><td><span class="zh">HDM-DB 的 BI 一致性與 HDM-D 的 Bias 模型背景。</span><span class="en">Background: BI coherence for HDM-DB and the bias model for HDM-D.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§3.3.1–3.3.3</td><td><span class="zh">Master/Subordinate、三種 HDM、六個通道（Figure 3-18/3-19）、BI 規則摘要。</span><span class="en">Master/Subordinate, three HDM types, six channels (Figures 3-18/3-19), BI rule summary.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§3.3.4</td><td><span class="zh">QoS Telemetry：DevLoad、主機節流參考模型、MLD/GFD 的頻寬控制。</span><span class="en">QoS telemetry: DevLoad, host throttling reference model, MLD/GFD bandwidth controls.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§3.3.5–3.3.10</td><td><span class="zh">各通道的欄位表與 Opcode 表（Table 3-34 至 3-54），含 Table 3-39 合法組合。</span><span class="en">Per-channel field and opcode tables (Tables 3-34 to 3-54), incl. Table 3-39 combinations.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§3.3.11–3.3.12</td><td><span class="zh">NXM 回應（Table 3-55）、Forward progress 與排序、Buried Cache State 規則。</span><span class="en">NXM responses (Table 3-55), forward progress and ordering, buried cache state rules.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§3.4</td><td><span class="zh">完整的排序表（Table 3-57 至 3-60）。</span><span class="en">Full ordering tables (Tables 3-57 to 3-60).</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§3.5.1</td><td><span class="zh">BISnp 流程：阻擋範例、Early/Late Conflict、Block BISnp（Figure 3-21 至 3-25）。</span><span class="en">BISnp flows: blocking, early/late conflict, block BISnp (Figures 3-21 to 3-25).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§3.5.2</td><td><span class="zh">Type 2 的 HDM-D Bias 流程與主機請求範例（Figure 3-27 至 3-40）。</span><span class="en">Type 2 HDM-D bias flows and host-request examples (Figures 3-27 to 3-40).</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§3.5.3, §3.6</td><td><span class="zh">MemSpecRd；HDM-H 的讀寫流程（Figure 3-42、3-43）。</span><span class="en">MemSpecRd; HDM-H read and write flows (Figures 3-42, 3-43).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>Appendix C</td><td><span class="zh">每種區域所有合法請求／回應組合的完整表格（Table C-3 至 C-8）。</span><span class="en">Complete legal request/response tables per region (Tables C-3 to C-8).</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§9.14</td><td><span class="zh">BI-ID 的探索與設定。</span><span class="en">BI-ID discovery and configuration.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+</table></div>
+
+<h2 id="quiz"><span class="zh">10. 自我檢測</span><span class="en">10. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">1. 主機對 Type 3 記憶體擴充卡（HDM-H）送出 MemWr。裝置會回什麼？</span><span class="en">1. The host sends a MemWr to a Type 3 expander (HDM-H). What does the device return?</span></div>
+    <label><input type="radio" value="a"><span class="zh">什麼都不回，寫入是 Posted</span><span class="en">Nothing; writes are posted</span></label>
+    <label><input type="radio" value="b"><span class="zh">S2M NDR Cmp</span><span class="en">An S2M NDR Cmp</span></label>
+    <label><input type="radio" value="c"><span class="zh">S2M DRS MemData</span><span class="en">An S2M DRS MemData</span></label>
+    <label><input type="radio" value="d"><span class="zh">NDR Cmp-E 加上 DRS MemData</span><span class="en">NDR Cmp-E plus DRS MemData</span></label>
+    <div class="explain"><span class="zh">§3.6 Figure 3-43：所有 HDM 區域的寫入都以 NDR Cmp 完成。</span><span class="en">§3.6 Figure 3-43: writes to every HDM region complete with an NDR Cmp.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">2. 對 HDM-DB 區域送出 MemRd、MetaField=Meta0-State、MetaValue=S、SnpType=SnpData。下列哪個回應<b>不</b>合法？</span><span class="en">2. MemRd to HDM-DB with MetaField=Meta0-State, MetaValue=S, SnpType=SnpData. Which response is <b>not</b> legal?</span></div>
+    <label><input type="radio" value="a">Cmp-S + MemData</label>
+    <label><input type="radio" value="b">Cmp-E + MemData</label>
+    <label><input type="radio" value="c"><span class="zh">只回 MemData</span><span class="en">MemData only</span></label>
+    <div class="explain"><span class="zh">Table 3-39：這個組合回 Cmp-S 或 Cmp-E 加 MemData（Cmp-E 合法但不建議）。HDM-DB 的讀取一定要有 NDR 告訴主機最終狀態，只有 HDM-H 才是單獨的 DRS。</span><span class="en">Table 3-39: this combination returns Cmp-S or Cmp-E plus MemData (Cmp-E is legal but not recommended). An HDM-DB read always needs an NDR telling the host its final state; DRS alone is the HDM-H pattern.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">3. 對 HDM-D/HDM-DB 而言，MetaValue = A（10b）代表什麼？</span><span class="en">3. For HDM-D/HDM-DB, what does MetaValue = A (10b) mean?</span></div>
+    <label><input type="radio" value="a"><span class="zh">主機可能持有 S、E 或 M 副本；裝置取得副本前必須先和主機解決一致性</span><span class="en">The host may hold an S, E or M copy; the device must resolve coherence with the host before taking a copy</span></label>
+    <label><input type="radio" value="b"><span class="zh">裝置快取中的線是 Modified</span><span class="en">The line is Modified in the device cache</span></label>
+    <label><input type="radio" value="c"><span class="zh">主機沒有副本，裝置可直接取得獨佔</span><span class="en">The host has no copy; the device may take exclusive ownership</span></label>
+    <div class="explain"><span class="zh">Table 3-37：A = Any，描述的是主機可能的狀態，不是裝置快取的狀態。選項 c 描述的是 I。</span><span class="en">Table 3-37: A = Any, describing the host's possible state, not the device cache. Option c describes I.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">4. 裝置送出 BISnpInv Y，主機的 Y 是 Modified。下列哪個做法正確？</span><span class="en">4. The device sends BISnpInv Y and the host holds Y Modified. What is correct?</span></div>
+    <label><input type="radio" value="a"><span class="zh">主機回 BIRspE，保留 Y</span><span class="en">The host answers BIRspE and keeps Y</span></label>
+    <label><input type="radio" value="b"><span class="zh">主機先在 RwD 通道送 MemWr Y（MetaValue=I）寫回，收到 Cmp 後回 BIRspI</span><span class="en">The host first writes Y back with MemWr (MetaValue=I) on RwD, then answers BIRspI after the Cmp</span></label>
+    <label><input type="radio" value="c"><span class="zh">主機在 Req 通道送 MemInv Y，等裝置 BISnp 完成</span><span class="en">The host sends MemInv Y on Req and waits for the BISnp to finish</span></label>
+    <div class="explain"><span class="zh">BISnpInv 只允許 BIRspI（Table C-5）。Req 可能被 BISnp 擋住，但 RwD 不會，所以寫回走 RwD（Figure 3-21、§3.3.12）。</span><span class="en">BISnpInv allows only BIRspI (Table C-5). Req may be blocked by the BISnp but RwD may not, so the writeback uses RwD (Figure 3-21, §3.3.12).</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span><span class="zh">5. 查 §3.3.10 的 Table 3-51：S2M 回應中 DevLoad = 10b 代表什麼？再查 Table 3-29，主機應如何反應？</span><span class="en">5. Look up Table 3-51 in §3.3.10: what does DevLoad = 10b in an S2M response mean, and per Table 3-29 how should the host react?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Optimal Load；不改變節流</span><span class="en">Optimal Load; no change</span></label>
+    <label><input type="radio" value="b"><span class="zh">Severe Overload；立刻大幅節流</span><span class="en">Severe Overload; heavy throttling immediately</span></label>
+    <label><input type="radio" value="c"><span class="zh">Moderate Overload；立刻增加節流</span><span class="en">Moderate Overload; increase throttling immediately</span></label>
+    <label><input type="radio" value="d"><span class="zh">Light Load；稍後減少節流</span><span class="en">Light Load; reduce throttling soon</span></label>
+    <div class="explain"><span class="zh">00b Light、01b Optimal、10b Moderate Overload、11b Severe Overload。</span><span class="en">00b Light, 01b Optimal, 10b Moderate Overload, 11b Severe Overload.</span></div>
+  </div>
+  <div class="q" data-answer="d">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span><span class="zh">6. 查 Table 3-35：MemSpecRd 的編碼是什麼？它會收到什麼完成訊息？</span><span class="en">6. Look up Table 3-35: what is MemSpecRd's encoding, and what completion does it receive?</span></div>
+    <label><input type="radio" value="a">0001b; MemData</label>
+    <label><input type="radio" value="b">1000b; NDR Cmp</label>
+    <label><input type="radio" value="c">1001b; <span class="zh">無</span><span class="en">none</span></label>
+    <label><input type="radio" value="d">1000b; <span class="zh">無</span><span class="en">none</span></label>
+    <div class="explain"><span class="zh">MemSpecRd = 1000b，不會收到完成訊息，其 Tag、MetaField、MetaValue、SnpType 皆為保留。1001b 是 MemInvNT/MemInvP。</span><span class="en">MemSpecRd = 1000b and receives no completion; its Tag, MetaField, MetaValue and SnpType are reserved. 1001b is MemInvNT/MemInvP.</span></div>
+  </div>
+</div>
+
+<h2 id="media"><span class="zh">11. 投影片與教學影片</span><span class="en">11. Slides &amp; video</span></h2>
+<div class="media" data-slug="04-cxl-mem"></div>
+
+</main>
+<nav class="toc"></nav>
+</div>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+<script>
+/* ---------- CXL.mem message decoder ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const T = (zh, en) => ({ zh, en });
+  // 256B-flit field widths from Tables 3-34, 3-40, 3-44, 3-46, 3-49, 3-52
+  const CH = {
+    req:   { name: 'M2S Req', tbl: 'Table 3-34 / 3-35', tot: '100 bits (68B: 87, PBR: 120)', data: false,
+             f: [['Valid',1],['MemOpcode',4],['SnpType',3],['MetaField',2],['MetaValue',2],['Tag',16],['Address[51:6]',46],['LD-ID[3:0]',4],['CKID',13],['RSVD',7],['TC',2]] },
+    rwd:   { name: 'M2S RwD', tbl: 'Table 3-40 / 3-41', tot: '104 bits + 64 B data (68B: 87, PBR: 124)', data: true,
+             f: [['Valid',1],['MemOpcode',4],['SnpType',3],['MetaField',2],['MetaValue',2],['Tag',16],['Address[51:6]',46],['Poison',1],['TRP',1],['LD-ID[3:0]',4],['CKID',13],['RSVD',9],['TC',2]] },
+    birsp: { name: 'M2S BIRsp', tbl: 'Table 3-44 / 3-45', tot: '40 bits (PBR: 52; not in 68B)', data: false,
+             f: [['Valid',1],['Opcode',4],['BI-ID',12],['BITag',12],['LowAddr',2],['RSVD',9]] },
+    ndr:   { name: 'S2M NDR', tbl: 'Table 3-49 / 3-50', tot: '40 bits (68B: 30, PBR: 48)', data: false,
+             f: [['Valid',1],['Opcode',3],['MetaField',2],['MetaValue',2],['Tag',16],['LD-ID[3:0]',4],['DevLoad',2],['RSVD',10]] },
+    drs:   { name: 'S2M DRS', tbl: 'Table 3-52 / 3-53', tot: '40 bits + 64 B data (68B: 40, PBR: 48)', data: true,
+             f: [['Valid',1],['Opcode',3],['MetaField',2],['MetaValue',2],['Tag',16],['Poison',1],['LD-ID[3:0]',4],['DevLoad',2],['TRP',1],['RSVD',8]] },
+    bisnp: { name: 'S2M BISnp', tbl: 'Table 3-46 / 3-47', tot: '84 bits (PBR: 96; not in 68B)', data: false,
+             f: [['Valid',1],['Opcode',4],['BI-ID',12],['BITag',12],['Address[51:6]',46],['RSVD',9]] }
+  };
+  const TEE = T('TEE 版本：與基本命令相同但帶 TEE 屬性，僅 256B/PBR Flit（§11.5.4.5，第 11 章）。', 'TEE variant: same as the base command with the TEE attribute; 256B/PBR flits only (§11.5.4.5, Chapter 11).');
+  const OPS = {
+    req: [
+      ['MemInv','0000b', T('失效請求，不讀寫資料。主要用於更新 Metadata 或取得所有權；SnpType 有效時 DCOH 要 snoop。', 'Invalidation; no data read or write. Mainly for metadata updates or gaining ownership; the DCOH snoops if SnpType is valid.')],
+      ['MemRd','0001b', T('一般讀取。MetaField 有效時更新 Metadata；SnpType 有效時執行 snoop。', 'Normal read. Updates metadata if MetaField is valid; snoops if SnpType is valid.')],
+      ['MemRdData','0010b', T('讀取；MetaValue 被忽略。改為：若 Meta0-State 原本是 I 就改成 A，否則不變。', 'Read; MetaValue is ignored. Instead: if Meta0-State was I it becomes A, else unchanged.')],
+      ['MemRdFwd','0011b', T('只用於 HDM-D：主機對裝置 CXL.cache D2H 讀取的回應，告知資料可直接由裝置記憶體轉給裝置；Tag 帶 CQID，SnpType 固定 No-Op，Meta0-State 表示主機快取狀態。', 'HDM-D only: the host\'s response to a device CXL.cache D2H read, saying data may be forwarded from device memory to the device; Tag carries the CQID, SnpType is always No-Op, Meta0-State reflects the host caching state.'), ['SnpType']],
+      ['MemWrFwd','0100b', T('只用於 HDM-D：主機對裝置 D2H 寫入的回應，表示裝置擁有該線、可直接更新；Tag 帶 CQID。', 'HDM-D only: the host\'s response to a device D2H write: the device owns the line and may update it; Tag carries the CQID.'), ['SnpType']],
+      ['MemRdTEE','0101b', TEE],
+      ['MemRdDataTEE','0110b', TEE],
+      ['MemInvTEE','0111b', TEE],
+      ['MemSpecRd','1000b', T('推測性讀取：在主機解決一致性前先開始存取。沒有完成訊息、可被丟棄；Tag、MetaField、MetaValue、SnpType 皆保留。', 'Speculative read started before the home agent resolves coherence. No completion, may be dropped; Tag, MetaField, MetaValue and SnpType are reserved.'), ['Tag','MetaField','MetaValue','SnpType']],
+      ['MemInvNT','1001b', T('同 MemInv，但提示非暫時性、很快會寫回。目標被 TSP 鎖定時同一編碼解讀為 MemInvP。', 'Like MemInv with a non-temporal hint (writeback expected soon). Decoded as MemInvP when the target is TSP-locked.')],
+      ['MemClnEvct','1010b', T('主機將乾淨的 E/S 線丟棄成 I，讓裝置清理 Snoop Filter，不需回傳 Meta0-State。只用於 HDM-DB。', 'Host drops a clean E/S line to I so the device can clean its snoop filter; no Meta0-State return. HDM-DB only.')],
+      ['MemInvPTEE','1011b', TEE],
+      ['MemSpecRdTEE','1100b', TEE],
+      ['TEUpdate','1101b', T('更新一段記憶體的 TE 狀態（TSP）。長度索引放在 SnpType 位元，MetaValue 00b 清除 / 01b 設定。', 'Updates the TE state of a memory range (TSP). Length index in the SnpType bits; MetaValue 00b clears / 01b sets.')],
+      ['MemClnEvctTEE','1110b', TEE],
+      ['MemClnEvctU','1111b', T('同 MemClnEvct，但不傳達 TE 狀態（未知）。', 'Like MemClnEvct but TE state is not conveyed (unknown).')]
+    ],
+    rwd: [
+      ['MemWr','0001b', T('整條 cacheline 寫入。SnpType 有效時 DCOH 先 snoop；若命中裝置的 Modified 線則失效並以主機資料寫入。', 'Full-cacheline write. The DCOH snoops if SnpType is valid; a Modified hit in the device is invalidated and the host data written.')],
+      ['MemWrPtl','0010b', T('部分寫入，含 64 個 Byte Enable（256B Flit 以 Trailer 攜帶，TRP=1）。若命中裝置 Modified 線需先合併。', 'Partial write with 64 byte enables (carried in a trailer in 256B flits, TRP=1). Must merge with a Modified device copy if hit.')],
+      ['BIConflict','0100b', T('BISnp 衝突握手：主機發現 BISnp 與自己未完成的 Req 同位址。Tag 必須等於該 Req 的 Tag；64 B 酬載保留為 0。走 RwD 是因為 RwD 不會被 BISnp 擋住。', 'BISnp conflict handshake: the host saw a BISnp to the same address as its pending Req. Tag must equal that Req\'s Tag; 64 B payload reserved as zeros. Uses RwD because RwD is never blocked by BISnp.'), ['Poison']],
+      ['MemRdFill','0101b', T('等同 MemRd 但永不改變一致性狀態（MetaField=No-Op、SnpType=No-Op），用於主機端加密下的部分寫入合併；64 B 酬載保留為 0。', 'Like MemRd but never changes coherence state (MetaField=No-Op, SnpType=No-Op); for partial-write merging with host-side encryption; 64 B payload reserved as zeros.')],
+      ['MemWrTEE','1001b', TEE],
+      ['MemWrPtlTEE','1010b', TEE],
+      ['MemRdFillTEE','1101b', TEE]
+    ],
+    birsp: [
+      ['BIRspI','0000b', T('主機完成一條 cacheline 的 BISnp，主機狀態為 I。', 'Host completed the BISnp for one line; host state is I.')],
+      ['BIRspS','0001b', T('主機完成 BISnp，主機狀態為 S。', 'Host completed the BISnp; host state is S.')],
+      ['BIRspE','0010b', T('主機完成 BISnp，主機狀態為 E（只對 BISnpCur 合法）。', 'Host completed the BISnp; host state is E (legal only for BISnpCur).')],
+      ['BIRspIBlk','0100b', T('同 BIRspI，但適用於整個 Block（大小由 BISnp*Blk 決定）；LowAddr 保留。', 'Like BIRspI for the whole block (size from the BISnp*Blk); LowAddr reserved.'), ['LowAddr']],
+      ['BIRspSBlk','0101b', T('同 BIRspS，適用於整個 Block。', 'Like BIRspS for the whole block.'), ['LowAddr']],
+      ['BIRspEBlk','0110b', T('同 BIRspE，適用於整個 Block（只對 BISnpCurBlk 合法）。', 'Like BIRspE for the whole block (legal only for BISnpCurBlk).'), ['LowAddr']]
+    ],
+    ndr: [
+      ['Cmp','000b', T('寫回、讀取、失效的完成；對讀取表示主機不可快取（或狀態不變）。', 'Completion for writebacks, reads and invalidates; for a read it means the host may not cache it (or state unchanged).')],
+      ['Cmp-S','001b', T('DCOH 告訴主機：你得到 Shared。', 'DCOH tells the host it has Shared.')],
+      ['Cmp-E','010b', T('DCOH 告訴主機：你得到 Exclusive 所有權。', 'DCOH tells the host it has Exclusive ownership.')],
+      ['Cmp-M','011b', T('DCOH 告訴主機：Modified 狀態。主機選擇性支援，裝置必須能停用它。', 'DCOH tells the host: Modified state. Optional for hosts; devices must support disabling it.')],
+      ['BI-ConflictAck','100b', T('完成 Back-Invalidate 衝突握手；在 NDR 通道中必須推著同 Tag 的先前 Cmp* 走。僅 256B Flit。', 'Completes the Back-Invalidate conflict handshake; must push earlier Cmp* of the same Tag in the NDR channel. 256B flit only.')],
+      ['CmpTEE','101b', T('帶 TEE 意圖的寫入（MemWr*）完成。', 'Completion for writes (MemWr*) with TEE intent.')],
+      ['CmpTEE-S','110b', T('帶 TEE 意圖的 Shared 指示。', 'Shared indication with TEE intent.')],
+      ['CmpTEE-E','111b', T('帶 TEE 意圖的 Exclusive 指示。', 'Exclusive indication with TEE intent.')]
+    ],
+    drs: [
+      ['MemData','000b', T('讀取資料（64 B）。MetaField/MetaValue 若非 No-Op，帶的是從記憶體讀出的 Metadata。', 'Read data (64 B). If MetaField is not No-Op, MetaValue is the metadata as read from memory.')],
+      ['MemData-NXM','001b', T('位址無法正確解碼為 HDM-H 或 HDM-D*（不存在的記憶體）：資料全 1，若啟用 Poison 則設 Poison。讓主機可用單一回應釋放追蹤資源。', 'Address could not be positively decoded as HDM-H or HDM-D* (non-existent memory): data all 1s, poisoned if poison is enabled. Lets the host free its tracker with a single response.')],
+      ['MemDataTEE','010b', T('同 MemData，回應帶 TEE 屬性的 MemRd*。僅 256B Flit。', 'Like MemData, answering a MemRd* with the TEE attribute. 256B flit only.')]
+    ],
+    bisnp: [
+      ['BISnpCur','0000b', T('裝置要目前值，但不要求快取狀態。主機可回 BIRspI / BIRspS / BIRspE。', 'Device wants the current copy without caching state. Host may answer BIRspI / BIRspS / BIRspE.')],
+      ['BISnpData','0001b', T('裝置要 Shared 或 Exclusive。主機可回 BIRspI 或 BIRspS。', 'Device wants Shared or Exclusive. Host may answer BIRspI or BIRspS.')],
+      ['BISnpInv','0010b', T('裝置要 Exclusive（含 Snoop Filter 容量淘汰）。主機只能回 BIRspI。', 'Device wants Exclusive (incl. snoop-filter capacity evictions). Host may answer only BIRspI.')],
+      ['BISnpCurBlk','0100b', T('同 BISnpCur，涵蓋 2 或 4 條對齊相鄰 cacheline；Address[7:6] 為 Block Enable（Table 3-48）。', 'Like BISnpCur over 2 or 4 aligned contiguous lines; Address[7:6] is the block enable (Table 3-48).')],
+      ['BISnpDataBlk','0101b', T('同 BISnpData 的 Block 版本。', 'Block version of BISnpData.')],
+      ['BISnpInvBlk','0110b', T('同 BISnpInv 的 Block 版本。', 'Block version of BISnpInv.')],
+      ['BISnpCurTEE','1000b', TEE], ['BISnpDataTEE','1001b', TEE], ['BISnpInvTEE','1010b', TEE],
+      ['BISnpCurBlkTEE','1100b', TEE], ['BISnpDataBlkTEE','1101b', TEE], ['BISnpInvBlkTEE','1110b', TEE]
+    ]
+  };
+  const FDESC = {
+    'Valid': T('有效位元', 'valid bit'),
+    'MemOpcode': T('記憶體操作碼', 'memory opcode'), 'Opcode': T('操作碼', 'opcode'),
+    'SnpType': T('DCOH 要做的 snoop 與主機需要的最低狀態', 'snoop the DCOH must do; minimum host state'),
+    'MetaField': T('要更新／回傳哪個 Metadata 欄位', 'which metadata field to update / return'),
+    'MetaValue': T('Metadata 的值', 'metadata value'),
+    'Tag': T('Master 的追蹤編號，回應中原樣送回（不要求唯一）', 'Master tracking ID, reflected in the response (need not be unique)'),
+    'Address[51:6]': T('Host Physical Address（64 B 對齊）', 'Host Physical Address (64 B aligned)'),
+    'LD-ID[3:0]': T('MLD 中的 Logical Device（PBR 改用 SPID/DPID）', 'logical device in an MLD (PBR uses SPID/DPID)'),
+    'CKID': T('TSP 裝置加密的 Context Key ID（選用）', 'Context Key ID for TSP device encryption (optional)'),
+    'RSVD': T('保留', 'reserved'), 'TC': T('Traffic Class（保留給未來）', 'traffic class (reserved for future use)'),
+    'Poison': T('資料有錯', 'data contains an error'),
+    'TRP': T('Trailer Present（Byte Enable / EMD）', 'trailer present (byte enables / EMD)'),
+    'BI-ID': T('BISnp 裝置的 ID（§9.14）', 'ID of the BISnp device (§9.14)'),
+    'BITag': T('裝置的 BISnp 追蹤編號', 'device tracking ID for the BISnp'),
+    'LowAddr': T('Address[7:6]，逐條回應 Block snoop 時使用', 'Address[7:6], for per-line responses to a block snoop'),
+    'DevLoad': T('裝置負載（QoS 遙測）', 'device load (QoS telemetry)')
+  };
+  const MV_ENC = { I: '00b', A: '10b', S: '11b' };
+  const MF_ENC = { MS0: '00b', EMS: '01b', NOOP: '11b' };
+  const ST_ENC = { NOOP: '000b', SnpData: '001b', SnpCur: '010b', SnpInv: '011b' };
+  const STN = { NOOP: 'No-Op', SnpData: 'SnpData', SnpCur: 'SnpCur', SnpInv: 'SnpInv' };
+  // Response categories used as guesses
+  const G = {
+    none: T('沒有回應', 'no response'),
+    drs: T('只有 DRS MemData', 'DRS MemData only'),
+    cmp: T('NDR Cmp', 'NDR Cmp'),
+    cmpe: T('NDR Cmp-E', 'NDR Cmp-E'),
+    cmps: T('NDR Cmp-S', 'NDR Cmp-S'),
+    cmp_d: T('NDR Cmp + DRS MemData', 'NDR Cmp + DRS MemData'),
+    cmpe_d: T('NDR Cmp-E + DRS MemData', 'NDR Cmp-E + DRS MemData'),
+    cmpse_d: T('NDR Cmp-S 或 Cmp-E + DRS MemData', 'NDR Cmp-S or Cmp-E + DRS MemData'),
+    ack: T('NDR BI-ConflictAck', 'NDR BI-ConflictAck'),
+    illegal: T('不合法的組合', 'illegal combination')
+  };
+  // returns {k: guess key, note, src} ; k='illegal' or 'unknown'
+  function lookup(op, rg, mf, mv, st) {
+    const base = op.replace(/TEE$/, '').replace('MemInvPTEE', 'MemInvP');
+    if (/TEE$/.test(op) || op === 'TEUpdate' || op === 'MemClnEvctU' || op === 'MemRdFillTEE')
+      return { k: 'unknown', note: T('TEE/TSP 相關命令：請查 Appendix C Table C-3/C-6/C-8 與 §11.5。', 'TEE/TSP command: see Appendix C Tables C-3/C-6/C-8 and §11.5.'), src: 'App. C' };
+    if (mf === 'EMS') return { k: 'unknown', note: T('EMS（Extended Metadata，選用 O-2）：回應與 MS0 相同但另附 EMD Trailer，見 Appendix C。', 'EMS (Extended Metadata, optional O-2): same responses as MS0 plus an EMD trailer; see Appendix C.'), src: 'Table C-1/C-2' };
+    if (rg === 'H') {
+      if (st !== 'NOOP' && op !== 'MemSpecRd') return { k: 'illegal', note: T('HDM-H 永遠不會收到 Snoop 編碼（SnpType 必須是 No-Op）。', 'Snoop encodings are never sent to HDM-H (SnpType must be No-Op).'), src: 'Table C-6/C-8' };
+      switch (op) {
+        case 'MemRd': return mf === 'MS0'
+          ? { k: 'drs', note: T('裝置把新的 MetaValue 存起來（若支援 Metadata）；DRS 帶回從記憶體讀出的 Metadata。只有 DRS，沒有 NDR。', 'The device stores the new MetaValue (if it stores metadata); the DRS returns the metadata as read from memory. DRS only, no NDR.'), src: 'Table C-6, Fig 3-42' }
+          : { k: 'drs', note: T('Metadata 不變。只有 DRS。', 'Metadata unchanged. DRS only.'), src: 'Table C-6, Fig 3-42' };
+        case 'MemInv': case 'MemInvNT': return { k: 'cmp', note: mf === 'MS0' ? T('主機讀出並更新 Meta State 欄位：NDR Cmp 帶回 Metadata。', 'The host reads and updates the Meta State field: NDR Cmp carries the metadata.') : T('讀出 Meta State 但不更新。', 'Reads the Meta State without updating it.'), src: 'Table C-6' };
+        case 'MemRdData': return mf === 'NOOP'
+          ? { k: 'drs', note: T('HDM-H 唯一需要解讀 MetaValue 的情況：存的值若是 I 或 A → 改成 A；若是 S → 保持 S。DRS 帶回 MS0。', 'The only case an HDM-H device must decode MetaValue: stored I or A → becomes A; S stays S. The DRS returns MS0.'), src: 'Table C-6' }
+          : { k: 'illegal', note: T('對 HDM-H，MemRdData 的 MetaField 必須是 No-Op。', 'For HDM-H, MemRdData must use MetaField = No-Op.'), src: 'Table C-6' };
+        case 'MemSpecRd': return { k: 'none', note: T('沒有完成訊息；之後的 MemRd 會在裝置內合併（選用 O-3）。', 'No completion; a following MemRd is merged in the device (optional O-3).'), src: 'Table C-6, §3.5.3.1' };
+        case 'MemClnEvct': case 'MemRdFwd': case 'MemWrFwd': return { k: 'illegal', note: T('這些訊息不用於 HDM-H 區域。', 'These messages are not used for the HDM-H region.'), src: 'Table C-6' };
+        case 'MemWr': case 'MemWrPtl': return mf === 'MS0'
+          ? { k: 'cmp', note: T('裝置可選擇儲存 MetaValue。所有 HDM 的寫入都以 Cmp 完成。', 'The device optionally stores the MetaValue. Every HDM write completes with Cmp.'), src: 'Table C-8, Fig 3-43' }
+          : { k: 'illegal', note: T('主機寫入一律帶 MS0，避免裝置對 Metadata 做 read-modify-write。', 'The host always sends MS0 on writes, so the device never needs a read-modify-write of the metadata.'), src: 'Table C-8' };
+        case 'BIConflict': return { k: 'illegal', note: T('BIConflict 不用於 HDM-H。', 'BIConflict is not used for HDM-H.'), src: 'Table C-8' };
+        case 'MemRdFill': return mf === 'NOOP' ? { k: 'drs', note: T('只回資料，不改變 Meta State（TSP 裝置用，O-4）。', 'Returns data only, no meta-state change (for TSP devices, O-4).'), src: 'Table C-8' } : { k: 'illegal', note: T('MemRdFill 的 MetaField 必須是 No-Op。', 'MemRdFill must use MetaField = No-Op.'), src: 'Table 3-41' };
+      }
+      return { k: 'unknown', note: T('見 Appendix C。', 'See Appendix C.'), src: 'App. C' };
+    }
+    // HDM-D / HDM-DB
+    const key = mf === 'NOOP' ? 'NOOP' : mv;
+    const tbl = {
+      MemRd: { A: { SnpInv: ['cmpe_d', T('主機要獨佔副本；裝置記錄主機狀態 = A。若主機啟用 Cmp-M（O-1），也可回 Cmp-M。', 'The host wants an exclusive copy; the device records host state = A. Cmp-M is possible if the host enabled it (O-1).')] },
+               S: { SnpData: ['cmpse_d', T('主機要共享副本；裝置可給 S 或 E（不建議給 E）。', 'The host wants a shared copy; the device may give S or E (E not recommended).')] },
+               I: { SnpInv: ['cmp_d', T('不可快取的最新值，並強迫裝置沖掉自己的快取（Table C-3，僅非 TSP 目標）。', 'A non-cacheable current value, forcing the device to flush its cache (Table C-3, non-TSP targets).')],
+                    SnpCur: ['cmp_d', T('不可快取的最新值，資料可留在裝置快取（Table C-3）。', 'A non-cacheable current value, leaving data in the device cache (Table C-3).')] },
+               NOOP: { SnpCur: ['cmp_d', T('主機要最新值、不改變主機快取狀態。', 'The host wants a current value without changing its cache state.')],
+                       SnpInv: ['cmp_d', T('不可快取的值，並讓裝置失效其快取。', 'A non-cacheable value, and the device invalidates its caches.')],
+                       NOOP: ['cmp_d', T('直接讀記憶體，不 snoop 裝置快取（Table C-3）。', 'Reads memory without snooping the device cache (Table C-3).')] } },
+      MemInv: { A: { SnpInv: ['cmpe', T('不要資料、只要所有權（Figure 3-30）。', 'Ownership without data (Figure 3-30).')] },
+                S: { SnpData: ['cmps', T('讓裝置降為 S，主機取得 Shared（不要資料，Table C-3）。', 'Device degrades to S; host gets Shared without data (Table C-3).')] },
+                I: { SnpInv: ['cmp', T('Flush：讓裝置把該線沖回記憶體，所有快取最終為 I（Figure 3-31）。', 'Flush: the device writes the line back; all caches end in I (Figure 3-31).')] },
+                NOOP: { SnpInv: ['cmp', T('讓裝置失效其快取，不需資料（Table C-3）。', 'Device invalidates its caches; no data needed (Table C-3).')] } },
+      MemInvNT: { A: { SnpInv: ['cmpe', T('同 MemInv 取得所有權，但提示很快會寫回（Table 3-39）。', 'Ownership like MemInv, with a writeback-soon hint (Table 3-39).')] } },
+      MemRdData: { _any: { SnpData: ['cmpse_d', T('主機要 E 或 S 都可以的可快取副本；MetaValue 被忽略，I→A。', 'The host wants a cacheable copy in E or S; MetaValue ignored, I→A.')] } },
+      MemClnEvct: { I: { NOOP: ['cmp', T('主機從 E 或 S 放棄該線；裝置可清掉 Snoop Filter 項目。只用於 HDM-DB。', 'The host drops the line from E or S; the device can clear its SF entry. HDM-DB only.')] } },
+      MemWr: { I: { NOOP: ['cmp', T('寫回並且不保留副本（例如 Modified 線被淘汰）。', 'Write back and keep no copy (e.g., a Modified line evicted).')],
+                    SnpInv: ['cmp', T('主機沒先取得所有權：裝置先 snoop-invalidate 自己的快取再寫（弱排序寫入，Fig 3-32）。不可用於多主機共享 FAM。', 'The host did not get ownership: the device snoop-invalidates its caches first (weakly ordered write, Fig 3-32). Not for multi-host shared FAM.')] },
+               A: { NOOP: ['cmp', T('寫回並保留獨佔副本。', 'Write back and keep an exclusive copy.')] },
+               S: { NOOP: ['cmp', T('寫回並保留共享副本（Table C-7）。', 'Write back and keep a shared copy (Table C-7).')] } },
+      BIConflict: { NOOP: { NOOP: ['ack', T('BISnp 衝突握手：裝置以 BIConflictAck 回應，且它必須推著同 Tag 先前的 Cmp* 走。', 'BISnp conflict handshake: the device answers BIConflictAck, which must push earlier Cmp* of the same Tag.')] } }
+    };
+    tbl.MemWrPtl = tbl.MemWr;
+    if (op === 'MemSpecRd') return { k: 'none', note: T('沒有完成訊息；Tag/Meta/SnpType 保留。', 'No completion; Tag/Meta/SnpType reserved.'), src: 'Table 3-35' };
+    if (op === 'MemRdFwd' || op === 'MemWrFwd') return { k: 'none', note: T('它本身就是主機對 CXL.cache D2H 請求的回應，裝置不再回 CXL.mem 訊息。只用於 HDM-D。', 'It is itself the host\'s response to a CXL.cache D2H request; the device sends no CXL.mem response. HDM-D only.'), src: 'Table 3-35' };
+    if (op === 'MemRdFill') return { k: 'illegal', note: T('Table C-7：MemRdFill 等 TEE 相關命令在本版不支援 HDM-D/HDM-DB。', 'Table C-7: MemRdFill and TEE commands are not supported for HDM-D/HDM-DB in this revision.'), src: 'Table C-7' };
+    const t = tbl[op];
+    if (!t) return { k: 'unknown', note: T('見 Appendix C。', 'See Appendix C.'), src: 'App. C' };
+    const row = (op === 'MemRdData') ? t._any : t[key];
+    if (row && row[st]) return { k: row[st][0], note: row[st][1], src: /MemWr|BIConflict/.test(op) ? 'Table 3-42 / C-7' : 'Table 3-39 / C-3' };
+    if (op === 'MemInvNT') return { k: 'unknown', note: T('Table 3-39 只列出 MetaValue=A + SnpInv 這一列；其他組合請對照 Appendix C 的 MemInv/MemInvP 列。', 'Table 3-39 lists only the MetaValue=A + SnpInv row; for other combinations compare the MemInv/MemInvP rows in Appendix C.'), src: 'Table 3-39' };
+    if (/MemWr/.test(op) && mf === 'NOOP') return { k: 'illegal', note: T('寫入時主機必須定義 MetaValue（MetaField 不可為 No-Op）。', 'The host must always define the MetaValue for writes (MetaField may not be No-Op).'), src: 'Table C-7' };
+    return { k: 'illegal', note: T('Appendix C 將此組合列為不合法（N）。例如 A 只能配 SnpInv，S 只能配 SnpData。', 'Appendix C marks this combination illegal (N). E.g., A pairs only with SnpInv, S only with SnpData.'), src: /MemWr|BIConflict/.test(op) ? 'Table C-7' : 'Table C-3' };
+  }
+  // Guess options for non-request channels: "what comes next"
+  const NEXT = {
+    birsp: ['BISnpCur','BISnpData','BISnpInv'],
+    bisnp: null
+  };
+  let ch = 'req', op = 'MemRd', checked = false, lastGuess = null;
+  const chSel = $('dec-ch'), opSel = $('dec-op'), gSel = $('dec-guess');
+  function fillOps() {
+    opSel.innerHTML = OPS[ch].map(o => `<option value="${o[0]}">${o[0]} (${o[1]})</option>`).join('');
+    op = OPS[ch][0][0]; if (ch === 'req') { op = 'MemRd'; opSel.value = op; }
+  }
+  function render() {
+    const L = Site.lang;
+    chSel.innerHTML = Object.keys(CH).map(k => `<option value="${k}"${k === ch ? ' selected' : ''}>${CH[k].name}</option>`).join('');
+    const o = OPS[ch].find(x => x[0] === op);
+    const isReq = ch === 'req' || ch === 'rwd';
+    $('dec-req').style.display = isReq ? '' : 'none';
+    $('dec-guess-row').style.display = isReq ? '' : 'none';
+    $('dec-mv').disabled = $('dec-mf').value !== 'MS0';
+    const rsv = o[3] || [];
+    const mf = $('dec-mf').value, mv = $('dec-mv').value, st = $('dec-st').value, rg = $('dec-rg').value;
+    // field list
+    let lines = [`${CH[ch].name} · ${CH[ch].tbl} · 256B flit = ${CH[ch].tot}`, ''];
+    CH[ch].f.forEach(([n, w]) => {
+      let val = '';
+      if (n === 'MemOpcode' || n === 'Opcode') val = ' = ' + o[1];
+      else if (isReq && n === 'MetaField') val = rsv.includes(n) ? ' = (reserved)' : ' = ' + MF_ENC[mf];
+      else if (isReq && n === 'MetaValue') val = (rsv.includes(n) || mf === 'NOOP') ? ' = (reserved)' : ' = ' + MV_ENC[mv];
+      else if (isReq && n === 'SnpType') val = rsv.includes(n) ? ' = (reserved)' : ' = ' + ST_ENC[st];
+      else if (rsv.includes(n)) val = ' = (reserved)';
+      const d = FDESC[n] ? FDESC[n][L] : '';
+      lines.push(`${(n + val).padEnd(28)} ${String(w).padStart(2)}b  ${d}`);
+    });
+    if (CH[ch].data) lines.push(`${'+ Data'.padEnd(28)} 64B  ${L === 'zh' ? '一條 cacheline' : 'one cacheline'}`);
+    $('dec-fields').textContent = lines.join('\n');
+    let html = `<p style="margin:4px 0"><b class="t-mono">${o[0]}</b> <code>${o[1]}</code> — ${o[2][L]}</p>`;
+    if (isReq) {
+      const r = lookup(op, rg, mf, mv, st);
+      gSel.innerHTML = Object.keys(G).map(k => `<option value="${k}"${k === lastGuess ? ' selected' : ''}>${G[k][L]}</option>`).join('');
+      if (checked) {
+        const ok = r.k === 'unknown' ? null : (gSel.value === r.k);
+        const ans = r.k === 'unknown' ? (L === 'zh' ? '本工具不判定' : 'not judged by this tool') : G[r.k][L];
+        html += `<div class="box ${ok === false ? 'warn' : 'ok'}" style="margin:8px 0"><b>${ok === null ? 'ℹ️' : ok ? '✅' : '❌'} ${L === 'zh' ? '預期回應' : 'Expected response'}: ${ans}</b><br>${r.note[L]} <span class="hint">(${r.src})</span></div>`;
+      } else {
+        html += `<p class="hint" style="margin:4px 0">${L === 'zh' ? '選好組合與預測後按「檢查」。' : 'Choose a combination and a guess, then press "Check".'}</p>`;
+      }
+    }
+    $('dec-out').innerHTML = html;
+    $('dec-hint').textContent = isReq ? `${o[0]} · ${rg === 'H' ? 'HDM-H' : 'HDM-D/DB'}` : o[0];
+  }
+  chSel.onchange = () => { ch = chSel.value; fillOps(); checked = false; render(); };
+  opSel.onchange = () => { op = opSel.value; checked = false; render(); };
+  ['dec-rg', 'dec-mf', 'dec-mv', 'dec-st'].forEach(id => $(id).onchange = () => { checked = false; render(); });
+  gSel.onchange = () => { lastGuess = gSel.value; checked = false; render(); };
+  $('dec-check').onclick = () => { lastGuess = gSel.value; checked = true; render(); };
+  fillOps(); opSel.value = 'MemRd'; op = 'MemRd';
+  $('dec-mf').value = 'MS0'; $('dec-mv').value = 'A'; $('dec-st').value = 'SnpInv'; $('dec-rg').value = 'D';
+  Site.onLang(render);
+})();
+
+/* ---------- CXL.mem flow animator ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const T = (zh, en) => ({ zh, en });
+  // kinds: mem = CXL.mem Req/RwD/NDR/DRS, bi = BI channels, dev = device-internal, self = note at a lane
+  const SC = [
+    { name: T('① HDM-H 讀取（Type 3）', '① HDM-H read (Type 3)'),
+      lanes: ['Host', 'Mem Ctrl', 'Dev Mem'],
+      steps: [
+        { f: 0, t: 1, k: 'mem', l: 'MemRd X  MF=No-Op Snp=No-Op Tag=0x12',
+          d: T('主機 Home Agent 在 <b>M2S Req</b> 通道送出 MemRd。HDM-H 沒有 DCOH，SnpType 永遠是 No-Op；這裡主機也不更新 Metadata。', 'The host home agent sends MemRd on the <b>M2S Req</b> channel. HDM-H has no DCOH, so SnpType is always No-Op; here the host also leaves the metadata alone.') },
+        { f: 1, t: 2, k: 'dev', l: 'DRAM read',
+          d: T('裝置的記憶體控制器讀取媒體。這部分是裝置內部實作，規格不規定。', 'The device memory controller reads the media. This part is implementation-specific.') },
+        { f: 2, t: 1, k: 'dev', l: 'data',
+          d: T('64 B 資料回到控制器。', '64 bytes come back to the controller.') },
+        { f: 1, t: 0, k: 'mem', l: 'DRS MemData  Tag=0x12 DevLoad=00b',
+          q: { s: T('裝置要送回什麼？', 'What does the device send back?'),
+               o: [T('NDR Cmp，然後 DRS MemData', 'NDR Cmp, then DRS MemData'), T('只有 DRS MemData', 'Only DRS MemData'), T('只有 NDR Cmp-E', 'Only NDR Cmp-E')], a: 1 },
+          d: T('HDM-H 的讀取只回 <b>一個 DRS MemData</b>（§3.6 Figure 3-42），Tag 原樣送回，並附上 DevLoad。不需要 NDR，因為一致性由主機自己負責。', 'An HDM-H read returns <b>one DRS MemData</b> only (§3.6 Figure 3-42), reflecting the Tag and carrying DevLoad. No NDR is needed because the host owns coherence.') }
+      ] },
+    { name: T('② HDM-H 寫入（Type 3）', '② HDM-H write (Type 3)'),
+      lanes: ['Host', 'Mem Ctrl', 'Dev Mem'],
+      steps: [
+        { f: 0, t: 1, k: 'mem', l: 'MemWr X  MF=MS0 MV=(host-defined) +64B',
+          d: T('主機在 <b>M2S RwD</b> 通道送 MemWr 與 64 B 資料。寫入時主機一律帶 MetaField=Meta0-State，MetaValue 是主機自訂的 2 位元（裝置可選擇儲存）。', 'The host sends MemWr with 64 B of data on the <b>M2S RwD</b> channel. For writes the host always sends MetaField=Meta0-State; MetaValue is 2 host-defined bits the device may store.') },
+        { f: 1, t: 2, k: 'dev', l: 'DRAM write', d: T('控制器把資料寫進媒體。', 'The controller writes the media.') },
+        { f: 2, t: 1, k: 'dev', l: 'done', d: T('寫入完成。', 'Write done.') },
+        { f: 1, t: 0, k: 'mem', l: 'NDR Cmp  Tag=0x13',
+          q: { s: T('這個寫入怎麼結束？', 'How does this write finish?'),
+               o: [T('不用回應，寫入是 Posted', 'No response; writes are posted'), T('S2M NDR Cmp', 'S2M NDR Cmp'), T('S2M DRS MemData 回傳寫入的資料', 'S2M DRS MemData echoing the data')], a: 1 },
+          d: T('所有 HDM 區域的寫入都以 <b>NDR Cmp</b> 完成（Figure 3-43）。和 PCIe 的 Posted Memory Write 不同：資料只保證在 Cmp 之後對後續存取可見（§3.3.12）。', 'Every HDM write completes with an <b>NDR Cmp</b> (Figure 3-43). Unlike a posted PCIe memory write, the data is only guaranteed visible to later accesses after the Cmp (§3.3.12).') }
+      ] },
+    { name: T('③ HDM-DB：裝置發起 BISnp', '③ HDM-DB: device-initiated BISnp'),
+      lanes: ['Host', 'DCOH (SF)', 'Dev $', 'Dev Mem'],
+      steps: [
+        { f: 2, t: 1, k: 'dev', l: 'RdOwn X (internal)',
+          d: T('加速器的快取想以獨佔方式寫 X（X 在自己的 HDM-DB 中），向 DCOH 提出內部請求。', 'The accelerator cache wants X exclusively (X lives in its own HDM-DB) and asks the DCOH internally.') },
+        { at: 1, k: 'self', l: 'SF hit X: host may hold S',
+          d: T('DCOH 查 Snoop Filter：主機可能有 X 的 Shared 副本，必須先處理。', 'The DCOH checks its snoop filter: the host may hold a Shared copy of X, which must be resolved first.') },
+        { f: 1, t: 0, k: 'bi', l: 'BISnpInv X  BI-ID=3 BITag=7',
+          q: { s: T('裝置用哪個通道、哪個訊息要求主機交出 X？', 'Which channel and message does the device use to ask the host for X?'),
+               o: [T('CXL.cache D2H Req：RdOwn', 'CXL.cache D2H Req: RdOwn'), T('CXL.mem S2M BISnp：BISnpInv', 'CXL.mem S2M BISnp: BISnpInv'), T('CXL.mem M2S Req：MemInv', 'CXL.mem M2S Req: MemInv')], a: 1 },
+          d: T('HDM-DB 一律用 CXL.mem 的 <b>S2M BISnp</b> 通道（HDM-D 才用 CXL.cache）。要獨佔所以用 <b>BISnpInv</b>；BI-ID 標示是哪個裝置，BITag 是追蹤編號。', 'HDM-DB always uses the CXL.mem <b>S2M BISnp</b> channel (CXL.cache is the HDM-D method). Exclusivity means <b>BISnpInv</b>; BI-ID identifies the device and BITag tracks the snoop.') },
+        { at: 0, k: 'self', l: 'X: S → I',
+          d: T('主機內部 snoop 自己的快取，把 X 的 Shared 副本失效。', 'The host snoops its own caches and invalidates its Shared copy of X.') },
+        { f: 0, t: 1, k: 'bi', l: 'BIRspI  BI-ID=3 BITag=7',
+          q: { s: T('主機原本有 Shared 副本。它該回哪個 BIRsp？', 'The host had a Shared copy. Which BIRsp does it send?'),
+               o: [T('BIRspS', 'BIRspS'), T('BIRspI', 'BIRspI'), T('BIRspE', 'BIRspE')], a: 1 },
+          d: T('BISnpInv 只允許 <b>BIRspI</b>（Table C-5）：主機必須放棄副本。BIRsp 走 <b>M2S BIRsp</b> 通道，以 BI-ID/BITag 對應原 snoop。', 'BISnpInv allows only <b>BIRspI</b> (Table C-5): the host must give the copy up. BIRsp travels on the <b>M2S BIRsp</b> channel, matched by BI-ID/BITag.') },
+        { f: 1, t: 3, k: 'dev', l: 'read X', d: T('SF 中 X 的主機狀態變成 I，DCOH 讀取記憶體。', 'The SF now records X as host-I; the DCOH reads memory.') },
+        { f: 3, t: 1, k: 'dev', l: 'data', d: T('資料回到 DCOH。', 'Data returns to the DCOH.') },
+        { f: 1, t: 2, k: 'dev', l: 'data, E',
+          d: T('裝置快取以 E 狀態取得 X。整個過程主機只看到一對 BISnpInv / BIRspI（對應 Figure 3-36/3-38 的 HDM-DB 流程）。', 'The device cache gets X in E. The host saw just one BISnpInv / BIRspI pair (cf. the HDM-DB flows of Figures 3-36/3-38).') }
+      ] },
+    { name: T('④ HDM-DB：主機讀取並更新 MetaValue', '④ HDM-DB: host read with MetaValue update'),
+      lanes: ['Host', 'DCOH', 'Dev $', 'Dev Mem'],
+      steps: [
+        { f: 0, t: 1, k: 'mem', l: 'MemRd X  MF=MS0 MV=A SnpInv Tag=0x21',
+          d: T('主機要「讀取以取得獨佔」：MetaValue=A 表示主機之後可能持有任何狀態（甚至 M），SnpInv 要求裝置失效自己的副本（Table 3-39 第一列）。', 'The host does a read for ownership: MetaValue=A says the host may end up with any state (even M), and SnpInv asks the device to invalidate its own copy (Table 3-39, first row).') },
+        { f: 1, t: 2, k: 'dev', l: 'SnpInv',
+          d: T('DCOH 的裝置快取 snoop filter 命中：加速器快取有 X 的 E 副本，DCOH snoop 它。', 'The DCOH hits in its device-cache snoop filter: the accelerator cache holds X in E, so the DCOH snoops it.') },
+        { f: 2, t: 1, k: 'dev', l: 'RspI + data (E→I)', d: T('裝置快取失效並交出資料。', 'The device cache invalidates and hands over the data.') },
+        { at: 1, k: 'self', l: 'Meta0-State(X) ← A',
+          d: T('DCOH 把 X 的 Meta0-State 更新為 A（若裝置儲存 Metadata）。從此裝置自己要用 X，必須先和主機解決一致性。', 'The DCOH updates X\'s Meta0-State to A (if it stores metadata). From now on, the device must resolve coherence with the host before using X itself.') },
+        { f: 1, t: 0, k: 'mem', l: 'NDR Cmp-E  Tag=0x21',
+          q: { s: T('主機總共會收到哪些 S2M 訊息？', 'Which S2M messages will the host receive in total?'),
+               o: [T('只有 DRS MemData', 'Only DRS MemData'), T('NDR Cmp-E + DRS MemData', 'NDR Cmp-E + DRS MemData'), T('NDR Cmp-S + DRS MemData', 'NDR Cmp-S + DRS MemData')], a: 1 },
+          d: T('<b>NDR Cmp-E</b> 告訴主機它拿到 Exclusive（若主機啟用 Cmp-M 也可能是 Cmp-M）。HDM-DB 的讀取一定是 NDR + DRS 兩個訊息。', '<b>NDR Cmp-E</b> tells the host it has Exclusive (or Cmp-M if the host enabled it). An HDM-DB read always yields two messages, NDR + DRS.') },
+        { f: 1, t: 0, k: 'mem', l: 'DRS MemData  Tag=0x21',
+          d: T('資料走另一個通道 <b>DRS</b>。NDR 與 DRS 沒有排序要求，主機用相同的 Tag 把兩者配對。', 'The data travels on the separate <b>DRS</b> channel. NDR and DRS are not ordered; the host pairs them by Tag.') }
+      ] },
+    { name: T('⑤ HDM-DB：BISnp 阻擋主機讀取（Fig 3-21）', '⑤ HDM-DB: BISnp blocking a host read (Fig 3-21)'),
+      lanes: ['Host', 'DCOH (SF)', 'Dev Mem'],
+      steps: [
+        { f: 0, t: 1, k: 'mem', l: 'MemRd X  MV=A SnpInv Tag=0x30',
+          d: T('主機要 X 的獨佔副本。', 'The host wants an exclusive copy of X.') },
+        { at: 1, k: 'self', l: 'SF miss X · SF full → victim Y',
+          d: T('Snoop Filter 沒有 X 且已滿：要記錄 X，必須先淘汰一條線 Y（SF Victim）。', 'The snoop filter misses on X and is full: to track X it must first evict a line, Y (SF victim).') },
+        { f: 1, t: 2, k: 'dev', l: 'MemRd X (in parallel)',
+          d: T('裝置可以先平行開始讀 X，但在 SF 有空位前不能完成這個 MemRd。', 'The device may start reading X in parallel, but cannot complete the MemRd until an SF entry is free.') },
+        { f: 1, t: 0, k: 'bi', l: 'BISnpInv Y  BITag=9',
+          d: T('裝置送 BISnpInv Y 給主機。此時對 Y 的新 M2S Req 會被擋住。', 'The device sends BISnpInv Y to the host. New M2S Reqs to Y are now blocked.') },
+        { at: 0, k: 'self', l: 'Y is Modified in host cache',
+          d: T('主機發現 Y 在自己快取中是 Modified，有尚未寫回的資料。', 'The host finds Y Modified in its cache, with dirty data.') },
+        { f: 0, t: 1, k: 'mem', l: 'MemWr Y  MV=I +64B (RwD)',
+          q: { s: T('主機在回 BIRspI 之前必須做什麼？', 'What must the host do before answering BIRspI?'),
+               o: [T('直接回 BIRspI，丟掉髒資料', 'Answer BIRspI immediately and drop the dirty data'), T('在 M2S RwD 送 MemWr Y 寫回，等 Cmp', 'Write Y back with MemWr on M2S RwD and wait for Cmp'), T('在 M2S Req 送 MemRd Y', 'Send MemRd Y on M2S Req')], a: 1 },
+          d: T('髒資料必須先寫回。寫回走 <b>RwD</b>：RwD 不可被 BISnp 擋住（§3.3.3、§3.3.12），否則會死結。MetaValue=I 表示主機不再保留副本。', 'Dirty data must be written back first, on <b>RwD</b>: RwD must never be blocked by BISnp (§3.3.3, §3.3.12), or the system could deadlock. MetaValue=I says the host keeps no copy.') },
+        { f: 1, t: 2, k: 'dev', l: 'write Y', d: T('裝置把 Y 寫入記憶體。', 'The device writes Y to memory.') },
+        { f: 1, t: 0, k: 'mem', l: 'NDR Cmp (for MemWr Y)', d: T('寫入完成。', 'The write completes.') },
+        { f: 0, t: 1, k: 'bi', l: 'BIRspI Y  BITag=9', d: T('主機現在可以回 BIRspI：Y 在主機中是 I。', 'Now the host can answer BIRspI: Y is I in the host.') },
+        { at: 1, k: 'self', l: 'SF alloc X', d: T('SF 釋出 Y 的項目，配置給 X。', 'The SF frees Y\'s entry and allocates it to X.') },
+        { f: 1, t: 0, k: 'mem', l: 'NDR Cmp-E  Tag=0x30', d: T('被擋住的讀取終於可以完成：Cmp-E。', 'The held read can finally complete: Cmp-E.') },
+        { f: 1, t: 0, k: 'mem', l: 'DRS MemData  Tag=0x30', d: T('以及資料。這就是規格 Figure 3-21 的流程。', 'And the data. This is the flow of spec Figure 3-21.') }
+      ] }
+  ];
+  let s = 0, k = 0, ans = {}, score = {};
+  const sel = $('fl-scn'), svg = $('fl-svg');
+  const esc = (x) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  function laneX(n, i) { const left = 70, right = 690; return n === 1 ? 380 : left + i * (right - left) / (n - 1); }
+  function draw() {
+    const sc = SC[s], n = sc.lanes.length, top = 50, row = 29;
+    const h = top + sc.steps.length * row + 30;
+    svg.setAttribute('viewBox', `0 0 760 ${h}`);
+    let g = `<defs><marker id="fa" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" class="c-phy"/></marker>
+      <marker id="fd" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="var(--muted)"/></marker></defs>`;
+    sc.lanes.forEach((ln, i) => {
+      const x = laneX(n, i), cls = i === 0 ? 'acc' : 'phy';
+      g += `<rect x="${x - 58}" y="8" width="116" height="28" rx="6" class="${cls}" stroke-width="1.5"/><text x="${x}" y="27" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">${esc(ln)}</text>`;
+      g += `<line x1="${x}" y1="36" x2="${x}" y2="${h - 10}" class="${i === 0 ? 's-acc' : 's-muted'}" stroke-width="1.5" stroke-dasharray="${i === 0 ? '' : '3 3'}"/>`;
+    });
+    if (n === 4) g += `<rect x="${laneX(4, 1) - 70}" y="4" width="${laneX(4, 3) - laneX(4, 1) + 140}" height="${h - 8}" rx="8" fill="none" class="s-phy" stroke-width="1" stroke-dasharray="6 4"/>`;
+    else g += `<rect x="${laneX(3, 1) - 70}" y="4" width="${laneX(3, 2) - laneX(3, 1) + 140}" height="${h - 8}" rx="8" fill="none" class="s-phy" stroke-width="1" stroke-dasharray="6 4"/>`;
+    sc.steps.forEach((st, i) => {
+      if (i > k) return;
+      const y = top + i * row + 14, cur = i === k;
+      const hidden = st.q && ans[s + ':' + i] === undefined;
+      const label = hidden ? '❓' : st.l;
+      const op = cur ? 1 : 0.75;
+      if (st.k === 'self') {
+        const x = laneX(n, st.at);
+        const w = Math.max(90, label.length * 6.6 + 16);
+        const lx = Math.min(Math.max(x - w / 2, 4), 756 - w);
+        g += `<g opacity="${op}"><rect x="${lx}" y="${y - 11}" width="${w}" height="21" rx="5" class="${cur ? 'sw' : 'fill-soft stroke-line'}" stroke-width="1.2"/><text x="${lx + w / 2}" y="${y + 4}" text-anchor="middle" class="txt" font-size="11">${esc(label)}</text></g>`;
+        return;
+      }
+      const x1 = laneX(n, st.f), x2 = laneX(n, st.t), dir = x2 > x1 ? 1 : -1;
+      const isDev = st.k === 'dev';
+      const stroke = isDev ? `stroke="var(--muted)"` : `class="s-phy"`;
+      const dash = st.k === 'bi' ? 'stroke-dasharray="7 4"' : (isDev ? 'stroke-dasharray="2 3"' : '');
+      g += `<g opacity="${op}"><line x1="${x1}" y1="${y}" x2="${x2 - dir * 4}" y2="${y}" ${stroke} stroke-width="${isDev ? 1.4 : (cur ? 3 : 2.2)}" ${dash} marker-end="url(#${isDev ? 'fd' : 'fa'})"/>`;
+      const mx = (x1 + x2) / 2;
+      g += `<text x="${mx}" y="${y - 5}" text-anchor="middle" class="${isDev ? 'txt-muted' : 'txt'} t-mono" font-size="${isDev ? 10.5 : 11}" font-weight="${cur && !isDev ? 700 : 400}">${esc(label)}</text></g>`;
+    });
+    svg.innerHTML = g;
+  }
+  function render() {
+    const L = Site.lang, sc = SC[s], st = sc.steps[k];
+    sel.innerHTML = SC.map((x, i) => `<option value="${i}"${i === s ? ' selected' : ''}>${x.name[L]}</option>`).join('');
+    $('fl-step').textContent = `${k + 1} / ${sc.steps.length}`;
+    const qs = sc.steps.map((x, i) => x.q ? i : -1).filter(i => i >= 0);
+    const right = qs.filter(i => ans[s + ':' + i] === sc.steps[i].q.a).length;
+    const done = qs.filter(i => ans[s + ':' + i] !== undefined).length;
+    $('fl-score').textContent = qs.length ? (L === 'zh' ? `預測：${right} / ${qs.length} 正確` : `Predictions: ${right} / ${qs.length} right`) + (done < qs.length ? '' : ' ✔') : '';
+    const key = s + ':' + k;
+    if (st.q) {
+      const a = ans[key];
+      let h = `<div class="box predict" style="margin:0"><div class="box-title">❓ ${st.q.s[L]}</div>`;
+      h += st.q.o.map((o, i) => {
+        let cls = 'btn';
+        if (a !== undefined && i === st.q.a) cls += ' on';
+        const mark = a === undefined ? '' : (i === st.q.a ? ' ✅' : (i === a ? ' ❌' : ''));
+        return `<button class="${cls}" data-i="${i}" style="margin:3px 6px 3px 0">${o[L]}${mark}</button>`;
+      }).join('');
+      h += '</div>';
+      $('fl-q').innerHTML = h;
+      $('fl-q').querySelectorAll('button').forEach(b => b.onclick = () => { if (ans[key] === undefined) { ans[key] = +b.dataset.i; render(); } });
+      $('fl-text').innerHTML = a === undefined ? `<p class="hint">${L === 'zh' ? '先選一個答案，箭頭與說明才會揭曉。' : 'Pick an answer to reveal the arrow and the explanation.'}</p>` : `<p>${st.d[L]}</p>`;
+    } else {
+      $('fl-q').innerHTML = '';
+      $('fl-text').innerHTML = `<p>${st.d[L]}</p>`;
+    }
+    draw();
+  }
+  sel.onchange = () => { s = +sel.value; k = 0; render(); };
+  $('fl-next').onclick = () => {
+    const st = SC[s].steps[k];
+    if (st.q && ans[s + ':' + k] === undefined) { ans[s + ':' + k] = -1; render(); return; } // reveal without answering
+    k = Math.min(SC[s].steps.length - 1, k + 1); render();
+  };
+  $('fl-prev').onclick = () => { k = Math.max(0, k - 1); render(); };
+  $('fl-reset').onclick = () => { k = 0; Object.keys(ans).forEach(x => { if (x.startsWith(s + ':')) delete ans[x]; }); render(); };
+  Site.onLang(render);
+})();
+</script>
+</body>
+</html>

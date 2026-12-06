@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Switch、Pooling 與 Fabric</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="07">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">CXL · Rev 3.2 · 07</div>
+  <h1><span class="zh">Switch、Pooling 與 Fabric</span><span class="en">Switching, pooling &amp; fabric</span></h1>
+  <div class="sub"><span class="zh">VCS/vPPB、MLD 與 LD、Fabric Manager、Multi-Headed Device、G-FAM 與 Port Based Routing。</span><span class="en">VCS/vPPB, MLDs and LDs, the Fabric Manager, multi-headed devices, G-FAM and port-based routing.</span></div>
+  <aside class="notes"><p class="zh">這一章來看Switch、Pooling 與 Fabric。VCS/vPPB、MLD 與 LD、Fabric Manager、Multi-Headed Device、G-FAM 與 Port Based Routing。</p><p class="en">This chapter looks at switching, pooling &amp; fabric. VCS/vPPB, MLDs and LDs, the Fabric Manager, multi-headed devices, G-FAM and port-based routing.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">兩個主機要從同一台 CXL Switch 後方的資源池分配記憶體。看到同一個池是否代表共享同一條 Cache Line？</p><p class="en">Two hosts allocate memory from a pool behind the same CXL switch. Does seeing one pool mean both automatically share the same cache line?</p></div>
+  <aside class="notes"><p class="zh">兩個主機要從同一台 CXL Switch 後方的資源池分配記憶體。看到同一個池是否代表共享同一條 Cache Line？</p><p class="en">Two hosts allocate memory from a pool behind the same CXL switch. Does seeing one pool mean both automatically share the same cache line?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">Switch 負責連接與轉送</span><span class="en">Switches connect and forward</span></h2>
+  <div class="card tl"><p class="zh">先畫 Upstream 與 Downstream Port，再依協定區分 CXL.io 和 cachemem 流量的轉送。注意一段 Link 與整個路徑的能力可能不同。</p><p class="en">Draw upstream and downstream ports, then distinguish CXL.io forwarding from cachemem traffic. A link&#x27;s capabilities and those of the full path can differ.</p></div>
+  <aside class="notes"><p class="zh">先畫 Upstream 與 Downstream Port，再依協定區分 CXL.io 和 cachemem 流量的轉送。注意一段 Link 與整個路徑的能力可能不同。</p><p class="en">Draw upstream and downstream ports, then distinguish CXL.io forwarding from cachemem traffic. A link&#x27;s capabilities and those of the full path can differ.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">Pool 讓容量可配置</span><span class="en">A pool makes capacity assignable</span></h2>
+  <div class="card dll"><p class="zh">Fabric Manager 可在支援的架構中管理資源分配和綁定。分配後還要在主機端建立相符的 decode region。</p><p class="en">In a supporting architecture, a fabric manager can manage allocation and binding. The host still has to establish a matching decode region after allocation.</p></div>
+  <aside class="notes"><p class="zh">Fabric Manager 可在支援的架構中管理資源分配和綁定。分配後還要在主機端建立相符的 decode region。</p><p class="en">In a supporting architecture, a fabric manager can manage allocation and binding. The host still has to establish a matching decode region after allocation.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">Logical Device 切分實體資源</span><span class="en">Logical devices partition resources</span></h2>
+  <div class="card phy"><p class="zh">MLD 可暴露多個 Logical Device，讓同一個實體裝置的容量可依配置提供給不同主機。多個主機連線的裝置則還要釐清各 head 的拓樸。</p><p class="en">An MLD can expose several logical devices and allocate capacity from one physical device to different hosts. A multi-headed device also requires mapping the topology for each head.</p></div>
+  <aside class="notes"><p class="zh">MLD 可暴露多個 Logical Device，讓同一個實體裝置的容量可依配置提供給不同主機。多個主機連線的裝置則還要釐清各 head 的拓樸。</p><p class="en">An MLD can expose several logical devices and allocate capacity from one physical device to different hosts. A multi-headed device also requires mapping the topology for each head.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">Fabric 規則定義可達性</span><span class="en">Fabric rules define reachability</span></h2>
+  <div class="card sw"><p class="zh">支援 fabric 的系統有特定路由、管理及隔離規則。討論 PBR、HBR 或共享記憶體前，先檢查 CXL 版本、每個埠角色與支援功能。</p><p class="en">Fabric systems have routing, management, and isolation rules. Before discussing PBR, HBR, or shared memory, check the CXL revision, port roles, and supported features.</p></div>
+  <aside class="notes"><p class="zh">支援 fabric 的系統有特定路由、管理及隔離規則。討論 PBR、HBR 或共享記憶體前，先檢查 CXL 版本、每個埠角色與支援功能。</p><p class="en">Fabric systems have routing, management, and isolation rules. Before discussing PBR, HBR, or shared memory, check the CXL revision, port roles, and supported features.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">在簡化的池化案例，管理者可把不同容量分給不同主機。若要共享同一範圍，必須使用適用的裝置、拓樸及一致性機制，並依配置追蹤所有權。</p><p class="en">In a basic pool, the manager can allocate distinct capacity to different hosts. Sharing one range requires the appropriate devices, topology, and coherence mechanisms, with ownership tracked according to configuration.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">主機請求容量</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Host requests capacity</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">資源申請</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Request resources</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">Fabric Manager</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Fabric manager</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">分配並綁定</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Allocate and bind</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">裝置容量區段</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Device capacity slice</text></svg></div>
+  <aside class="notes"><p class="zh">在簡化的池化案例，管理者可把不同容量分給不同主機。若要共享同一範圍，必須使用適用的裝置、拓樸及一致性機制，並依配置追蹤所有權。</p><p class="en">In a basic pool, the manager can allocate distinct capacity to different hosts. Sharing one range requires the appropriate devices, topology, and coherence mechanisms, with ownership tracked according to configuration.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">Host 要使用已分配的容量，還需建立什麼？</p><p class="en">What does a host still need to use allocated capacity?</p></div>
+  <p class="zh">Pooling 說明如何分配容量，Sharing 說明主機如何共同存取範圍。Switch 能轉送封包只是其中一個條件。</p><p class="en">Pooling describes allocation of capacity. Sharing describes joint access to a range. Switch forwarding is one prerequisite.</p>
+  <aside class="notes"><p class="zh">Host 要使用已分配的容量，還需建立什麼？Pooling 說明如何分配容量，Sharing 說明主機如何共同存取範圍。Switch 能轉送封包只是其中一個條件。這一題的答案是對應的 HDM decode region。</p><p class="en">What does a host still need to use allocated capacity? Pooling describes allocation of capacity. Sharing describes joint access to a range. Switch forwarding is one prerequisite. The answer is A matching HDM decode region.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+  <ul><li><span class="mono">§2.4–2.8</span> <span class="zh">區分 MLD、Multi-Headed Device、Fabric 與 G-FAM。</span><span class="en">Separate MLD, multi-headed devices, fabrics, and G-FAM.</span></li><li><span class="mono">第 7 章 / Ch 7</span> <span class="zh">查 switch 轉送、Fabric Manager 和 Fabric 路由。</span><span class="en">Inspect switch forwarding, fabric management, and fabric routing.</span></li></ul>
+  <p class="zh">接著閱讀第 08 章。</p><p class="en">Continue with Chapter 8.</p>
+  <aside class="notes"><p class="zh">區分 MLD、Multi-Headed Device、Fabric 與 G-FAM。查 switch 轉送、Fabric Manager 和 Fabric 路由。接著閱讀第 08 章。</p><p class="en">Separate MLD, multi-headed devices, fabrics, and G-FAM. Inspect switch forwarding, fabric management, and fabric routing. Continue with Chapter 8.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

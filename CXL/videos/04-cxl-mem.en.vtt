@@ -1,0 +1,70 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:05.649
+This chapter looks at cXL.mem: host access to device memory.
+
+00:00:05.732 --> 00:00:16.265
+M2S/S2M messages, MemRd/MemWr, metadata, Back-Invalidate (BI) and typical flows.
+
+00:00:16.800 --> 00:00:20.619
+The CPU reads a mapped CXL memory address.
+
+00:00:20.702 --> 00:00:24.581
+What roles do the host and device play in the transaction?
+
+00:00:25.000 --> 00:00:30.928
+In a host access to device memory, the master normally issues an M2S request.
+
+00:00:31.012 --> 00:00:35.800
+The subordinate returns S2M responses and read data where appropriate.
+
+00:00:36.400 --> 00:00:40.159
+A read starts with a request and waits for device data.
+
+00:00:40.242 --> 00:00:44.785
+A write sends data and tracks its required completion information.
+
+00:00:44.869 --> 00:00:48.798
+The message class narrows the opcode tables to consult.
+
+00:00:49.400 --> 00:00:58.823
+When comparing HDM-H, HDM-D, and HDM-DB flows, mark the data owner, coherence manager, and message
+
+00:00:58.906 --> 00:01:01.860
+requirements of the selected memory mode.
+
+00:01:02.400 --> 00:01:07.279
+In supported modes the device can initiate handling of host cache copies.
+
+00:01:07.362 --> 00:01:14.665
+Use the direction and completion conditions of BISnp and BIRsp to identify this part of a trace.
+
+00:01:15.200 --> 00:01:19.849
+HDM decoding steers the host's request to the target device.
+
+00:01:19.932 --> 00:01:26.470
+For ordinary host access, the host is the master and the device handles the request and returns the
+
+00:01:26.554 --> 00:01:29.168
+appropriate response or data.
+
+00:01:29.600 --> 00:01:33.399
+What should you check to locate the applicable opcode table?
+
+00:01:33.482 --> 00:01:40.390
+Identify the memory coherence type before interpreting metadata, snoop behavior, or back-invalidate
+
+00:01:40.473 --> 00:01:42.013
+traffic.
+
+00:01:42.096 --> 00:01:45.245
+The answer is Direction and message class.
+
+00:01:45.800 --> 00:01:50.973
+Identify master and subordinate roles, message directions, and opcodes.
+
+00:01:51.057 --> 00:01:55.730
+Compare flows to device-attached memory and Type 3 HDM-H.
+
+00:01:55.814 --> 00:01:58.203
+Continue with Chapter 5.

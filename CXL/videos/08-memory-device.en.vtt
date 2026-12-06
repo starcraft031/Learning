@@ -1,0 +1,76 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.049
+This chapter looks at managing Type 3 memory devices.
+
+00:00:04.132 --> 00:00:12.485
+Mailboxes and command sets, CDAT, event records, poison management and Dynamic Capacity Devices
+
+00:00:12.569 --> 00:00:14.053
+(DCD).
+
+00:00:14.600 --> 00:00:19.334
+A Type 3 card advertises both volatile and persistent capacity.
+
+00:00:19.417 --> 00:00:23.166
+When is that capacity usable by the OS as a region?
+
+00:00:23.600 --> 00:00:30.293
+Read device type, capacity, and configuration, then check available commands and limitations.
+
+00:00:30.377 --> 00:00:35.485
+Record both the specification baseline and actual firmware capabilities.
+
+00:00:36.000 --> 00:00:41.893
+On a device with partitioning support, the partition controls how capacity is offered.
+
+00:00:41.977 --> 00:00:46.610
+A region maps usable device capacity into host address space.
+
+00:00:47.200 --> 00:00:54.073
+Inspect event logs, health status, and related records when diagnosing capacity or errors.
+
+00:00:54.157 --> 00:00:59.795
+Command return status helps distinguish completed, pending, and failed operations.
+
+00:01:00.400 --> 00:01:03.999
+Volatile memory loses data when power is removed.
+
+00:01:04.082 --> 00:01:10.176
+Persistence also depends on the platform persistence domain, flush rules, and software
+
+00:01:10.259 --> 00:01:12.173
+configuration.
+
+00:01:12.600 --> 00:01:17.774
+Confirm available capacity, current partitioning, and health first.
+
+00:01:17.857 --> 00:01:23.300
+Then program matching decoders and a region and bring it online through the workflow for that
+
+00:01:23.383 --> 00:01:25.073
+memory type.
+
+00:01:25.156 --> 00:01:28.220
+Availability depends on device support.
+
+00:01:28.800 --> 00:01:31.334
+What helps assess device health?
+
+00:01:31.417 --> 00:01:34.686
+A mailbox provides a command interface.
+
+00:01:34.770 --> 00:01:41.228
+Device capabilities and current state determine whether each command exists, can run, and succeeds.
+
+00:01:41.311 --> 00:01:44.320
+The answer is Event logs and health data.
+
+00:01:44.800 --> 00:01:52.068
+Find CHMU, the CXL Device Register Interface, and the Component Command Interface.
+
+00:01:52.152 --> 00:01:57.205
+Use the software view of HDM and component command interface as needed.
+
+00:01:57.288 --> 00:01:59.633
+Continue with Chapter 9.

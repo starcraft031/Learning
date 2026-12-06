@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>錯誤處理、AER 與 Reset</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="07">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">PCIe · Base 6.4 · 07</div>
+  <h1><span class="zh">錯誤處理、AER 與 Reset</span><span class="en">Errors, AER &amp; reset</span></h1>
+  <div class="sub"><span class="zh">Correctable / Non-Fatal / Fatal、錯誤訊息如何上報、AER 暫存器、各種 Reset 與 DPC。</span><span class="en">Correctable / non-fatal / fatal errors, error messages, AER registers, resets and DPC.</span></div>
+  <aside class="notes"><p class="zh">這一章來看錯誤處理、AER 與 Reset。Correctable / Non-Fatal / Fatal、錯誤訊息如何上報、AER 暫存器、各種 Reset 與 DPC。</p><p class="en">This chapter looks at errors, AER &amp; reset. Correctable / non-fatal / fatal errors, error messages, AER registers, resets and DPC.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">驅動程式看到 Correctable Receiver Error 持續增加。是否需要立即重置整段匯流排？</p><p class="en">A driver sees a rising count of correctable receiver errors. Should it reset the entire bus immediately?</p></div>
+  <aside class="notes"><p class="zh">驅動程式看到 Correctable Receiver Error 持續增加。是否需要立即重置整段匯流排？</p><p class="en">A driver sees a rising count of correctable receiver errors. Should it reset the entire bus immediately?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先分辨錯誤等級</span><span class="en">Classify severity first</span></h2>
+  <div class="card tl"><p class="zh">Correctable 錯誤由硬體處理。Uncorrectable 錯誤再依影響分類為 Non-Fatal 或 Fatal。實際上報也受平台配置及使能位元影響。</p><p class="en">Hardware handles correctable errors. Uncorrectable errors are classified as non-fatal or fatal according to their impact. Reporting also depends on platform configuration and enable bits.</p></div>
+  <aside class="notes"><p class="zh">Correctable 錯誤由硬體處理。Uncorrectable 錯誤再依影響分類為 Non-Fatal 或 Fatal。實際上報也受平台配置及使能位元影響。</p><p class="en">Hardware handles correctable errors. Uncorrectable errors are classified as non-fatal or fatal according to their impact. Reporting also depends on platform configuration and enable bits.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">用 AER 找線索</span><span class="en">Read AER for evidence</span></h2>
+  <div class="card dll"><p class="zh">AER Status 記錄錯誤，Mask 影響上報，Severity 幫助分類不可修正錯誤。結合裝置與上游 Port 日誌，利用可用的 Header Log 辨識關聯封包。</p><p class="en">AER status records errors, masks affect reporting, and severity classifies uncorrectable errors. Combine function and upstream port logs and use a header log where available to identify the associated packet.</p></div>
+  <aside class="notes"><p class="zh">AER Status 記錄錯誤，Mask 影響上報，Severity 幫助分類不可修正錯誤。結合裝置與上游 Port 日誌，利用可用的 Header Log 辨識關聯封包。</p><p class="en">AER status records errors, masks affect reporting, and severity classifies uncorrectable errors. Combine function and upstream port logs and use a header log where available to identify the associated packet.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">圍堵保護上游</span><span class="en">Containment protects the upstream system</span></h2>
+  <div class="card phy"><p class="zh">支援 DPC 的 Port 可在符合條件時隔離下游流量。系統仍需依平台流程完成診斷、恢復 Link 與重新初始化受影響的功能。</p><p class="en">A DPC-capable port can contain downstream traffic when a qualifying event occurs. The platform still must diagnose the issue, recover the link, and initialize affected functions where required.</p></div>
+  <aside class="notes"><p class="zh">支援 DPC 的 Port 可在符合條件時隔離下游流量。系統仍需依平台流程完成診斷、恢復 Link 與重新初始化受影響的功能。</p><p class="en">A DPC-capable port can contain downstream traffic when a qualifying event occurs. The platform still must diagnose the issue, recover the link, and initialize affected functions where required.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">依範圍選重置</span><span class="en">Choose reset by scope</span></h2>
+  <div class="card sw"><p class="zh">Function Level Reset 用於支援該機制的單一 Function。Link 或下游匯流排層級的重置影響範圍更大，重置前要考慮連帶裝置及軟體狀態。</p><p class="en">Function Level Reset targets one supporting function. Link or downstream bus resets affect a wider scope. Account for other devices and software state before resetting.</p></div>
+  <aside class="notes"><p class="zh">Function Level Reset 用於支援該機制的單一 Function。Link 或下游匯流排層級的重置影響範圍更大，重置前要考慮連帶裝置及軟體狀態。</p><p class="en">Function Level Reset targets one supporting function. Link or downstream bus resets affect a wider scope. Account for other devices and software state before resetting.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">先確認嚴重度、計數趨勢、出錯的 Port 及 Link 是否仍在運作。可修正錯誤通常由硬體復原，若需進一步處置，選擇符合錯誤範圍及平台支援的復原流程。</p><p class="en">First identify severity, trend, the reporting port, and whether the link still works. Hardware normally recovers from correctable errors. Choose an appropriate, supported recovery scope if further action is needed.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">Port 偵測錯誤</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Port detects error</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">分類並記錄</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Classify and log</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">AER 錯誤狀態</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">AER status</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">判斷嚴重度</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Check severity</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">平台處置</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Platform response</text></svg></div>
+  <aside class="notes"><p class="zh">先確認嚴重度、計數趨勢、出錯的 Port 及 Link 是否仍在運作。可修正錯誤通常由硬體復原，若需進一步處置，選擇符合錯誤範圍及平台支援的復原流程。</p><p class="en">First identify severity, trend, the reporting port, and whether the link still works. Hardware normally recovers from correctable errors. Choose an appropriate, supported recovery scope if further action is needed.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">要限制重置到單一支援的功能，選哪種機制？</p><p class="en">Which mechanism can limit reset to one supporting function?</p></div>
+  <p class="zh">錯誤上報、下游隔離及重置是各自獨立的機制。排查時先定位目前發生在哪個階段。</p><p class="en">Reporting, downstream containment, and reset are separate mechanisms. Identify the stage your system has reached before diagnosing it.</p>
+  <aside class="notes"><p class="zh">要限制重置到單一支援的功能，選哪種機制？錯誤上報、下游隔離及重置是各自獨立的機制。排查時先定位目前發生在哪個階段。這一題的答案是Function Level Reset。</p><p class="en">Which mechanism can limit reset to one supporting function? Reporting, downstream containment, and reset are separate mechanisms. Identify the stage your system has reached before diagnosing it. The answer is Function Level Reset.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
+  <ul><li><span class="mono">§6.2、§7.8.4</span> <span class="zh">對照錯誤分類及 AER Status、Mask、Severity。</span><span class="en">Compare error categories with AER status, mask, and severity.</span></li><li><span class="mono">§6.6</span> <span class="zh">查需要使用的重置範圍及軟體復原條件。</span><span class="en">Look up reset scope and software recovery requirements.</span></li></ul>
+  <p class="zh">接著閱讀第 08 章。</p><p class="en">Continue with Chapter 8.</p>
+  <aside class="notes"><p class="zh">對照錯誤分類及 AER Status、Mask、Severity。查需要使用的重置範圍及軟體復原條件。接著閱讀第 08 章。</p><p class="en">Compare error categories with AER status, mask, and severity. Look up reset scope and software recovery requirements. Continue with Chapter 8.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

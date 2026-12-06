@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CXL.cache：裝置快取主機記憶體</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="03">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">CXL · Rev 3.2 · 03</div>
+  <h1><span class="zh">CXL.cache：裝置快取主機記憶體</span><span class="en">CXL.cache: devices caching host memory</span></h1>
+  <div class="sub"><span class="zh">D2H/H2D 通道、MESI、Snoop；裝置如何一致地快取主機記憶體。</span><span class="en">D2H/H2D channels, MESI and snoops: how a device coherently caches host memory.</span></div>
+  <aside class="notes"><p class="zh">這一章來看CXL.cache：裝置快取主機記憶體。D2H/H2D 通道、MESI、Snoop；裝置如何一致地快取主機記憶體。</p><p class="en">This chapter looks at cXL.cache: devices caching host memory. D2H/H2D channels, MESI and snoops: how a device coherently caches host memory.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">加速器快取了一條主機的 Cache Line。CPU 接著要改寫同一條資料，誰要協調兩邊的副本？</p><p class="en">An accelerator has a cached copy of a host cache line. The CPU wants to write it. Who coordinates the copies?</p></div>
+  <aside class="notes"><p class="zh">加速器快取了一條主機的 Cache Line。CPU 接著要改寫同一條資料，誰要協調兩邊的副本？</p><p class="en">An accelerator has a cached copy of a host cache line. The CPU wants to write it. Who coordinates the copies?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">Device 可以請求主機資料</span><span class="en">A device can request host data</span></h2>
+  <div class="card tl"><p class="zh">加速器對 host memory 送出 Device-to-Host request。Host 依需求授予讀取、寫入或暫存的適當權限，並安排回應或資料。</p><p class="en">An accelerator sends a device-to-host request to host memory. The host arranges the response and data and grants permissions appropriate to the operation.</p></div>
+  <aside class="notes"><p class="zh">加速器對 host memory 送出 Device-to-Host request。Host 依需求授予讀取、寫入或暫存的適當權限，並安排回應或資料。</p><p class="en">An accelerator sends a device-to-host request to host memory. The host arranges the response and data and grants permissions appropriate to the operation.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">Host 可以 Snoop Device</span><span class="en">The host can snoop a device</span></h2>
+  <div class="card dll"><p class="zh">Host 偵測到其他代理對該位址的操作時，可透過 Host-to-Device Request 查詢或收回裝置的副本。裝置回覆狀態，必要時也送資料。</p><p class="en">When another agent acts on a cached address, the host can send a request to query or revoke the device&#x27;s copy. The device responds with state and, if required, data.</p></div>
+  <aside class="notes"><p class="zh">Host 偵測到其他代理對該位址的操作時，可透過 Host-to-Device Request 查詢或收回裝置的副本。裝置回覆狀態，必要時也送資料。</p><p class="en">When another agent acts on a cached address, the host can send a request to query or revoke the device&#x27;s copy. The device responds with state and, if required, data.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">請求、回應和資料分開</span><span class="en">Requests, responses, and data travel separately</span></h2>
+  <div class="card phy"><p class="zh">讀 trace 時先用方向及訊息類別定位，接著用相關識別值跟上 request、response 和 data。資料到達與權限成立涉及各自的協定條件。</p><p class="en">Start a trace with direction and message class, then use the protocol identifiers to follow requests, responses, and data. Data arrival and permission grant each have protocol conditions.</p></div>
+  <aside class="notes"><p class="zh">讀 trace 時先用方向及訊息類別定位，接著用相關識別值跟上 request、response 和 data。資料到達與權限成立涉及各自的協定條件。</p><p class="en">Start a trace with direction and message class, then use the protocol identifiers to follow requests, responses, and data. Data arrival and permission grant each have protocol conditions.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">把一致性畫成狀態變動</span><span class="en">Draw coherence as a sequence of states</span></h2>
+  <div class="card sw"><p class="zh">對照每個代理的 cache 狀態、目前權限和資料來源。如果流程需要失效或回寫，將其與下一個代理取得權限的時間點分開標註。</p><p class="en">Track each agent&#x27;s cache state, current permissions, and data source. Mark required invalidations or writebacks separately from the point when the next agent receives permission.</p></div>
+  <aside class="notes"><p class="zh">對照每個代理的 cache 狀態、目前權限和資料來源。如果流程需要失效或回寫，將其與下一個代理取得權限的時間點分開標註。</p><p class="en">Track each agent&#x27;s cache state, current permissions, and data source. Mark required invalidations or writebacks separately from the point when the next agent receives permission.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">Host 的一致性邏輯協調該位址的權限及副本，必要時透過 CXL.cache 向裝置發出 Snoop，使裝置回覆、失效或交回資料。</p><p class="en">Host coherence logic coordinates ownership and copies for the address. When needed, it issues a CXL.cache snoop so the device can respond, invalidate, or return data.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">CPU 寫入</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">CPU write</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">請求權限</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Request ownership</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">Host 一致性邏輯</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Host coherence</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">送出 Snoop</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Send snoop</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">裝置快取</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Device cache</text></svg></div>
+  <aside class="notes"><p class="zh">Host 的一致性邏輯協調該位址的權限及副本，必要時透過 CXL.cache 向裝置發出 Snoop，使裝置回覆、失效或交回資料。</p><p class="en">Host coherence logic coordinates ownership and copies for the address. When needed, it issues a CXL.cache snoop so the device can respond, invalidate, or return data.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">分析跨位址的先後順序應去查哪一節？</p><p class="en">What should you consult for ordering across addresses?</p></div>
+  <p class="zh">Coherence 管的是每個記憶體位址的副本與擁有權。讀寫的跨位址順序還要看各自的 Ordering 規則。</p><p class="en">Coherence governs copies and ownership for a memory address. Ordering across addresses has its own rules.</p>
+  <aside class="notes"><p class="zh">分析跨位址的先後順序應去查哪一節？Coherence 管的是每個記憶體位址的副本與擁有權。讀寫的跨位址順序還要看各自的 Ordering 規則。這一題的答案是Transaction Ordering。</p><p class="en">What should you consult for ordering across addresses? Coherence governs copies and ownership for a memory address. Ordering across addresses has its own rules. The answer is Transaction ordering.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+  <ul><li><span class="mono">§3.2</span> <span class="zh">先讀 Device-to-Host 與 Host-to-Device 的訊息方向。</span><span class="en">Start with device-to-host and host-to-device message directions.</span></li><li><span class="mono">§3.4</span> <span class="zh">查不同交易組合的排序需求。</span><span class="en">Look up ordering requirements for different transaction pairs.</span></li></ul>
+  <p class="zh">接著閱讀第 04 章。</p><p class="en">Continue with Chapter 4.</p>
+  <aside class="notes"><p class="zh">先讀 Device-to-Host 與 Host-to-Device 的訊息方向。查不同交易組合的排序需求。接著閱讀第 04 章。</p><p class="en">Start with device-to-host and host-to-device message directions. Look up ordering requirements for different transaction pairs. Continue with Chapter 4.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>

@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>開機、Reset、GPF 與電源管理</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-root="../" data-page="chapter" data-ch="09">
+
+<div class="layout">
+<aside class="sidebar"></aside>
+<main class="content">
+<header class="ch-head">
+  <div class="kicker">CXL · CHAPTER 09</div>
+  <h1><span class="zh">開機、Reset、GPF 與電源管理</span><span class="en">Boot, reset, GPF &amp; power management</span></h1>
+  <div class="ch-meta"><span class="pill">Rev 3.2</span><span class="pill spec">§9.1–9.9, Ch 10</span></div>
+</header>
+<div class="box goals">
+  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
+  <ul>
+    <li><span class="zh">解釋「啟動包含多層準備」與「重置先確認影響範圍」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
+    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
+    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  </ul>
+</div>
+<div class="box tldr"><p class="zh">CXL 開機流程、各種 Reset、Global Persistent Flush、Hot-Plug 與省電狀態。</p><p class="en">CXL boot flow, resets, Global Persistent Flush, hot-plug and power states.</p></div>
+<div class="box predict">
+  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">一張 CXL 記憶體卡正在提供系統記憶體，韌體準備執行重置。第一步該確認什麼？</p><p class="en">Firmware is about to reset a CXL card that currently provides system memory. What should it check first?</p>
+</div>
+<h2 id="concept-1"><span class="zh">1. 啟動包含多層準備</span><span class="en">1. Initialization prepares several layers</span></h2>
+<p class="zh">先建立可訓練的 Link，接著驗證裝置、協定和控制暫存器。軟體再根據平台與解碼器資訊建立所需的記憶體路徑。</p><p class="en">Establish the link, then validate capabilities, protocols, and control registers. Software builds the memory path using platform information and decoder state.</p>
+<h2 id="concept-2"><span class="zh">2. 重置先確認影響範圍</span><span class="en">2. Check the reset scope first</span></h2>
+<p class="zh">FLR 與 CXL Reset 處理不同範圍與情境。根據模式、裝置類型和上層需求判斷是否需重新載入配置及離線 region。</p><p class="en">FLR and CXL Reset have distinct scopes and use cases. The active mode, device type, and software use determine whether regions need to be offlined and configuration restored.</p>
+<h2 id="concept-3"><span class="zh">3. Cache 和持久化各有條件</span><span class="en">3. Cache and persistence have their own conditions</span></h2>
+<p class="zh">在支援的工作流程中，先依平台要求管理快取與尚未完成的請求。若涉及持久記憶體，再查 GPF 等機制的適用範圍及完成條件。</p><p class="en">Follow platform requirements for caches and outstanding requests. If persistent memory is involved, look up the scope and completion conditions for mechanisms such as GPF.</p>
+<h2 id="concept-4"><span class="zh">4. 各協定的電源管理需要協調</span><span class="en">4. Power management coordinates the protocols</span></h2>
+<p class="zh">CXL.io 與 cachemem 共用連結，因此在省電和喚醒時要確認相關協定狀態、Link 狀態和裝置支援能力。</p><p class="en">CXL.io and cachemem share a link. Entry and wake behavior must account for protocol states, link state, and device capabilities.</p>
+<h3><span class="zh">從 Hot-Plug 後的 Region 檢查復原</span><span class="en">Verify region recovery after hot plug</span></h3>
+<p class="zh">依 §9.9 確認平台是否具備對應的 Hot-Plug 能力，並依軟體流程查 Link、列舉結果以及解碼配置。若原本視窗由韌體配置，還要確認它能涵蓋新增容量。</p><p class="en">Check §9.9 and platform support for hot plug, then verify the link, enumeration, and decoder setup in the software workflow. If firmware established the aperture, ensure it covers the added capacity.</p>
+<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
+<div class="widget lesson-trace" data-lesson-trace>
+  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
+  <div class="w-body">
+    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
+    <div class="w-controls">
+      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
+      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
+      <span class="hint" data-trace-progress aria-live="polite"></span>
+    </div>
+    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">啟動包含多層準備</span><span class="en">Initialization prepares several layers</span></span></h3><p class="zh">先建立可訓練的 Link，接著驗證裝置、協定和控制暫存器。軟體再根據平台與解碼器資訊建立所需的記憶體路徑。</p><p class="en">Establish the link, then validate capabilities, protocols, and control registers. Software builds the memory path using platform information and decoder state.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">重置先確認影響範圍</span><span class="en">Check the reset scope first</span></span></h3><p class="zh">FLR 與 CXL Reset 處理不同範圍與情境。根據模式、裝置類型和上層需求判斷是否需重新載入配置及離線 region。</p><p class="en">FLR and CXL Reset have distinct scopes and use cases. The active mode, device type, and software use determine whether regions need to be offlined and configuration restored.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">Cache 和持久化各有條件</span><span class="en">Cache and persistence have their own conditions</span></span></h3><p class="zh">在支援的工作流程中，先依平台要求管理快取與尚未完成的請求。若涉及持久記憶體，再查 GPF 等機制的適用範圍及完成條件。</p><p class="en">Follow platform requirements for caches and outstanding requests. If persistent memory is involved, look up the scope and completion conditions for mechanisms such as GPF.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">各協定的電源管理需要協調</span><span class="en">Power management coordinates the protocols</span></span></h3><p class="zh">CXL.io 與 cachemem 共用連結，因此在省電和喚醒時要確認相關協定狀態、Link 狀態和裝置支援能力。</p><p class="en">CXL.io and cachemem share a link. Entry and wake behavior must account for protocol states, link state, and device capabilities.</p></div>
+    <div data-trace-step class="lesson-step" hidden><p class="zh">先找出會受影響的位址區域、軟體使用者及依賴的上下游路徑。依平台流程停止新存取並處理快取和持久化要求，再使用適用的重置或電源管理流程。</p><p class="en">Identify affected address ranges, software users, and upstream or downstream dependencies. Quiesce access and handle cache and persistence requirements under platform policy before applying reset or power management.</p></div>
+  </div>
+</div>
+<div class="box ok">
+  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
+  <p class="zh">先找出會受影響的位址區域、軟體使用者及依賴的上下游路徑。依平台流程停止新存取並處理快取和持久化要求，再使用適用的重置或電源管理流程。</p><p class="en">Identify affected address ranges, software users, and upstream or downstream dependencies. Quiesce access and handle cache and persistence requirements under platform policy before applying reset or power management.</p>
+</div>
+<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
+<div class="box warn"><p class="zh">能重新列舉 PCIe Function 只是恢復的一步。要繼續使用記憶體，還需要確認 decoder、region 和媒體狀態。</p><p class="en">Re-enumerating the PCIe function is one recovery step. Continued memory access requires decoder, region, and media checks.</p></div>
+<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
+<p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+<div class="table-wrap"><table class="specmap">
+  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
+  <tbody>
+<tr><th scope="row">§9.1–9.9</th><td><span class="zh">查 Boot、Reset、FLR、Cache Management、GPF 與 Hot-Plug。</span><span class="en">Locate boot, reset, FLR, cache management, GPF, and hot plug.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><th scope="row">第 10 章 / Ch 10</th><td><span class="zh">比較 CXL.io 與 cachemem 的電源管理。</span><span class="en">Compare CXL.io and cachemem power-management rules.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
+  </tbody>
+</table></div>
+<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">1. 重置前優先掌握哪些軟體狀態？</span><span class="en">1. Which software state comes first before reset?</span></div>
+    <label><input type="radio" value="a"><span class="zh">依賴該裝置的 region 及使用者</span><span class="en">Regions and users that depend on the device</span></label>
+    <label><input type="radio" value="b"><span class="zh">只記裝置 BDF，不追蹤區域</span><span class="en">Only the device BDF, without tracking regions</span></label>
+    <div class="explain"><span class="zh">答案為「依賴該裝置的 region 及使用者」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Regions and users that depend on the device.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. 使用持久記憶體時，還應查哪項機制？</span><span class="en">2. What should you also check for persistent memory?</span></div>
+    <label><input type="radio" value="a"><span class="zh">MSI-X Table 的 vector 數</span><span class="en">The MSI-X vector count</span></label>
+    <label><input type="radio" value="b"><span class="zh">適用的 GPF 和 flush 規則</span><span class="en">Applicable GPF and flush rules</span></label>
+    <div class="explain"><span class="zh">答案為「適用的 GPF 和 flush 規則」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Applicable GPF and flush rules.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？先建立可訓練的 Link，接著驗證裝置、協定和控制暫存器。軟體再根據平台與解碼器資訊建立所需的記憶體路徑。</span><span class="en">3. Which concept explains the following? Establish the link, then validate capabilities, protocols, and control registers. Software builds the memory path using platform information and decoder state.</span></div>
+    <label><input type="radio" value="a"><span class="zh">啟動包含多層準備</span><span class="en">Initialization prepares several layers</span></label>
+    <label><input type="radio" value="b"><span class="zh">Cache 和持久化各有條件</span><span class="en">Cache and persistence have their own conditions</span></label>
+    <div class="explain"><span class="zh">先建立可訓練的 Link，接著驗證裝置、協定和控制暫存器。軟體再根據平台與解碼器資訊建立所需的記憶體路徑。</span><span class="en">Establish the link, then validate capabilities, protocols, and control registers. Software builds the memory path using platform information and decoder state.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？在支援的工作流程中，先依平台要求管理快取與尚未完成的請求。若涉及持久記憶體，再查 GPF 等機制的適用範圍及完成條件。</span><span class="en">4. Which concept explains the following? Follow platform requirements for caches and outstanding requests. If persistent memory is involved, look up the scope and completion conditions for mechanisms such as GPF.</span></div>
+    <label><input type="radio" value="a"><span class="zh">重置先確認影響範圍</span><span class="en">Check the reset scope first</span></label>
+    <label><input type="radio" value="b"><span class="zh">Cache 和持久化各有條件</span><span class="en">Cache and persistence have their own conditions</span></label>
+    <div class="explain"><span class="zh">在支援的工作流程中，先依平台要求管理快取與尚未完成的請求。若涉及持久記憶體，再查 GPF 等機制的適用範圍及完成條件。</span><span class="en">Follow platform requirements for caches and outstanding requests. If persistent memory is involved, look up the scope and completion conditions for mechanisms such as GPF.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. CXL 3.2 第 9 章中，哪一節說明 Global Persistent Flush？</span><span class="en">5. Which CXL 3.2 Chapter 9 section covers Global Persistent Flush?</span></div>
+    <label><input type="radio" value="a">§9.9</label>
+    <label><input type="radio" value="b">§9.8</label>
+    <div class="explain"><span class="zh">答案是 §9.8。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §9.8. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+  </div>
+</div>
+<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+<div class="media" data-slug="09-reset-init-pm"></div>
+</main>
+<nav class="toc"></nav>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/glossary.js"></script>
+<script src="../assets/site.js"></script>
+</body>
+</html>

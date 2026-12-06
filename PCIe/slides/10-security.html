@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>安全性：DOE、SPDM、IDE、TDISP</title>
+<link rel="stylesheet" href="../assets/slides.css">
+</head>
+<body data-ch="10">
+
+<div class="deck">
+<section class="slide title-slide">
+  <div class="kicker">PCIe · Base 6.4 · 10</div>
+  <h1><span class="zh">安全性：DOE、SPDM、IDE、TDISP</span><span class="en">Security: DOE, SPDM, IDE, TDISP</span></h1>
+  <div class="sub"><span class="zh">裝置認證、鏈路加密與 TEE-I/O：機密運算如何延伸到 PCIe 裝置。</span><span class="en">Device attestation, link encryption and TEE-I/O: confidential computing for devices.</span></div>
+  <aside class="notes"><p class="zh">這一章來看安全性：DOE、SPDM、IDE、TDISP。裝置認證、鏈路加密與 TEE-I/O：機密運算如何延伸到 PCIe 裝置。</p><p class="en">This chapter looks at security: DOE, SPDM, IDE, TDISP. Device attestation, link encryption and TEE-I/O: confidential computing for devices.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card tl"><p class="zh">主機要先確認加速器身分，再保護線路上的資料。應找哪些機制？</p><p class="en">A host must authenticate an accelerator and protect data on the path. Which mechanisms address these needs?</p></div>
+  <aside class="notes"><p class="zh">主機要先確認加速器身分，再保護線路上的資料。應找哪些機制？</p><p class="en">A host must authenticate an accelerator and protect data on the path. Which mechanisms address these needs?</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">DOE 提供組態信箱</span><span class="en">DOE provides a configuration mailbox</span></h2>
+  <div class="card tl"><p class="zh">Data Object Exchange Capability 提供交換資料物件的傳輸方式。軟體可查找雙方支援的資料物件協定。</p><p class="en">The Data Object Exchange capability provides a transport for data objects. Software can discover the data object protocols the endpoints support.</p></div>
+  <aside class="notes"><p class="zh">Data Object Exchange Capability 提供交換資料物件的傳輸方式。軟體可查找雙方支援的資料物件協定。</p><p class="en">The Data Object Exchange capability provides a transport for data objects. Software can discover the data object protocols the endpoints support.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">SPDM 建立可驗證的身分</span><span class="en">SPDM makes identity verifiable</span></h2>
+  <div class="card dll"><p class="zh">SPDM 有協商、憑證、挑戰、量測與工作階段等機制。主機依其信任根與策略判斷裝置是否符合要求。</p><p class="en">SPDM defines mechanisms for negotiation, certificates, challenges, measurements, and sessions. The host checks the device against its trust anchors and policy.</p></div>
+  <aside class="notes"><p class="zh">SPDM 有協商、憑證、挑戰、量測與工作階段等機制。主機依其信任根與策略判斷裝置是否符合要求。</p><p class="en">SPDM defines mechanisms for negotiation, certificates, challenges, measurements, and sessions. The host checks the device against its trust anchors and policy.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">IDE 保護指定流量</span><span class="en">IDE protects configured traffic</span></h2>
+  <div class="card phy"><p class="zh">Integrity and Data Encryption 為符合 Stream 設定的流量提供機密性、完整性及重播防護。驗證時要確認哪些路徑和流量實際落在保護範圍。</p><p class="en">Integrity and Data Encryption provides confidentiality, integrity, and replay protection for traffic covered by a configured stream. Verify which paths and traffic are in scope.</p></div>
+  <aside class="notes"><p class="zh">Integrity and Data Encryption 為符合 Stream 設定的流量提供機密性、完整性及重播防護。驗證時要確認哪些路徑和流量實際落在保護範圍。</p><p class="en">Integrity and Data Encryption provides confidentiality, integrity, and replay protection for traffic covered by a configured stream. Verify which paths and traffic are in scope.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">TDISP 定義介面交付狀態</span><span class="en">TDISP defines interface assignment states</span></h2>
+  <div class="card sw"><p class="zh">TEE Device Interface Security Protocol 管理受信任裝置介面的狀態與報告。平台仍要協調 DMA 映射、裝置配置，以及交付前的驗證。</p><p class="en">The TEE Device Interface Security Protocol manages a trusted device interface&#x27;s states and reports. The platform also coordinates DMA mappings, configuration, and validation before assignment.</p></div>
+  <aside class="notes"><p class="zh">TEE Device Interface Security Protocol 管理受信任裝置介面的狀態與報告。平台仍要協調 DMA 映射、裝置配置，以及交付前的驗證。</p><p class="en">The TEE Device Interface Security Protocol manages a trusted device interface&#x27;s states and reports. The platform also coordinates DMA mappings, configuration, and validation before assignment.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
+  <div class="card ok"><p class="zh">從 DOE 等傳輸介面與 SPDM 的認證、量測機制查起。IDE 提供事先設定的 Stream 保護。若系統將介面指派給機密 VM，另查 TDISP 的介面與狀態規則。</p><p class="en">Start with a transport such as DOE and SPDM authentication and measurements. IDE protects configured streams. When an interface is assigned to a confidential VM, also review TDISP interface and state rules.</p></div>
+  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">DOE 信箱</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">DOE mailbox</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">傳輸物件</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Carry objects</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">SPDM 認證</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">SPDM authentication</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">依策略啟用</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Enable by policy</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">IDE Stream</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">IDE stream</text></svg></div>
+  <aside class="notes"><p class="zh">從 DOE 等傳輸介面與 SPDM 的認證、量測機制查起。IDE 提供事先設定的 Stream 保護。若系統將介面指派給機密 VM，另查 TDISP 的介面與狀態規則。</p><p class="en">Start with a transport such as DOE and SPDM authentication and measurements. IDE protects configured streams. When an interface is assigned to a confidential VM, also review TDISP interface and state rules.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
+  <div class="card warn"><p class="zh">哪個機制保護已配置 Stream 的線上資料？</p><p class="en">Which mechanism protects data carried in a configured stream?</p></div>
+  <p class="zh">DOE、SPDM、IDE 與 TDISP 各有自己的適用範圍。評估系統時，將信任根、保護邊界及軟體生命週期分開列出。</p><p class="en">DOE, SPDM, IDE, and TDISP have distinct scopes. List the trust anchor, protection boundary, and software lifecycle independently.</p>
+  <aside class="notes"><p class="zh">哪個機制保護已配置 Stream 的線上資料？DOE、SPDM、IDE 與 TDISP 各有自己的適用範圍。評估系統時，將信任根、保護邊界及軟體生命週期分開列出。這一題的答案是IDE。</p><p class="en">Which mechanism protects data carried in a configured stream? DOE, SPDM, IDE, and TDISP have distinct scopes. List the trust anchor, protection boundary, and software lifecycle independently. The answer is IDE.</p></aside>
+</section>
+<section class="slide">
+  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
+  <p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
+  <ul><li><span class="mono">§6.30–6.33</span> <span class="zh">由 DOE、CMA 與 IDE 的節名查各自功能。</span><span class="en">Use DOE, CMA, and IDE headings to find each role.</span></li><li><span class="mono">第 11 章 / Ch 11</span> <span class="zh">查 TDISP 的信任邊界與介面生命週期。</span><span class="en">Read TDISP trust boundaries and interface lifecycle.</span></li></ul>
+  <p class="zh">接著閱讀第 11 章。</p><p class="en">Continue with Chapter 11.</p>
+  <aside class="notes"><p class="zh">由 DOE、CMA 與 IDE 的節名查各自功能。查 TDISP 的信任邊界與介面生命週期。接著閱讀第 11 章。</p><p class="en">Use DOE, CMA, and IDE headings to find each role. Read TDISP trust boundaries and interface lifecycle. Continue with Chapter 11.</p></aside>
+</section>
+</div>
+<script src="../assets/course.js"></script>
+<script src="../assets/slides.js"></script>
+</body>
+</html>
