@@ -3,62 +3,327 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HDM Decoder 與 Interleave</title>
+<title>05 Slides</title>
 <link rel="stylesheet" href="../assets/slides.css">
 </head>
 <body data-ch="05">
-
 <div class="deck">
+
 <section class="slide title-slide">
-  <div class="kicker">CXL · Rev 3.2 · 05</div>
-  <h1><span class="zh">HDM Decoder 與 Interleave</span><span class="en">HDM decoders &amp; interleaving</span></h1>
-  <div class="sub"><span class="zh">從 HPA 到 DPA：CFMWS、Host Bridge/Switch/Device 三級解碼與交錯（interleave）計算。</span><span class="en">From HPA to DPA: CFMWS, host-bridge/switch/device decoding and interleave arithmetic.</span></div>
-  <aside class="notes"><p class="zh">這一章來看HDM Decoder 與 Interleave。從 HPA 到 DPA：CFMWS、Host Bridge/Switch/Device 三級解碼與交錯（interleave）計算。</p><p class="en">This chapter looks at hDM decoders &amp; interleaving. From HPA to DPA: CFMWS, host-bridge/switch/device decoding and interleave arithmetic.</p></aside>
+  <div class="kicker">CXL · CHAPTER 05</div>
+  <h1><span class="zh">HDM Decoder 與 Interleave</span><span class="en">HDM Decoders &amp; Interleaving</span></h1>
+  <div class="sub"><span class="zh">一個 HPA 怎麼找到正確的裝置，以及裝置內的哪個位址</span><span class="en">How an HPA finds the right device, and the right address inside it</span></div>
+  <div class="meta">Compute Express Link Specification Rev 3.2 · §9.13.1, §8.2.4.20, §9.18.1.3</div>
+  <aside class="notes">
+    <p class="zh">歡迎來到 CXL 規格導讀第五章。上一章看了 CXL.mem 的訊息，但每個請求只帶一個主機位址，也就是 HPA。系統裡有好幾個記憶體裝置時，誰決定這個位址該送到哪個裝置，又對應到裝置內的哪個位置？答案是沿途每一級元件裡的 HDM Decoder。這一章我們要學會兩個計算：用位址選出目標，以及把位址換成裝置內的 DPA。</p>
+    <p class="en">Welcome to chapter five of the CXL spec guide. Last chapter covered CXL.mem messages, but every request carries just one host address, the HPA. When a system has several memory devices, who decides which device an address goes to, and where it lands inside that device? The HDM decoders in every component along the path. In this chapter we'll learn two calculations: choosing a target from the address, and converting the address into the device's own DPA.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
-  <div class="card tl"><p class="zh">兩個 Type 3 裝置以 256 bytes 為粒度交錯，區域起點對齊。從起點偏移 768 bytes 會選哪個 target？</p><p class="en">Two Type 3 devices interleave at 256-byte granularity with an aligned region base. Which target receives an access 768 bytes from that base?</p></div>
-  <aside class="notes"><p class="zh">兩個 Type 3 裝置以 256 bytes 為粒度交錯，區域起點對齊。從起點偏移 768 bytes 會選哪個 target？</p><p class="en">Two Type 3 devices interleave at 256-byte granularity with an aligned region base. Which target receives an access 768 bytes from that base?</p></aside>
+  <h2><span class="zh">先預測</span><span class="en">Make a prediction</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 520">
+    <rect x="620" y="20" width="360" height="80" rx="14" class="tl" stroke-width="4"/>
+    <text x="800" y="58" text-anchor="middle" class="txt" font-size="34" font-weight="700">Host Bridge</text>
+    <text x="800" y="90" text-anchor="middle" class="txt-muted" font-size="24">2-way · 4 KB · HPA[12]</text>
+    <g font-size="30" text-anchor="middle">
+      <rect x="220" y="180" width="360" height="80" rx="14" class="sw" stroke-width="3"/><text x="400" y="218" class="txt">Switch A</text><text x="400" y="248" class="txt-muted" font-size="24">4-way · 1 KB · HPA[11:10]</text>
+      <rect x="1020" y="180" width="360" height="80" rx="14" class="sw" stroke-width="3"/><text x="1200" y="218" class="txt">Switch B</text><text x="1200" y="248" class="txt-muted" font-size="24">4-way · 1 KB · HPA[11:10]</text>
+    </g>
+    <g class="s-muted" stroke-width="3"><line x1="740" y1="100" x2="400" y2="180"/><line x1="860" y1="100" x2="1200" y2="180"/></g>
+    <g font-size="30" text-anchor="middle">
+      <rect x="40" y="340" width="150" height="80" rx="12" class="phy" stroke-width="3"/><text x="115" y="390" class="txt">0</text>
+      <rect x="230" y="340" width="150" height="80" rx="12" class="phy" stroke-width="3"/><text x="305" y="390" class="txt">1</text>
+      <rect x="420" y="340" width="150" height="80" rx="12" class="phy" stroke-width="3"/><text x="495" y="390" class="txt">2</text>
+      <rect x="610" y="340" width="150" height="80" rx="12" class="phy" stroke-width="3"/><text x="685" y="390" class="txt">3</text>
+      <rect x="840" y="340" width="150" height="80" rx="12" class="phy" stroke-width="3"/><text x="915" y="390" class="txt">4</text>
+      <rect x="1030" y="340" width="150" height="80" rx="12" class="phy" stroke-width="3"/><text x="1105" y="390" class="txt">5</text>
+      <rect x="1220" y="340" width="150" height="80" rx="12" class="phy" stroke-width="3"/><text x="1295" y="390" class="txt">6</text>
+      <rect x="1410" y="340" width="150" height="80" rx="12" class="phy" stroke-width="3"/><text x="1485" y="390" class="txt">7</text>
+    </g>
+    <g class="s-muted" stroke-width="2">
+      <line x1="400" y1="260" x2="115" y2="340"/><line x1="400" y1="260" x2="305" y2="340"/><line x1="400" y1="260" x2="495" y2="340"/><line x1="400" y1="260" x2="685" y2="340"/>
+      <line x1="1200" y1="260" x2="915" y2="340"/><line x1="1200" y1="260" x2="1105" y2="340"/><line x1="1200" y1="260" x2="1295" y2="340"/><line x1="1200" y1="260" x2="1485" y2="340"/>
+    </g>
+    <text x="800" y="490" text-anchor="middle" class="txt" font-size="36">HPA = 16 TB + <tspan class="t-mono" font-weight="700">3400h</tspan> → <tspan font-weight="700">which device? which DPA?</tspan></text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">先做個預測。這是規格 Figure 9-17 的拓樸：一個 Host Bridge 底下兩個 Switch，每個 Switch 接四個記憶體裝置，一共八個。Host Bridge 以四 KB 的粒度做兩路交錯，看的是 HPA 第十二位元；每個 Switch 以一 KB 的粒度做四路交錯，看的是第十和第十一位元。區域從十六 TB 開始。主機讀取十六 TB 加上十六進位三四零零。請想一想：它會到哪一個裝置？到了裝置裡，DPA 偏移是多少？</p>
+    <p class="en">Let's start with a prediction. This is the topology from spec Figure 9-17: one host bridge with two switches below it, each switch connected to four memory devices, eight in all. The host bridge interleaves two ways at four kilobytes, looking at HPA bit twelve. Each switch interleaves four ways at one kilobyte, looking at bits ten and eleven. The region starts at sixteen terabytes. The host reads sixteen terabytes plus hex three four zero zero. Which device does it reach, and what is the DPA offset inside that device?</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">先檢查位址視窗</span><span class="en">Check the address window first</span></h2>
-  <div class="card tl"><p class="zh">先確認 HPA 是否落在已啟用區域的 Base 與 Size 範圍內。只有落入視窗的存取才依已配置的 target 及 interleave 設定往下走。</p><p class="en">Check whether the HPA is inside the enabled region&#x27;s base and size. An in-range access follows the configured targets and interleave parameters.</p></div>
-  <aside class="notes"><p class="zh">先確認 HPA 是否落在已啟用區域的 Base 與 Size 範圍內。只有落入視窗的存取才依已配置的 target 及 interleave 設定往下走。</p><p class="en">Check whether the HPA is inside the enabled region&#x27;s base and size. An in-range access follows the configured targets and interleave parameters.</p></aside>
+  <h2><span class="zh">為什麼需要 HDM Decoder</span><span class="en">Why HDM decoders exist</span></h2>
+  <div class="cols">
+    <div class="card tl">
+      <h3>HPA → DPA</h3>
+      <ul class="small">
+        <li><span class="zh">請求只帶 HPA（主機實體位址）</span><span class="en">requests carry only an HPA</span></li>
+        <li><span class="zh">每個裝置有自己從 0 開始的 DPA</span><span class="en">each device has its own DPA space from 0</span></li>
+        <li><span class="zh">沿途 Decoder 決定「去哪、落在哪」</span><span class="en">decoders on the path decide where it goes and lands</span></li>
+      </ul>
+    </div>
+    <div class="card phy">
+      <h3>Interleave</h3>
+      <ul class="small">
+        <li><span class="zh">連續位址以固定粒度輪流分給多個裝置</span><span class="en">consecutive addresses rotate across devices at a fixed size</span></li>
+        <li><span class="zh">頻寬加總，像 DRAM 多通道</span><span class="en">bandwidth adds up, like DRAM channels</span></li>
+        <li><span class="zh">Base、Size 都是 256 MB 的倍數</span><span class="en">Base and Size are multiples of 256 MB</span></li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">CXL.mem 的請求只帶一個 HPA，也就是主機看到的實體位址；但每個裝置內部都有自己從零開始的 DPA。所以需要沿途的 HDM Decoder 決定這個 HPA 該送到哪裡、對應裝置內哪個位置。如果每個裝置只佔一段不同的 HPA，連續存取就全部打在同一個裝置上。Interleave 把連續位址以固定粒度輪流分給多個裝置，讓頻寬加總，就像 CPU 把 DRAM 分散到多個通道。一組交錯的 Base 和 Size 都必須是兩百五十六 MB 的倍數。</p>
+    <p class="en">A CXL.mem request carries only an HPA, the address the host sees, but each device has its own DPA space starting from zero. So the HDM decoders along the path must decide where an HPA goes and where it lands inside the device. If each device simply owned a separate HPA range, streaming access would hit one device only. Interleaving rotates consecutive addresses across several devices at a fixed granularity, so their bandwidth adds up, just as a CPU spreads DRAM across channels. The Base and Size of an interleave set must be multiples of two hundred fifty-six megabytes.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">由粒度算條帶編號</span><span class="en">Granularity gives the stripe number</span></h2>
-  <div class="card dll"><p class="zh">在單層 round-robin 模型中，先以 HPA 減去區域起點，再除以粒度。整數商是條帶編號，餘數是條帶內的位移。</p><p class="en">In a single-stage round-robin model, subtract region base from HPA and divide by granularity. The quotient is the stripe number and the remainder is the offset within that stripe.</p></div>
-  <aside class="notes"><p class="zh">在單層 round-robin 模型中，先以 HPA 減去區域起點，再除以粒度。整數商是條帶編號，餘數是條帶內的位移。</p><p class="en">In a single-stage round-robin model, subtract region base from HPA and divide by granularity. The quotient is the stripe number and the remainder is the offset within that stripe.</p></aside>
+  <h2><span class="zh">一路上的 Decoder</span><span class="en">The decoders along the path</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 540">
+    <defs><marker id="s4a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-acc"/></marker></defs>
+    <g font-size="32">
+      <rect x="40" y="20" width="1520" height="90" rx="16" class="acc" stroke-width="3"/>
+      <text x="80" y="62" class="txt" font-weight="700">CFMWS (ACPI CEDT)</text>
+      <text x="80" y="96" class="txt-muted" font-size="26">firmware description to the OS, not a routing step: Base HPA · Window Size · ENIW · HBIG · targets</text>
+      <rect x="40" y="150" width="1520" height="90" rx="16" class="tl" stroke-width="3"/>
+      <text x="80" y="192" class="txt" font-weight="700">Host Bridge HDM Decoder</text>
+      <text x="80" y="226" class="txt-muted" font-size="26">Base ≤ HPA &lt; Base+Size → Target List[way] = Root Port</text>
+      <rect x="40" y="280" width="1520" height="90" rx="16" class="sw" stroke-width="3"/>
+      <text x="80" y="322" class="txt" font-weight="700">Upstream Switch Port HDM Decoder</text>
+      <text x="80" y="356" class="txt-muted" font-size="26">same check → Target List[way] = Downstream Port (Port Number)</text>
+      <rect x="40" y="410" width="1520" height="90" rx="16" class="phy" stroke-width="3"/>
+      <text x="80" y="452" class="txt" font-weight="700">Device HDM Decoder</text>
+      <text x="80" y="486" class="txt-muted" font-size="26">no target list (that slot is DPA Skip) → HPA becomes DPA</text>
+    </g>
+    <g class="s-acc" fill="none" stroke-width="5">
+      <path d="M1450 110 V142" stroke-dasharray="8 8" marker-end="url(#s4a)"/><path d="M1450 240 V272" marker-end="url(#s4a)"/><path d="M1450 370 V402" marker-end="url(#s4a)"/>
+    </g>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">一個 HPA 會經過這幾層。最上面是平台韌體放在 ACPI CEDT 表裡的 CFMWS。它不是轉送請求的一級，而是給作業系統看的描述：一個固定的 HPA 視窗、跨 Host Bridge 的交錯方式、用途限制和目標 Host Bridge。接著是 Host Bridge 的 HDM Decoder，檢查位址是否落在 Base 到 Base 加 Size 之間，再從 Target List 選出 Root Port。Upstream Switch Port 的 Decoder 用同樣的方法選出 Downstream Port。最後，裝置的 Decoder 沒有 Target List，它負責把 HPA 換成 DPA。</p>
+    <p class="en">An HPA passes through these levels. At the top is the CFMWS, which platform firmware puts in the ACPI CEDT table. It isn't a routing step but a description for the OS. It describes a fixed HPA window, interleaving across host bridges, usage restrictions and the target host bridges. Next, the host bridge HDM decoder checks whether the address lies between Base and Base plus Size, and picks a root port from its target list. The upstream switch port decoder picks a downstream port the same way. Finally, the device decoder has no target list; it converts the HPA into a DPA.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">Ways 決定 Target</span><span class="en">Ways determine the target</span></h2>
-  <div class="card phy"><p class="zh">用條帶編號對 Ways 取餘數選 target。依本例，偏移 0、256、512、768 bytes 依序對應 0、1、0、1。先確認裝置列表與 Ways 的順序。</p><p class="en">Take the stripe number modulo the number of ways. In this example, offsets 0, 256, 512, and 768 bytes select 0, 1, 0, and 1. Check the configured target order.</p></div>
-  <aside class="notes"><p class="zh">用條帶編號對 Ways 取餘數選 target。依本例，偏移 0、256、512、768 bytes 依序對應 0、1、0、1。先確認裝置列表與 Ways 的順序。</p><p class="en">Take the stripe number modulo the number of ways. In this example, offsets 0, 256, 512, and 768 bytes select 0, 1, 0, and 1. Check the configured target order.</p></aside>
+  <h2><span class="zh">IW 與 IG：都是編碼值</span><span class="en">IW and IG: both are encoded</span></h2>
+  <div class="cols">
+    <table style="font-size:30px">
+      <tr><th>IG</th><th><span class="zh">粒度</span><span class="en">Size</span></th><th><span class="zh">起始位元</span><span class="en">Bit</span></th></tr>
+      <tr><td>0h</td><td>256 B</td><td>HPA[8]</td></tr>
+      <tr><td>2h</td><td>1 KB</td><td>HPA[10]</td></tr>
+      <tr><td>4h</td><td>4 KB</td><td>HPA[12]</td></tr>
+      <tr><td>6h</td><td>16 KB</td><td>HPA[14]</td></tr>
+    </table>
+    <table style="font-size:30px">
+      <tr><th>IW</th><th><span class="zh">路數</span><span class="en">Ways</span></th><th><span class="zh">誰能用</span><span class="en">Who</span></th></tr>
+      <tr><td>0h–3h</td><td>1 / 2 / 4 / 8</td><td><span class="zh">全部（≤ Target Count）</span><span class="en">all (≤ Target Count)</span></td></tr>
+      <tr><td>4h</td><td>16</td><td><span class="zh">僅裝置</span><span class="en">devices</span></td></tr>
+      <tr><td>8h–Ah</td><td>3 / 6 / 12</td><td><span class="zh">僅裝置</span><span class="en">devices</span></td></tr>
+    </table>
+  </div>
+  <p class="small muted" style="margin-top:24px"><span class="zh">粒度 = 256 × 2<sup>IG</sup>；HB／Switch 必須支援全部七種粒度；裝置至少支援 HPA[11:8] 或 HPA[14:12] 一組</span><span class="en">size = 256 × 2<sup>IG</sup>; HB / switch support all seven; a device supports group HPA[11:8] or HPA[14:12]</span></p>
+  <aside class="notes">
+    <p class="zh">交錯有兩個參數。IW 是幾路輪流分，IG 是每次分給一個目標的連續位元組數。兩者在 Decoder Control 暫存器裡都是編碼值：粒度等於兩百五十六乘以二的 IG 次方，所以 IG 等於二代表一 KB，不是二 KB。IW 零到三代表一、二、四、八路，Host Bridge 和 Switch 的路數不超過自己回報的 Target Count；四代表十六路；八、九、十六進位 A 代表三、六、十二路，這些只有記憶體裝置能用，而且各有自己的 Capable 位元。Host Bridge 和 Switch 必須支援全部七種粒度；裝置則至少支援兩組之一。</p>
+    <p class="en">Interleaving has two parameters. IW is how many targets take turns, and IG is how many consecutive bytes each target gets at a time. Both are encoded in the decoder control register. Granularity is two hundred fifty-six times two to the power IG, so an IG of two means one kilobyte, not two. IW values zero to three mean one, two, four and eight ways, and a host bridge or switch can't exceed its advertised target count. Four means sixteen; eight, nine and hex A mean three, six and twelve, which only memory devices may use, each with its own capable bit. Host bridges and switches must support all seven granularities; a device supports at least one of two groups.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">Endpoint 將 HPA 轉成 DPA</span><span class="en">The endpoint translates HPA to DPA</span></h2>
-  <div class="card sw"><p class="zh">上游 decoder 將請求送往下游，端點 decoder 找到裝置的位址。實際平台還要考慮多層 interleave、DPA base 及裝置支援的配置。</p><p class="en">Upstream decoders route a request downstream. An endpoint decoder determines its device address. Real platforms also require checking multilevel interleave, DPA base, and device-specific capabilities.</p></div>
-  <aside class="notes"><p class="zh">上游 decoder 將請求送往下游，端點 decoder 找到裝置的位址。實際平台還要考慮多層 interleave、DPA base 及裝置支援的配置。</p><p class="en">Upstream decoders route a request downstream. An endpoint decoder determines its device address. Real platforms also require checking multilevel interleave, DPA base, and device-specific capabilities.</p></aside>
+  <h2><span class="zh">選 Target：取 IG+8 起的 IW 個位元</span><span class="en">Choosing a target: IW bits from bit IG+8</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 500">
+    <text x="40" y="50" class="txt-muted" font-size="30">Decoder[2]: Base 128 GB · Size 4 GB · IW = 2 (4-way) · IG = 1 (512 B)</text>
+    <text x="40" y="100" class="txt" font-size="34">HPA = 129 GB + 1028 = … 0100 0000 0100b</text>
+    <g font-size="34" text-anchor="middle" class="t-mono">
+      <text x="280" y="190" class="txt-muted" font-size="28">12</text><text x="420" y="190" class="txt-muted" font-size="28">11</text><text x="560" y="190" class="txt-muted" font-size="28">10</text><text x="700" y="190" class="txt-muted" font-size="28">9</text><text x="840" y="190" class="txt-muted" font-size="28">8</text><text x="1100" y="190" class="txt-muted" font-size="28">7 … 0</text>
+      <rect x="210" y="210" width="140" height="90" class="fill-soft stroke-line" stroke-width="3"/><text x="280" y="268" class="txt">0</text>
+      <rect x="350" y="210" width="140" height="90" class="fill-soft stroke-line" stroke-width="3"/><text x="420" y="268" class="txt">0</text>
+      <rect x="490" y="210" width="140" height="90" class="tl" stroke-width="5"/><text x="560" y="268" class="txt" font-weight="700">1</text>
+      <rect x="630" y="210" width="140" height="90" class="tl" stroke-width="5"/><text x="700" y="268" class="txt" font-weight="700">0</text>
+      <rect x="770" y="210" width="140" height="90" class="fill-soft stroke-line" stroke-width="3"/><text x="840" y="268" class="txt">0</text>
+      <rect x="910" y="210" width="380" height="90" class="fill-soft stroke-line" stroke-width="3"/><text x="1100" y="268" class="txt">0000 0100</text>
+    </g>
+    <text x="630" y="370" text-anchor="middle" class="txt" font-size="34">HPA[10:9] = 10b → way 2 → Target List[2]</text>
+    <text x="800" y="450" text-anchor="middle" class="txt-muted" font-size="28">Base is a multiple of 256 MB, so no need to subtract it first</text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">Host Bridge 和 Switch 的解碼只有兩步。第一，找一個已 Commit 的 Decoder，讓位址落在 Base 到 Base 加 Size 之間。第二，從 HPA 第 IG 加八位元開始，取 IW 個位元，就是 Interleave Way，送往 Target List 對應的 Port。這是規格的例子：IW 等於二、IG 等於一，所以從第九位元取兩個位元。一二九 GB 加一零二八，第十和第九位元是一零，也就是二號 Way。因為 Base 是兩百五十六 MB 的倍數，不必先減掉 Base。</p>
+    <p class="en">Host bridge and switch decoding takes two steps. First, find a committed decoder whose Base to Base plus Size range contains the address. Second, take IW bits of the HPA starting at bit IG plus eight. That is the interleave way, which indexes the target list. Here is the spec's example: IW is two and IG is one, so we take two bits starting at bit nine. For one hundred twenty-nine gigabytes plus one thousand twenty-eight, bits ten and nine are one zero, which is way two. Because Base is a multiple of two hundred fifty-six megabytes, there's no need to subtract it first.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
-  <div class="card ok"><p class="zh">用偏移除以 256 並無條件捨去得到條帶編號 3。再取 3 除以 2 的餘數得到 target 1。這是單層、等粒度的簡化 round-robin 例子。</p><p class="en">Integer division by 256 gives stripe 3. The remainder after dividing 3 by two selects target 1. This is a simplified single-stage, equal-granularity round-robin example.</p></div>
-  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">偏移 768 bytes</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">768-byte offset</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">除以 256</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Divide by 256</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">條帶 3</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Stripe 3</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">除 2 取餘數</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Modulo two</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">Target 1</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Target 1</text></svg></div>
-  <aside class="notes"><p class="zh">用偏移除以 256 並無條件捨去得到條帶編號 3。再取 3 除以 2 的餘數得到 target 1。這是單層、等粒度的簡化 round-robin 例子。</p><p class="en">Integer division by 256 gives stripe 3. The remainder after dividing 3 by two selects target 1. This is a simplified single-stage, equal-granularity round-robin example.</p></aside>
+  <h2><span class="zh">裝置：拿掉那幾個位元得到 DPA</span><span class="en">The device: remove those bits to get the DPA</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 500">
+    <defs><marker id="s7a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-acc"/></marker></defs>
+    <text x="40" y="50" class="txt-muted" font-size="30">8-way (IW = 3) · 512 B (IG = 1) · HPAOffset = 4000 0404h</text>
+    <g font-size="32" text-anchor="middle">
+      <rect x="40" y="90" width="700" height="100" rx="10" class="fill-soft stroke-line" stroke-width="3"/><text x="390" y="150" class="txt">HPAOffset[51:12]</text>
+      <rect x="740" y="90" width="300" height="100" rx="10" class="tl" stroke-width="5"/><text x="890" y="150" class="txt" font-weight="700">[11:9] ✂</text>
+      <rect x="1040" y="90" width="520" height="100" rx="10" class="fill-soft stroke-line" stroke-width="3"/><text x="1300" y="150" class="txt">[8:0] chunk offset</text>
+      <rect x="340" y="320" width="700" height="100" rx="10" class="phy" stroke-width="3"/><text x="690" y="380" class="txt">DPAOffset[48:9]</text>
+      <rect x="1040" y="320" width="520" height="100" rx="10" class="phy" stroke-width="3"/><text x="1300" y="380" class="txt">[8:0]</text>
+    </g>
+    <g class="s-acc" fill="none" stroke-width="5">
+      <path d="M390 190 L690 312" marker-end="url(#s7a)"/><path d="M1300 190 V312" marker-end="url(#s7a)"/>
+    </g>
+    <text x="800" y="475" text-anchor="middle" class="txt" font-size="32">DPAOffset = 800 0004h · + DPABase 4 GB → DPA = 1 0800 0004h</text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">裝置只會收到屬於自己的 Chunk。如果直接把 HPA 偏移當成 DPA，裝置記憶體裡會到處是空洞。所以裝置 Decoder 做相反的事：在二的冪次路數時，把選目標用的那 IW 個位元拿掉，上面的位元往下移，讓自己的 Chunk 緊密排列。規格的例子是八路、五百一十二位元組：HPA 偏移是十六進位 四、零、零、零、零、四、零、四，拿掉第九到第十一位元，得到 八、零、零、零、零、零、四；再加上這個 Decoder 的 DPABase 四 GB，就是最後的 DPA。三、六、十二路則是把上半部除以三，低位元一樣保留。</p>
+    <p class="en">A device only receives its own chunks. If it used the HPA offset as the DPA, its memory would be full of holes. So the device decoder does the opposite: for power-of-two ways, it removes the IW bits used for target selection and shifts the higher bits down, packing its chunks tightly. The spec's example is eight-way at five hundred twelve bytes. The HPA offset is hex four zero zero zero zero four zero four. Removing bits nine to eleven gives eight zero zero zero zero zero four. Adding this decoder's DPABase of four gigabytes gives the final DPA. For three, six and twelve ways, the upper part is divided by three instead, and the low bits are kept the same.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
-  <div class="card warn"><p class="zh">哪個 decoder 類型確定裝置本地位址？</p><p class="en">Which decoder type resolves the local device address?</p></div>
-  <p class="zh">HPA 屬於主機實體位址空間，DPA 屬於裝置。兩者由已配置的 decoder 路徑關聯，且同一 region 可能包含多個裝置。</p><p class="en">HPA is in the host physical address space and DPA is local to the device. Configured decoders connect them, and one region can span several devices.</p>
-  <aside class="notes"><p class="zh">哪個 decoder 類型確定裝置本地位址？HPA 屬於主機實體位址空間，DPA 屬於裝置。兩者由已配置的 decoder 路徑關聯，且同一 region 可能包含多個裝置。這一題的答案是Endpoint decoder。</p><p class="en">Which decoder type resolves the local device address? HPA is in the host physical address space and DPA is local to the device. Configured decoders connect them, and one region can span several devices. The answer is Endpoint decoder.</p></aside>
+  <h2><span class="zh">DPABase 與 DPA Skip</span><span class="en">DPABase and DPA Skip</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 420">
+    <text x="40" y="50" class="txt" font-size="32" font-weight="700">Device DPA space</text>
+    <g font-size="30" text-anchor="middle">
+      <rect x="40" y="90" width="300" height="110" rx="10" class="fill-soft stroke-line" stroke-width="3" stroke-dasharray="12 8"/><text x="190" y="140" class="txt">DPA Skip</text><text x="190" y="180" class="txt-muted" font-size="24">unmapped</text>
+      <rect x="340" y="90" width="560" height="110" rx="10" class="tl" stroke-width="3"/><text x="620" y="140" class="txt">Decoder 0</text><text x="620" y="180" class="txt-muted" font-size="24">Size₀ ÷ ways₀</text>
+      <rect x="900" y="90" width="420" height="110" rx="10" class="phy" stroke-width="3"/><text x="1110" y="140" class="txt">Decoder 1</text><text x="1110" y="180" class="txt-muted" font-size="24">at DPABase₁ (incl. Skip₁)</text>
+      <rect x="1320" y="90" width="240" height="110" rx="10" class="fill-soft stroke-line" stroke-width="3"/><text x="1440" y="155" class="txt-muted">…</text>
+    </g>
+    <text x="40" y="270" class="txt" font-size="30">DPABase₀ = DPASkip₀</text>
+    <text x="40" y="320" class="txt" font-size="30">DPABase₁ = DPASkip₁ + DPABase₀ + Size₀ ÷ ways₀</text>
+    <text x="40" y="380" class="txt-muted" font-size="28">example (all skips 0): Decoder 0 = 32 GB, 8-way → Decoder 1 starts at DPA 4 GB</text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">DPABase 不是暫存器，是裝置在 Commit 時自己累加出來的。第零個 Decoder 從它的 DPA Skip 開始；之後每個 Decoder 都接在前一個用掉的 DPA 後面，再加上它自己的 DPA Skip；前一個用掉的量是它的 Size 除以路數。前面的例子裡，DPA Skip 都是零，Decoder 零是三十二 GB、八路，所以每個裝置只用掉四 GB，Decoder 一就從 DPA 四 GB 開始。DPA Skip 讓軟體刻意空出一段 DPA 不映射。在裝置上，它和 Host Bridge 的 Target List 佔用同一組暫存器位置。</p>
+    <p class="en">DPABase is not a register; the device accumulates it during commit. Decoder zero starts at its DPA Skip. Each later decoder continues after the DPA used by the previous one, plus its own DPA Skip; the amount used is the previous Size divided by its ways. In our example, all skips are zero, and decoder zero is thirty-two gigabytes at eight ways, so each device uses only four gigabytes, and decoder one starts at DPA four gigabytes. DPA Skip lets software leave a stretch of DPA unmapped on purpose. On a device it occupies the same register slots that hold the target list on a host bridge.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
-  <p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
-  <ul><li><span class="mono">§9.13</span> <span class="zh">從軟體視角畫出 HDM 路由與位址映射。</span><span class="en">Draw HDM routing and address mapping from the software view.</span></li><li><span class="mono">§8.2.4</span> <span class="zh">查 HDM Decoder 能力與控制暫存器。</span><span class="en">Find HDM decoder capabilities and control registers.</span></li></ul>
-  <p class="zh">接著閱讀第 06 章。</p><p class="en">Continue with Chapter 6.</p>
-  <aside class="notes"><p class="zh">從軟體視角畫出 HDM 路由與位址映射。查 HDM Decoder 能力與控制暫存器。接著閱讀第 06 章。</p><p class="en">Draw HDM routing and address mapping from the software view. Find HDM decoder capabilities and control registers. Continue with Chapter 6.</p></aside>
+  <h2><span class="zh">多層交錯：相鄰但不同的位元</span><span class="en">Multi-level: different, adjacent bits</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 460">
+    <g font-size="40" text-anchor="middle" class="t-mono">
+      <text x="300" y="70" class="txt-muted" font-size="30">13+</text>
+      <text x="560" y="70" class="txt-muted" font-size="30">12</text>
+      <text x="760" y="70" class="txt-muted" font-size="30">11</text>
+      <text x="960" y="70" class="txt-muted" font-size="30">10</text>
+      <text x="1250" y="70" class="txt-muted" font-size="30">9 … 0</text>
+      <rect x="120" y="90" width="360" height="100" class="fill-soft stroke-line" stroke-width="3"/>
+      <rect x="480" y="90" width="160" height="100" class="tl" stroke-width="5"/><text x="560" y="155" class="txt">HB</text>
+      <rect x="640" y="90" width="400" height="100" class="sw" stroke-width="5"/><text x="840" y="155" class="txt">Switch</text>
+      <rect x="1040" y="90" width="420" height="100" class="fill-soft stroke-line" stroke-width="3"/><text x="1250" y="155" class="txt-muted" font-size="30">offset in 1 KB</text>
+    </g>
+    <g font-size="30">
+      <text x="120" y="270" class="txt"><tspan font-weight="700">Host Bridge</tspan> · IW = 1, IG = 4 (4 KB) → HPA[12]</text>
+      <text x="120" y="325" class="txt"><tspan font-weight="700">Switch USP</tspan> · IW = 2, IG = 2 (1 KB) → HPA[11:10]</text>
+      <text x="120" y="380" class="txt"><tspan font-weight="700">Device</tspan> · IW = 3, IG = 2 → sees 8-way on HPA[12:10]</text>
+    <text x="120" y="440" class="txt-muted" font-size="28">rule (§9.13.1): different, consecutive bits · at most 8 devices per interleave set</text>
+    </g>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">Host Bridge 和 Switch 可以同時交錯，條件是各層用不同、但相鄰的 HPA 位元，而且一個 Interleave Set 不超過八個裝置。在 Figure 9-17 裡，Host Bridge 以四 KB 粒度用第十二位元把區域分成兩半；每個 Switch 再以一 KB 粒度用第十一和第十位元分成四份。從裝置的角度看，整個區域就是用第十到第十二位元做的八路、一 KB 交錯。所以 Host Bridge 的 Decoder 設 IW 一、IG 四；Switch 設 IW 二、IG 二；八個裝置都設 IW 三、IG 二。</p>
+    <p class="en">The host bridge and switches can interleave at the same time, as long as each level uses different but adjacent HPA bits, and no interleave set has more than eight devices. In Figure 9-17, the host bridge splits the region in two at four kilobytes using bit twelve. Each switch splits its half into four at one kilobyte using bits ten and eleven. From the devices' point of view, the whole region is eight-way at one kilobyte on bits ten to twelve. So the host bridge decoder uses IW one and IG four, the switches use IW two and IG two, and all eight devices use IW three and IG two.</p>
+  </aside>
 </section>
+
+<section class="slide">
+  <h2><span class="zh">核對預測：16 TB + 3400h</span><span class="en">Check the prediction: 16 TB + 3400h</span></h2>
+  <div class="cols">
+    <div>
+      <p class="mono">3400h = 0011 0100 0000 0000b</p>
+      <p class="small"><span class="zh">HB：HPA[12] = 1 → Target List[1]</span><span class="en">HB: HPA[12] = 1 → Target List[1]</span></p>
+      <p class="small"><span class="zh">Switch：HPA[11:10] = 01b → Target List[1]</span><span class="en">Switch: HPA[11:10] = 01b → Target List[1]</span></p>
+      <p class="small"><span class="zh">裝置位置 HPA[12:10] = 101b = <b>5</b></span><span class="en">device position HPA[12:10] = 101b = <b>5</b></span></p>
+    </div>
+    <div class="card ok">
+      <h3><span class="zh">DPA 偏移 = 400h</span><span class="en">DPA offset = 400h</span></h3>
+      <p class="small"><span class="zh">拿掉 bits 12:10 → HPAOffset[13] 移到 DPAOffset[10]</span><span class="en">remove bits 12:10 → HPAOffset[13] moves to DPAOffset[10]</span></p>
+      <p class="small"><span class="zh">裝置 5 的 Chunk：5 KB、13 KB、21 KB…</span><span class="en">device 5's chunks: 5 KB, 13 KB, 21 KB…</span></p>
+      <p class="small"><span class="zh">13 KB 是第 2 個 → DPA 從 1 KB 起</span><span class="en">13 KB is the 2nd → DPA starts at 1 KB</span></p>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">回到開頭的預測。十六進位三四零零寫成二進位是零零一一、零一零零、零零零零、零零零零。Host Bridge 看第十二位元，是一，所以是一號 Way，送往 Target List 第一格寫的 Root Port。Switch 看第十一和第十位元，是零一，同樣是一號 Way，送往 Target List 第一格的 Downstream Port。整體來說裝置位置是第十到第十二位元，一零一，也就是五號裝置。裝置拿掉這三個位元，偏移第十三位元的一移到 DPA 偏移的第十位元，所以 DPA 偏移是十六進位四百，也就是一 KB。驗算：五號裝置拿到的 Chunk 從五 KB、十三 KB 開始，十三 KB 正好是它的第二個 Chunk。</p>
+    <p class="en">Back to the opening prediction. Hex three four zero zero in binary is zero zero one one, zero one zero zero, then eight zeros. The host bridge looks at bit twelve, which is one, so it picks way one: the root port in target list entry one. The switch looks at bits eleven and ten, zero one, so it also picks way one: the downstream port in its target list entry one. Overall, the device position is bits twelve to ten, one zero one, which is device five. The device removes those three bits, so offset bit thirteen moves down to DPA offset bit ten, and the DPA offset is hex four hundred, one kilobyte. Check: device five's chunks start at five, thirteen, twenty-one kilobytes, and thirteen is its second chunk.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">設定與 Commit</span><span class="en">Programming and commit</span></h2>
+  <div class="cols">
+    <div class="card tl">
+      <h3><span class="zh">流程</span><span class="en">Flow</span></h3>
+      <ul class="small">
+        <li><span class="zh">寫 Base、Size、IG、IW、Target List／DPA Skip（及 Target Range Type、BI）</span><span class="en">write Base, Size, IG, IW, target list / DPA Skip (and Target Range Type, BI)</span></li>
+        <li><span class="zh">設 Commit → 10 ms 內 Committed 或 Error Not Committed</span><span class="en">set Commit → Committed or Error Not Committed within 10 ms</span></li>
+        <li><span class="zh">沒命中：寫入丟掉；讀取回 MemData-NXM，或全 1／Poison</span><span class="en">no match: writes dropped; reads get MemData-NXM, or all 1s / poison</span></li>
+      </ul>
+    </div>
+    <div class="card warn">
+      <h3>Lock On Commit</h3>
+      <ul class="small">
+        <li><span class="zh">依序 Commit；m+1 的 Base ≥ m 的 Base + Size</span><span class="en">commit in order; m+1's Base ≥ m's Base + Size</span></li>
+        <li><span class="zh">不可繞回；3／6／12 路時 Size 為 3 的倍數</span><span class="en">no wrap; Size a multiple of 3 for 3/6/12-way</span></li>
+        <li><span class="zh">HB／USP Target 互不相同；之後 RWL 欄位唯讀</span><span class="en">HB / USP targets distinct; RWL fields then read-only</span></li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">設定 Decoder 時，軟體先寫好 Base、Size、IG、IW，以及 Target List 或裝置的 DPA Skip，適用時還有 Target Range Type 和 BI，再把 Commit 設成一。Decoder 必須在十毫秒內設定 Committed，或是 Error Not Committed。如果同時設了 Lock On Commit，硬體會先檢查：必須依序 Commit，後一個的 Base 不能低於前一個的結尾；位址不可繞回；三、六、十二路時 Size 要是三的倍數；Host Bridge 和 Switch 的 Target 不能重複。通過後欄位就鎖住。沒有任何 Decoder 命中時，寫入會被丟掉；讀取時，支援的元件回 MemData-NXM，其他元件依設定回全一或 Poison。</p>
+    <p class="en">To program a decoder, software writes Base, Size, IG, IW, and the target list or, on a device, DPA Skip, plus Target Range Type and BI where applicable, then sets Commit to one. Within ten milliseconds the decoder must set either Committed or Error Not Committed. If Lock On Commit is also set, hardware checks first: decoders are committed in order and each Base is no lower than the end of the previous one, the range can't wrap, Size is a multiple of three for three, six and twelve ways, and host bridge and switch targets are distinct. After that the fields are locked. When no decoder matches, writes are dropped; reads get MemData-NXM from a component that supports it, otherwise all ones or poison.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">常見誤解</span><span class="en">Common misconceptions</span></h2>
+  <ul class="zh">
+    <li>❌ IG = 2 是 2 KB → ✅ 編碼值，2h 是 1 KB</li>
+    <li>❌ IW = 3 是 3-way → ✅ 3h 是 8-way，8h 才是 3-way</li>
+    <li>❌ DPA = HPA − Base → ✅ 交錯時要拿掉選擇位元</li>
+    <li>❌ Root Port 選路 → ✅ Host Bridge／USP 的 Decoder 選</li>
+    <li>❌ 各層隨便選位元 → ✅ 不同而且相鄰</li>
+    <li>❌ CFMWS 就是 HB Decoder → ✅ 它是韌體的 ACPI 描述</li>
+  </ul>
+  <ul class="en">
+    <li>❌ IG = 2 means 2 KB → ✅ encoded: 2h is 1 KB</li>
+    <li>❌ IW = 3 means 3-way → ✅ 3h is 8-way; 8h is 3-way</li>
+    <li>❌ DPA = HPA − Base → ✅ remove the select bits too</li>
+    <li>❌ The root port chooses → ✅ the HB / USP decoder does</li>
+    <li>❌ Levels pick any bits → ✅ different and adjacent</li>
+    <li>❌ CFMWS is the HB decoder → ✅ it's firmware's ACPI description</li>
+  </ul>
+  <aside class="notes">
+    <p class="zh">整理常見誤解。第一，IG 和 IW 都是編碼值：IG 等於二是一 KB；IW 等於三是八路，八才是三路。第二，交錯時 DPA 不是 HPA 減 Base，還要拿掉選擇目標的位元。第三，選路的是 Host Bridge 和 Upstream Switch Port 的 Decoder，不是 Root Port。第四，多層交錯時各層必須用不同而且相鄰的位元。第五，CFMWS 是韌體透過 ACPI 給作業系統的描述，不是 HDM Decoder 暫存器。</p>
+    <p class="en">Let's list the common misconceptions. First, IG and IW are encoded: an IG of two is one kilobyte, an IW of three is eight ways, and eight is three ways. Second, with interleaving the DPA is not HPA minus Base; the target-select bits must be removed too. Third, the host bridge and upstream switch port decoders choose the route, not the root port. Fourth, in multi-level interleaving each level must use different and adjacent bits. Fifth, CFMWS is a description from firmware to the OS through ACPI, not an HDM decoder register.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">回到規格：該讀哪裡</span><span class="en">Back to the spec: what to read</span></h2>
+  <table>
+    <tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">重點</span><span class="en">Focus</span></th></tr>
+    <tr><td>§9.13.1</td><td><span class="zh">Interleave Set、IW／IG、Figure 9-16～9-18</span><span class="en">Interleave sets, IW / IG, Figures 9-16 to 9-18</span></td></tr>
+    <tr><td>§8.2.4.20.7</td><td><span class="zh">Decoder Control：IG、IW 編碼、Commit 位元</span><span class="en">Decoder Control: IG, IW encodings, commit bits</span></td></tr>
+    <tr><td>§8.2.4.20.12–.13</td><td><span class="zh">Commit 檢查與兩個解碼實作說明</span><span class="en">Commit checks and the two decode notes</span></td></tr>
+    <tr><td>§9.18.1.3</td><td><span class="zh">CFMWS（Table 9-22，略讀）</span><span class="en">CFMWS (Table 9-22, skim)</span></td></tr>
+  </table>
+  <p class="small muted" style="margin-top:24px"><span class="zh">下一章：Link Layer 與 Flit →</span><span class="en">Next: the link layer and flits →</span></p>
+  <aside class="notes">
+    <p class="zh">現在可以回到規格了。先讀九點一三點一節的 Memory Interleaving，看懂 Interleave Set 的五個參數，以及 Figure 9-16 到 9-18 的一到三層例子。接著讀八點二點四點二零點七節的 Decoder Control 暫存器，記住 IG、IW 的編碼。然後讀八點二點四點二零點一二和點一三節的 Commit 檢查，以及兩個實作說明，裡面有完整的計算例子。CFMWS 在九點一八點一點三節，先略讀。下一章，我們要往下看 CXL 的 Link Layer 和 Flit。</p>
+    <p class="en">Now you're ready for the spec. Start with Memory Interleaving in section 9.13.1: the five parameters of an interleave set, and the one- to three-level examples in Figures 9-16 to 9-18. Then read the Decoder Control register in section 8.2.4.20.7 and remember the IG and IW encodings. Next, read the commit checks in sections 8.2.4.20.12 and 13, along with the two implementation notes, which contain complete worked examples. Skim CFMWS in section 9.18.1.3. Next chapter, we'll go down to the CXL link layer and flits.</p>
+  </aside>
+</section>
+
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/slides.js"></script>

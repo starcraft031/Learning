@@ -3,112 +3,574 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Physical Layer 與 LTSSM</title>
+<title>05 Physical Layer 與 LTSSM</title>
 <link rel="stylesheet" href="../assets/site.css">
 </head>
 <body data-root="../" data-page="chapter" data-ch="05">
-
 <div class="layout">
 <aside class="sidebar"></aside>
 <main class="content">
+
 <header class="ch-head">
-  <div class="kicker">PCIe · CHAPTER 05</div>
+  <span class="kicker">CHAPTER 05</span>
   <h1><span class="zh">Physical Layer 與 LTSSM</span><span class="en">Physical Layer &amp; LTSSM</span></h1>
-  <div class="ch-meta"><span class="pill">Base 6.4</span><span class="pill spec">Ch 4</span></div>
+  <div class="ch-meta">
+    <span class="pill spec">PCIe Base 6.4 · §4.2, §7.5.3.8</span>
+    <span class="pill">⏱ 60 min</span>
+    <span class="pill"><span class="zh">先備：第 4 章（DL 狀態機、Flit）</span><span class="en">Prereq: Chapter 4 (DL state machine, flits)</span></span>
+  </div>
 </header>
+
 <div class="box goals">
-  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
-  <ul>
-    <li><span class="zh">解釋「Lane 提供雙向實體通道」與「從 Detect 走到 L0」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
-    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
-    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  <div class="box-title">🎯 <span class="zh">學完本章，你能夠…</span><span class="en">After this chapter you can…</span></div>
+  <ul class="zh">
+    <li>區分 Lane、Link、寬度（x1–x16）與速率（GT/s），並算出某個寬度與速率下<b>單一方向</b>的編碼後頻寬。</li>
+    <li>說出三種線路編碼（8b/10b、128b/130b、PAM4 上的 1b/1b）分別用在哪些速率，以及 128b/130b 的 Sync Header 10b／01b 代表什麼。</li>
+    <li>依序走過 <span class="g">LTSSM</span> 的 Detect → Polling → Configuration → L0，並說出每一步靠哪種 <span class="g">Ordered Set</span>、在等什麼條件。</li>
+    <li>解釋為什麼 Link 一定先在 2.5 GT/s 進入 L0，再經 Recovery 升速，以及 <span class="g">Equalization</span> 四個 Phase 各由誰調整誰。</li>
+    <li>讀懂 Link Status 暫存器的 Current Link Speed 與 Negotiated Link Width，並據此判斷「寬度變窄」或「速率變慢」該往哪裡查。</li>
+  </ul>
+  <ul class="en">
+    <li>Tell apart lane, link, width (x1–x16) and rate (GT/s), and compute the post-encoding bandwidth in <b>one direction</b> for a given width and rate.</li>
+    <li>Say which rates use each line code (8b/10b, 128b/130b, 1b/1b over PAM4), and what the 128b/130b sync headers 10b and 01b mean.</li>
+    <li>Walk the <span class="g">LTSSM</span> through Detect → Polling → Configuration → L0, naming the <span class="g">Ordered Set</span> and the exit condition at each step.</li>
+    <li>Explain why a link always reaches L0 at 2.5 GT/s first and then speeds up through Recovery, and who tunes whom in each of the four <span class="g">Equalization</span> phases.</li>
+    <li>Read Current Link Speed and Negotiated Link Width in the Link Status register, and use them to decide where to look when a link is too narrow or too slow.</li>
   </ul>
 </div>
-<div class="box tldr"><p class="zh">Lane/Link、8b/10b → 128b/130b → PAM4+FEC、Ordered Sets、LTSSM 狀態機與等化（Equalization）。</p><p class="en">Lanes, 8b/10b → 128b/130b → PAM4+FEC, ordered sets, the LTSSM and equalization.</p></div>
+
+<div class="box tldr">
+  <div class="box-title">💡 <span class="zh">一句話總結</span><span class="en">In one sentence</span></div>
+  <p class="zh">Physical Layer 把位元編碼後送上每條 Lane；LTSSM 先偵測對端、用 TS1/TS2 對齊並協商出 Link 寬度，在 2.5 GT/s 進入 L0，再由 Downstream Port 帶著 Link 經 Recovery 與 Equalization 一級一級升到雙方共同支援的最高速率。</p>
+  <p class="en">The Physical Layer encodes bits onto each lane; the LTSSM detects the partner, aligns and negotiates the link width with TS1/TS2, enters L0 at 2.5 GT/s, and then the Downstream Port steps the link up through Recovery and equalization to the highest rate both sides support.</p>
+</div>
+
 <div class="box predict">
-  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
-  <p class="zh">一張支援 x16 的裝置最後只跑 x8。要先查 BAR 或 Link 訓練結果？</p><p class="en">An x16-capable device comes up at x8. Should you inspect the BAR or the link training result first?</p>
+  <div class="box-title">🤔 <span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">一張 x16、最高 32.0 GT/s 的加速卡插進主機板，開機後 lspci 顯示 <span class="mono">LnkSta: Speed 16GT/s, Width x8</span>。寬度和速率這兩個數字，分別是在 LTSSM 的哪個階段決定的？各自最可能的原因是什麼？這時候該先查 BAR 設定，還是 Link 訓練結果？寫下答案，再到第 7 節的模擬器選「開頭的預測情境」驗證。</p>
+  <p class="en">An x16 accelerator that supports up to 32.0 GT/s is plugged in. After boot, lspci shows <span class="mono">LnkSta: Speed 16GT/s, Width x8</span>. In which LTSSM phase is each number decided, and what is the most likely cause of each? Should you look at BAR settings or at the link training result first? Write down your answer, then pick "the opening prediction" in the simulator in section 7.</p>
 </div>
-<h2 id="concept-1"><span class="zh">1. Lane 提供雙向實體通道</span><span class="en">1. A lane provides two physical directions</span></h2>
-<p class="zh">每條 Lane 有各自的發送與接收差動對。Link 寬度代表使用的 Lane 數，速率代表每條 Lane 的速率。需要頻寬時先指定方向。</p><p class="en">Each lane has separate differential transmit and receive pairs. Width is the number of active lanes and speed gives the rate per lane. Specify direction before quoting bandwidth.</p>
-<h2 id="concept-2"><span class="zh">2. 從 Detect 走到 L0</span><span class="en">2. Follow Detect through L0</span></h2>
-<p class="zh">簡化來看，Detect 找出對端，Polling 交換訓練序列，Configuration 建立 Lane 等參數，L0 才開始正常傳輸。遇到重複進入 Recovery，要用記錄找出回退條件。</p><p class="en">In a simplified trace, Detect finds the partner, Polling exchanges training sequences, and Configuration establishes lane parameters. Normal traffic starts in L0. If Recovery keeps recurring, look for the condition that caused the fallback.</p>
-<h2 id="concept-3"><span class="zh">3. 等化改善接收品質</span><span class="en">3. Equalization improves receiver margin</span></h2>
-<p class="zh">高速通道的損耗會讓接收波形變差。等化會調整傳送端及接收端條件。觀察訓練是否能在要求的速率完成，並確認是否回落到較低速率。</p><p class="en">Loss in a high-speed channel distorts the received signal. Equalization adjusts transmit and receive behavior. Check whether training finishes at the requested rate and whether the link falls back to a lower rate.</p>
-<h2 id="concept-4"><span class="zh">4. 編碼隨世代演進</span><span class="en">4. Coding changes across generations</span></h2>
-<p class="zh">較早速率使用 8b/10b，後續一段速率採 128b/130b。64 GT/s 引入 PAM4、Flit、CRC 與 FEC。先找出實際運作模式，再比較線速及可用頻寬。</p><p class="en">The earliest rates use 8b/10b, later rates use 128b/130b, and 64 GT/s introduces PAM4 along with flits, CRC, and FEC. Identify the active mode before deriving usable bandwidth from line rate.</p>
-<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
-<div class="widget lesson-trace" data-lesson-trace>
-  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
-  <div class="w-body">
-    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
-    <div class="w-controls">
-      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
-      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
-      <span class="hint" data-trace-progress aria-live="polite"></span>
-    </div>
-    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">Lane 提供雙向實體通道</span><span class="en">A lane provides two physical directions</span></span></h3><p class="zh">每條 Lane 有各自的發送與接收差動對。Link 寬度代表使用的 Lane 數，速率代表每條 Lane 的速率。需要頻寬時先指定方向。</p><p class="en">Each lane has separate differential transmit and receive pairs. Width is the number of active lanes and speed gives the rate per lane. Specify direction before quoting bandwidth.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">從 Detect 走到 L0</span><span class="en">Follow Detect through L0</span></span></h3><p class="zh">簡化來看，Detect 找出對端，Polling 交換訓練序列，Configuration 建立 Lane 等參數，L0 才開始正常傳輸。遇到重複進入 Recovery，要用記錄找出回退條件。</p><p class="en">In a simplified trace, Detect finds the partner, Polling exchanges training sequences, and Configuration establishes lane parameters. Normal traffic starts in L0. If Recovery keeps recurring, look for the condition that caused the fallback.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">等化改善接收品質</span><span class="en">Equalization improves receiver margin</span></span></h3><p class="zh">高速通道的損耗會讓接收波形變差。等化會調整傳送端及接收端條件。觀察訓練是否能在要求的速率完成，並確認是否回落到較低速率。</p><p class="en">Loss in a high-speed channel distorts the received signal. Equalization adjusts transmit and receive behavior. Check whether training finishes at the requested rate and whether the link falls back to a lower rate.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">編碼隨世代演進</span><span class="en">Coding changes across generations</span></span></h3><p class="zh">較早速率使用 8b/10b，後續一段速率採 128b/130b。64 GT/s 引入 PAM4、Flit、CRC 與 FEC。先找出實際運作模式，再比較線速及可用頻寬。</p><p class="en">The earliest rates use 8b/10b, later rates use 128b/130b, and 64 GT/s introduces PAM4 along with flits, CRC, and FEC. Identify the active mode before deriving usable bandwidth from line rate.</p></div>
-    <div data-trace-step class="lesson-step" hidden><p class="zh">先比較兩端的 Link 能力、實際協商寬度及速率，再沿著 LTSSM 觀察 Detect、Polling、Configuration 到 L0 的過程。插槽接線與訊號品質也可能限制寬度。</p><p class="en">First compare each end&#x27;s capabilities with the negotiated width and speed. Trace the LTSSM through Detect, Polling, Configuration, and L0. Slot wiring and signal quality can also limit width.</p></div>
-  </div>
-</div>
-<div class="box ok">
-  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
-  <p class="zh">先比較兩端的 Link 能力、實際協商寬度及速率，再沿著 LTSSM 觀察 Detect、Polling、Configuration 到 L0 的過程。插槽接線與訊號品質也可能限制寬度。</p><p class="en">First compare each end&#x27;s capabilities with the negotiated width and speed. Trace the LTSSM through Detect, Polling, Configuration, and L0. Slot wiring and signal quality can also limit width.</p>
-</div>
-<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
-<div class="box warn"><p class="zh">Link 的最大能力、當下速率和實際協商寬度是不同資訊，排錯時應分欄記錄。</p><p class="en">Maximum capability, current speed, and negotiated width are separate observations. Record each when troubleshooting.</p></div>
-<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
-<p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
-<div class="table-wrap"><table class="specmap">
-  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
+
+<h2 id="lanes"><span class="zh">1. Lane、Link、寬度與方向</span><span class="en">1. Lanes, links, width and direction</span></h2>
+<p class="zh">一條 <b>Lane</b> 是兩對差動訊號線：一對負責傳送（TX）、一對負責接收（RX），所以每條 Lane 天生就是全雙工的。把 N 條 Lane 綁在一起就是一條 x<i>N</i> 的 <b>Link</b>；6.4 的 Negotiated Link Width 定義了 x1、x2、x4、x8、x16 五種寬度。<b>速率</b>以 GT/s（每秒十億次傳輸）表示，指的是<b>每條 Lane、每個方向</b>的線路速率。</p>
+<p class="en">A <b>lane</b> is two differential pairs: one transmits (TX), one receives (RX), so every lane is full duplex by construction. Bundle N lanes and you have an x<i>N</i> <b>link</b>; in 6.4, Negotiated Link Width defines x1, x2, x4, x8 and x16. The <b>rate</b>, in GT/s (billions of transfers per second), is the line rate of <b>each lane in each direction</b>.</p>
+<figure>
+<div class="fig"><svg viewBox="0 0 760 250" role="img" aria-label="x4 link with TX and RX pairs">
+  <defs>
+    <marker id="f1a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="c-tl"/></marker>
+    <marker id="f1b" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="c-phy"/></marker>
+  </defs>
+  <rect x="10" y="20" width="150" height="210" rx="12" class="acc" stroke-width="2"/>
+  <text x="85" y="50" text-anchor="middle" class="txt" font-size="15" font-weight="700">Downstream Port</text>
+  <text x="85" y="70" text-anchor="middle" class="txt-muted" font-size="12">Root Port / Switch</text>
+  <rect x="600" y="20" width="150" height="210" rx="12" class="sw" stroke-width="2"/>
+  <text x="675" y="50" text-anchor="middle" class="txt" font-size="15" font-weight="700">Upstream Port</text>
+  <text x="675" y="70" text-anchor="middle" class="txt-muted" font-size="12">Endpoint</text>
+  <g font-size="12" class="t-mono">
+    <g><line x1="160" y1="92" x2="596" y2="92" class="s-tl" stroke-width="2.5" marker-end="url(#f1a)"/><line x1="600" y1="106" x2="164" y2="106" class="s-phy" stroke-width="2.5" marker-end="url(#f1b)"/><text x="380" y="88" text-anchor="middle" class="txt-muted">Lane 0</text></g>
+    <g><line x1="160" y1="132" x2="596" y2="132" class="s-tl" stroke-width="2.5" marker-end="url(#f1a)"/><line x1="600" y1="146" x2="164" y2="146" class="s-phy" stroke-width="2.5" marker-end="url(#f1b)"/><text x="380" y="128" text-anchor="middle" class="txt-muted">Lane 1</text></g>
+    <g><line x1="160" y1="172" x2="596" y2="172" class="s-tl" stroke-width="2.5" marker-end="url(#f1a)"/><line x1="600" y1="186" x2="164" y2="186" class="s-phy" stroke-width="2.5" marker-end="url(#f1b)"/><text x="380" y="168" text-anchor="middle" class="txt-muted">Lane 2</text></g>
+    <g><line x1="160" y1="212" x2="596" y2="212" class="s-tl" stroke-width="2.5" marker-end="url(#f1a)"/><line x1="600" y1="226" x2="164" y2="226" class="s-phy" stroke-width="2.5" marker-end="url(#f1b)"/><text x="380" y="208" text-anchor="middle" class="txt-muted">Lane 3</text></g>
+  </g>
+  <text x="380" y="245" text-anchor="middle" class="txt" font-size="13">x4 Link · 4 TX pairs + 4 RX pairs</text>
+</svg></div>
+<figcaption><span class="zh">圖 5-1　一條 x4 Link。每條 Lane 有自己的 TX 對與 RX 對，兩個方向同時運作、互不共用頻寬。</span><span class="en">Figure 5-1 An x4 link. Each lane has its own TX pair and RX pair; the two directions run at the same time and do not share bandwidth.</span></figcaption>
+</figure>
+<p class="zh">所以談頻寬時一定要先講「單一方向」。x16、32.0 GT/s 的 Link 每個方向大約 63 GB/s；有些行銷資料把兩個方向的原始線速相加說成 128 GB/s，兩種說法都對，但不能混著比。Link 兩端也有固定的角色：靠近 Root Complex 的是 <b>Downstream Port</b>（Root Port 或 Switch 的下行埠），靠近裝置的是 <b>Upstream Port</b>。這個角色在訓練和等化時很重要，因為很多決定是由 Downstream Port 發起的。</p>
+<p class="en">So always say "per direction" when you quote bandwidth. An x16 link at 32.0 GT/s carries about 63 GB/s in each direction; some marketing adds the raw rate of both directions and says 128 GB/s. Both are true, but never compare one against the other. The two ends also have fixed roles: the end nearer the Root Complex is the <b>Downstream Port</b> (a Root Port or a switch downstream port) and the device end is the <b>Upstream Port</b>. The roles matter during training and equalization, because many decisions are initiated by the Downstream Port.</p>
+
+<h2 id="encoding"><span class="zh">2. 三代線路編碼</span><span class="en">2. Three generations of line coding</span></h2>
+<p class="zh">位元不能「原封不動」送上線路：接收端要從資料轉換中還原時脈，還得知道哪裡是封包、哪裡是控制序列。所以 Physical Layer 會先編碼再傳送，而編碼方式隨速率改變：</p>
+<p class="en">Bits cannot go onto the wire as they are: the receiver recovers its clock from transitions in the data and must tell packets from control sequences. So the Physical Layer encodes before transmitting, and the code changes with the rate:</p>
+<div class="table-wrap"><table>
+  <thead><tr><th><span class="zh">速率</span><span class="en">Rate</span></th><th><span class="zh">編碼</span><span class="en">Encoding</span></th><th><span class="zh">訊號</span><span class="en">Signalling</span></th><th><span class="zh">重點</span><span class="en">Key idea</span></th></tr></thead>
   <tbody>
-<tr><th scope="row">第 4 章 / Ch 4</th><td><span class="zh">沿著 LTSSM 與 Ordered Set 章節查訓練過程。</span><span class="en">Follow the LTSSM and ordered-set descriptions.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
-<tr><th scope="row">§1.2</th><td><span class="zh">查速率、調變、編碼與 Lane 的關係。</span><span class="en">Look up data rates, modulation, encoding, and lanes.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
+    <tr><td>2.5 / 5.0 GT/s</td><td>8b/10b (§4.2.1)</td><td>NRZ</td><td><span class="zh">每 8 bit 變成 10 bit 的 Symbol，效率 80%。K 碼負責框線：STP／SDP 與 END／EDB 框住封包，COM 開頭的是 Ordered Set。</span><span class="en">Each 8 bits become a 10-bit symbol: 80% efficiency. K codes do the framing: STP/SDP and END/EDB delimit packets, and ordered sets start with COM.</span></td></tr>
+    <tr><td>8.0 / 16.0 / 32.0 GT/s</td><td>128b/130b (§4.2.2)</td><td>NRZ</td><td><span class="zh">每條 Lane 以 130 bit 的 Block 傳送：2-bit Sync Header + 128-bit Payload。<b>10b</b> = Data Block，<b>01b</b> = Ordered Set Block。額外約 1.5%，靠擾碼（Scrambling）維持轉換密度。</span><span class="en">Each lane sends 130-bit blocks: a 2-bit sync header plus a 128-bit payload. <b>10b</b> = data block, <b>01b</b> = ordered set block. About 1.5% overhead; scrambling keeps enough transitions.</span></td></tr>
+    <tr><td>64.0 GT/s</td><td>1b/1b (§4.2.3.1)</td><td>PAM4</td><td><span class="zh">每個 UI 用四種電壓傳 2 bit，沒有 Sync Header，一律使用 Flit Mode；錯誤率較高，因此每個 Flit 帶 FEC 與 CRC。</span><span class="en">Four voltage levels carry 2 bits per UI. No sync header; Flit Mode is mandatory. Errors are more likely, so each flit carries FEC and CRC.</span></td></tr>
   </tbody>
 </table></div>
-<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
-<div class="quiz">
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">1. 哪個狀態允許正常傳輸？</span><span class="en">1. Which state supports normal traffic?</span></div>
-    <label><input type="radio" value="a"><span class="zh">L0</span><span class="en">L0</span></label>
-    <label><input type="radio" value="b"><span class="zh">Detect</span><span class="en">Detect</span></label>
-    <div class="explain"><span class="zh">答案為「L0」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “L0.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">2. x8 與 x16 首先描述什麼？</span><span class="en">2. What do x8 and x16 describe first?</span></div>
-    <label><input type="radio" value="a"><span class="zh">每條 Lane 的 GT/s</span><span class="en">GT/s on each lane</span></label>
-    <label><input type="radio" value="b"><span class="zh">協商使用的 Lane 數</span><span class="en">The number of lanes in use</span></label>
-    <div class="explain"><span class="zh">答案為「協商使用的 Lane 數」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “The number of lanes in use.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
-  </div>
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？每條 Lane 有各自的發送與接收差動對。Link 寬度代表使用的 Lane 數，速率代表每條 Lane 的速率。需要頻寬時先指定方向。</span><span class="en">3. Which concept explains the following? Each lane has separate differential transmit and receive pairs. Width is the number of active lanes and speed gives the rate per lane. Specify direction before quoting bandwidth.</span></div>
-    <label><input type="radio" value="a"><span class="zh">Lane 提供雙向實體通道</span><span class="en">A lane provides two physical directions</span></label>
-    <label><input type="radio" value="b"><span class="zh">等化改善接收品質</span><span class="en">Equalization improves receiver margin</span></label>
-    <div class="explain"><span class="zh">每條 Lane 有各自的發送與接收差動對。Link 寬度代表使用的 Lane 數，速率代表每條 Lane 的速率。需要頻寬時先指定方向。</span><span class="en">Each lane has separate differential transmit and receive pairs. Width is the number of active lanes and speed gives the rate per lane. Specify direction before quoting bandwidth.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？高速通道的損耗會讓接收波形變差。等化會調整傳送端及接收端條件。觀察訓練是否能在要求的速率完成，並確認是否回落到較低速率。</span><span class="en">4. Which concept explains the following? Loss in a high-speed channel distorts the received signal. Equalization adjusts transmit and receive behavior. Check whether training finishes at the requested rate and whether the link falls back to a lower rate.</span></div>
-    <label><input type="radio" value="a"><span class="zh">從 Detect 走到 L0</span><span class="en">Follow Detect through L0</span></label>
-    <label><input type="radio" value="b"><span class="zh">等化改善接收品質</span><span class="en">Equalization improves receiver margin</span></label>
-    <div class="explain"><span class="zh">高速通道的損耗會讓接收波形變差。等化會調整傳送端及接收端條件。觀察訓練是否能在要求的速率完成，並確認是否回落到較低速率。</span><span class="en">Loss in a high-speed channel distorts the received signal. Equalization adjusts transmit and receive behavior. Check whether training finishes at the requested rate and whether the link falls back to a lower rate.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. PCIe 6.4 §4.2 中，哪一節是 8.0 GT/s 以上的 Link Equalization 程序？</span><span class="en">5. Which PCIe 6.4 §4.2 subsection covers link equalization for 8.0 GT/s and higher rates?</span></div>
-    <label><input type="radio" value="a">§4.2.5</label>
-    <label><input type="radio" value="b">§4.2.4</label>
-    <div class="explain"><span class="zh">答案是 §4.2.4。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §4.2.4. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+<p class="zh">注意兩件事。第一，64.0 GT/s 的 PAM4 每個 UI 傳 2 bit，所以符號率其實是 32 GBaud，和 32.0 GT/s NRZ 相同——這就是「速率翻倍但通道頻率不變」的做法。第二，<span class="g">Flit Mode</span> 不是 64.0 GT/s 專屬：兩端都支援時，在較低速率也能協商使用，那時 Flit 跑在 8b/10b 或 128b/130b 之上（Figure 4-27）。</p>
+<p class="en">Note two things. First, 64.0 GT/s PAM4 carries 2 bits per UI, so the symbol rate is 32 GBaud, the same as 32.0 GT/s NRZ: that is how the rate doubles without doubling the channel frequency. Second, <span class="g">Flit Mode</span> is not limited to 64.0 GT/s. When both ends support it, it can be negotiated at lower rates too, with flits carried over 8b/10b or 128b/130b (Figure 4-27).</p>
+
+<div class="widget" id="bw">
+  <div class="w-head">🧮 <span class="zh">單向頻寬計算器</span><span class="en">One-direction bandwidth calculator</span><span class="hint" id="bw-hint"></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <label><span class="zh">速率</span><span class="en">Rate</span>
+        <select id="bw-rate">
+          <option value="2.5">2.5 GT/s</option><option value="5">5.0 GT/s</option><option value="8">8.0 GT/s</option>
+          <option value="16">16.0 GT/s</option><option value="32" selected>32.0 GT/s</option><option value="64">64.0 GT/s</option>
+        </select></label>
+      <label><span class="zh">寬度</span><span class="en">Width</span>
+        <select id="bw-width"><option>1</option><option>2</option><option>4</option><option>8</option><option selected>16</option></select></label>
+      <label><input type="checkbox" id="bw-flit"> <span class="zh">Flit Mode（扣掉 Flit 中非 TLP 的 20 bytes）</span><span class="en">Flit Mode (remove the 20 non-TLP bytes of each flit)</span></label>
+    </div>
+    <div class="lt-out" id="bw-out" aria-live="polite"></div>
   </div>
 </div>
-<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+
+<h2 id="os"><span class="zh">3. Ordered Set：Physical Layer 自己的語言</span><span class="en">3. Ordered sets: the Physical Layer's own language</span></h2>
+<p class="zh">TLP 和 DLLP 是上層交給 Physical Layer 的資料；<span class="g">Ordered Set</span> 則是 Physical Layer 自己產生、自己消耗的控制序列，從不往上送。在 128b/130b 下，它們就是 Sync Header = 01b 的 Block。訓練 Link 時最重要的是 TS1 和 TS2：</p>
+<p class="en">TLPs and DLLPs are data handed down by the layers above; an <span class="g">Ordered Set</span> is a control sequence that the Physical Layer creates and consumes itself and never passes up. In 128b/130b they are the blocks with sync header 01b. For link training, TS1 and TS2 matter most:</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>Ordered Set</th><th><span class="zh">用途</span><span class="en">Used for</span></th></tr></thead>
+  <tbody>
+    <tr><td><span class="g">TS1</span> / TS2</td><td><span class="zh">Training Sequence。帶 Link Number、Lane Number、支援速率（Data Rate Identifier）、等化資訊與控制位元（Loopback、Disable、Hot Reset…）。TS1 是「提議」，TS2 是「確認、準備進下一步」。</span><span class="en">Training sequences. They carry the link number, lane number, supported rates (Data Rate Identifier), equalization fields and control bits (Loopback, Disable, Hot Reset…). TS1 proposes; TS2 confirms and prepares for the next step.</span></td></tr>
+    <tr><td>SKP</td><td><span class="zh">時脈補償。兩端參考時脈有微小差異，接收端可以加減 SKP 內容來吸收差距。</span><span class="en">Clock compensation. The two reference clocks differ slightly; receivers add or drop SKP content to absorb the difference.</span></td></tr>
+    <tr><td>EIOS / EIEOS</td><td><span class="zh">要進入電氣閒置（Electrical Idle）前送 EIOS；在 5.0 GT/s 以上的速率，離開時另送 EIEOS 幫助對方偵測。</span><span class="en">EIOS announces entry to electrical idle; at 5.0 GT/s and above, EIEOS also helps the partner detect the exit.</span></td></tr>
+    <tr><td>SDS</td><td><span class="zh">128b/130b 與 1b/1b 下「資料串流從這裡開始」的記號，進入 L0 前送出。</span><span class="en">In 128b/130b and 1b/1b, marks the start of a data stream, sent before L0.</span></td></tr>
+    <tr><td>FTS</td><td><span class="zh">從 L0s 快速恢復時讓接收端重新鎖定（Flit Mode 不支援 L0s）。</span><span class="en">Lets the receiver relock on a fast exit from L0s (L0s is not supported in Flit Mode).</span></td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="ltssm"><span class="zh">4. LTSSM 全貌</span><span class="en">4. The LTSSM at a glance</span></h2>
+<p class="zh"><span class="g">LTSSM</span>（Link Training and Status State Machine，§4.2.6）有十一個主要狀態（另有 L0p，是 Flit Mode 下 L0 的一部分）。第一次學只需要抓住主線：<b>Detect → Polling → Configuration → L0</b>，以及 L0 與 <b>Recovery</b> 之間的來回。其他狀態都是從這條主線岔出去的。</p>
+<p class="en">The <span class="g">LTSSM</span> (Link Training and Status State Machine, §4.2.6) has eleven main states (plus L0p, a part of L0 in Flit Mode). On a first pass, hold on to the main line, <b>Detect → Polling → Configuration → L0</b>, plus the round trips between L0 and <b>Recovery</b>. Every other state branches off this line.</p>
+<figure>
+<div class="fig"><svg viewBox="0 0 760 330" role="img" aria-label="LTSSM main states">
+  <defs><marker id="f2a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="c-acc"/></marker></defs>
+  <g font-size="14" text-anchor="middle">
+    <rect x="10" y="40" width="120" height="56" rx="10" class="fill-soft stroke-line" stroke-width="2"/><text x="70" y="74" class="txt" font-weight="700">Detect</text>
+    <rect x="170" y="40" width="120" height="56" rx="10" class="dll" stroke-width="2"/><text x="230" y="74" class="txt" font-weight="700">Polling</text>
+    <rect x="330" y="40" width="140" height="56" rx="10" class="dll" stroke-width="2"/><text x="400" y="74" class="txt" font-weight="700">Configuration</text>
+    <rect x="530" y="40" width="100" height="56" rx="10" class="tl" stroke-width="2.5"/><text x="580" y="74" class="txt" font-weight="700">L0</text>
+    <rect x="510" y="170" width="140" height="56" rx="10" class="phy" stroke-width="2"/><text x="580" y="204" class="txt" font-weight="700">Recovery</text>
+    <rect x="660" y="10" width="90" height="36" rx="8" class="sw" stroke-width="1.5"/><text x="705" y="33" class="txt" font-size="12">L0s</text>
+    <rect x="660" y="54" width="90" height="36" rx="8" class="sw" stroke-width="1.5"/><text x="705" y="77" class="txt" font-size="12">L1</text>
+    <rect x="660" y="98" width="90" height="36" rx="8" class="sw" stroke-width="1.5"/><text x="705" y="121" class="txt" font-size="12">L2</text>
+    <rect x="300" y="270" width="110" height="40" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/><text x="355" y="295" class="txt" font-size="12">Disabled</text>
+    <rect x="420" y="270" width="110" height="40" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/><text x="475" y="295" class="txt" font-size="12">Loopback</text>
+    <rect x="540" y="270" width="110" height="40" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/><text x="595" y="295" class="txt" font-size="12">Hot Reset</text>
+  </g>
+  <g class="s-acc" fill="none" stroke-width="2">
+    <path d="M130 68 H166" marker-end="url(#f2a)"/>
+    <path d="M290 68 H326" marker-end="url(#f2a)"/>
+    <path d="M470 68 H526" marker-end="url(#f2a)"/>
+    <path d="M560 96 V166" marker-end="url(#f2a)"/>
+    <path d="M600 170 V100" marker-end="url(#f2a)"/>
+    <path d="M630 60 L656 30" marker-end="url(#f2a)"/>
+    <path d="M630 70 H656" marker-end="url(#f2a)"/>
+    <path d="M630 84 L656 112" marker-end="url(#f2a)"/>
+    <path d="M520 226 L360 266" marker-end="url(#f2a)"/>
+    <path d="M560 226 L480 266" marker-end="url(#f2a)"/>
+    <path d="M600 226 L598 266" marker-end="url(#f2a)"/>
+    <path d="M510 200 C 420 200 400 140 400 100" marker-end="url(#f2a)"/>
+    <path d="M300 290 C 120 290 70 200 70 100" stroke-dasharray="5 4" marker-end="url(#f2a)"/>
+  </g>
+  <text x="70" y="120" text-anchor="middle" class="txt-muted" font-size="11">Reset / LinkUp=0</text>
+  <text x="430" y="160" class="txt-muted" font-size="11">width change</text>
+  <text x="612" y="140" class="txt-muted" font-size="11">speed change, errors,</text>
+  <text x="612" y="154" class="txt-muted" font-size="11">exit from L1</text>
+</svg></div>
+<figcaption><span class="zh">圖 5-2　LTSSM 主要狀態（簡化自 Figure 4-67）。主線是 Detect → Polling → Configuration → L0；速率變更、錯誤恢復、從 L1 喚醒都會經過 Recovery。</span><span class="en">Figure 5-2 Main LTSSM states (simplified from Figure 4-67). The main line is Detect → Polling → Configuration → L0; speed changes, error recovery and wake from L1 all pass through Recovery.</span></figcaption>
+</figure>
+<div class="table-wrap"><table>
+  <thead><tr><th><span class="zh">狀態</span><span class="en">State</span></th><th><span class="zh">在做什麼（§4.2.6）</span><span class="en">What it does (§4.2.6)</span></th></tr></thead>
+  <tbody>
+    <tr><td>Detect</td><td><span class="zh">偵測對面有沒有接收端終端電阻（Receiver Detection），決定哪些 Lane 有接東西。</span><span class="en">Detects whether a far-end receiver termination is present, which tells which lanes are connected.</span></td></tr>
+    <tr><td>Polling</td><td><span class="zh">送收 TS1/TS2，建立 Bit Lock、Symbol Lock（或 Block Alignment），必要時反轉 Lane 極性。</span><span class="en">Exchanges TS1/TS2 to establish bit lock and symbol lock (or block alignment), and inverts lane polarity if needed.</span></td></tr>
+    <tr><td>Configuration</td><td><span class="zh">協商 Link Number 與 Lane Number（也就是寬度和 Lane 順序），做 Lane 間 De-skew，記下對方支援的速率。</span><span class="en">Negotiates link and lane numbers (that is, width and lane order), de-skews the lanes and records the partner's supported rates.</span></td></tr>
+    <tr><td>L0</td><td><span class="zh">正常運作，TLP 與 DLLP 在這裡傳送。所有省電狀態都從 L0 進入。</span><span class="en">Normal operation: TLPs and DLLPs flow here. All power states are entered from L0.</span></td></tr>
+    <tr><td>Recovery</td><td><span class="zh">在已設定好的 Link 上重新鎖定：變更速率、執行等化、從錯誤或 L1 恢復；也可由此進入 Configuration、Loopback、Disabled、Hot Reset。</span><span class="en">Relocks an already-configured link: changes rate, runs equalization, recovers from errors or L1; it can also lead to Configuration, Loopback, Disabled or Hot Reset.</span></td></tr>
+    <tr><td>L0s / L1 / L2</td><td><span class="zh">省電狀態，第 8 章詳談。L0s 不支援 Flit Mode；Flit Mode 改用 L0p（在 L0 中暫時關掉部分 Lane）。</span><span class="en">Power-saving states, covered in chapter 8. L0s is not supported in Flit Mode, which uses L0p instead (temporarily turning off some lanes while in L0).</span></td></tr>
+    <tr><td>Disabled / Loopback / Hot Reset</td><td><span class="zh">停用 Link、測試迴路、經由 Link 傳遞重設。</span><span class="en">Disabling the link, test loopback, and propagating a reset over the link.</span></td></tr>
+  </tbody>
+</table></div>
+<p class="zh">LTSSM 的 Physical LinkUp 就是上一章 DL 狀態機的輸入：進入 L0 之前 LinkUp 會被設成 1，DL 狀態機才會離開 DL_Inactive。規格中 LTSSM 的逾時值除非另外註明，一律是「−0 秒、+50%」的容許範圍。</p>
+<p class="en">The LTSSM's Physical LinkUp is the input to last chapter's DL state machine: LinkUp is set to 1 on the way into L0, and only then does the DL state machine leave DL_Inactive. Unless stated otherwise, LTSSM timeouts in the spec have a tolerance of minus 0 seconds and plus 50%.</p>
+
+<h2 id="bringup"><span class="zh">5. 第一次上電：從 Detect 到 L0</span><span class="en">5. First power-up: from Detect to L0</span></h2>
+<ol class="zh">
+  <li><b>Detect.Quiet</b>：傳送端保持電氣閒置，速率固定切到 2.5 GT/s，LinkUp = 0。等 12 ms，或任何 Lane 偵測到對方離開電氣閒置，就進 Detect.Active。</li>
+  <li><b>Detect.Active</b>：在每條 Lane 做 Receiver Detection。全部 Lane 都偵測到 → Polling；全部沒有 → 回 Detect.Quiet；只有一部分 → 等 12 ms 再測一次，結果相同就只帶著這些 Lane 進 Polling，其餘 Lane 進入電氣閒置。</li>
+  <li><b>Polling.Active</b>：所有偵測到對方的 Lane 都送 TS1，Link 與 Lane Number 先填 PAD（未定）。至少送滿 1024 個 TS1，而且每條 Lane 都連續收到 8 個合格的 TS1 或 TS2，就進 Polling.Configuration；否則 24 ms 逾時後依條件決定下一步。</li>
+  <li><b>Polling.Configuration</b>：改送 TS2，接收端必要時反轉極性。任一偵測到對方的 Lane 連續收到 8 個 Link／Lane Number 為 PAD 的 TS2，且「收到第一個 TS2 之後」已送出 16 個 TS2，就進 Configuration；48 ms 逾時則回 Detect。</li>
+  <li><b>Configuration</b>：Downstream Port 在 TS1 裡提出 Link Number 與 Lane Number，Upstream Port 回應接受，兩端逐步收斂出 Link 寬度和 Lane 順序（Linkwidth.Start → Linkwidth.Accept → Lanenum.Wait/Accept → Complete → Idle）。這裡也會做 Lane 間 De-skew，並記下對方在 TS 中宣告的速率。</li>
+  <li><b>L0</b>：Configuration.Idle 先把 LinkUp 設為 1，收到足夠的 Idle 資料後進入 L0。此時速率仍是 2.5 GT/s。</li>
+</ol>
+<ol class="en">
+  <li><b>Detect.Quiet</b>: the transmitter stays in electrical idle, the rate is forced to 2.5 GT/s, and LinkUp = 0. After 12 ms, or as soon as any lane sees an exit from electrical idle, go to Detect.Active.</li>
+  <li><b>Detect.Active</b>: run receiver detection on every lane. All lanes detect a receiver → Polling; none do → back to Detect.Quiet; only some do → wait 12 ms and detect again; if exactly the same lanes detect, go to Polling with just those lanes and put the rest in electrical idle.</li>
+  <li><b>Polling.Active</b>: every lane that detected a receiver sends TS1s with link and lane numbers set to PAD (not yet assigned). After at least 1024 TS1s have been sent and every lane has received 8 consecutive qualifying TS1s or TS2s, go to Polling.Configuration; otherwise a 24 ms timeout decides the next state.</li>
+  <li><b>Polling.Configuration</b>: send TS2s; the receiver inverts polarity if needed. Once any detected lane receives 8 consecutive TS2s with PAD link and lane numbers, and 16 TS2s have been sent since the first one arrived, go to Configuration; after a 48 ms timeout, go back to Detect.</li>
+  <li><b>Configuration</b>: the Downstream Port proposes link and lane numbers in its TS1s, the Upstream Port echoes what it accepts, and the two converge on a width and lane order (Linkwidth.Start → Linkwidth.Accept → Lanenum.Wait/Accept → Complete → Idle). Lane-to-lane de-skew happens here, and each side records the rates the other advertised in its TSs.</li>
+  <li><b>L0</b>: Configuration.Idle sets LinkUp to 1, and once it sees enough idle data the link enters L0. The rate is still 2.5 GT/s.</li>
+</ol>
+<div class="box note">
+  <div class="box-title">📏 <span class="zh">寬度只能怎麼變？</span><span class="en">Which widths are allowed?</span></div>
+  <p class="zh">§4.2.5.11.1：一個 x<i>N</i> Port 必須能組成 x<i>N</i> 和 x1 的 Link；介於中間的寬度（例如 x16 Port 跑 x8）、把 Port 拆成多條 Link、Lane 反轉（Lane Reversal）都是<b>選用</b>能力。而且 Lane Number 必須連續編號。所以「x16 卡插在只接了 8 條 Lane 的插槽」能跑 x8，前提是兩端都能以 x8 運作（原生 x8 的 Port 本來就必須支援 x8，x16 Port 則要實作中間寬度）；一條壞在中間的 Lane 則可能讓寬度掉得比你預期的還多。寬度在初次訓練後也可能改變，例如 Flit Mode 的 L0p，所以 Negotiated Link Width 反映的是目前的值。</p>
+  <p class="en">§4.2.5.11.1: an x<i>N</i> port must be able to form an x<i>N</i> link and an x1 link. Widths in between (an x16 port running x8, for example), splitting a port into several links, and lane reversal are all <b>optional</b>. Lane numbers must also be consecutive. So an x16 card in a slot with only 8 lanes wired runs x8 only if both ends can operate at x8 (a native x8 port must support x8 anyway; an x16 port must implement intermediate widths), and one bad lane in the middle can cut the width more than you would expect. Width can also change after initial training, for example with L0p in Flit Mode, so Negotiated Link Width shows the current value.</p>
+</div>
+
+<h2 id="speed"><span class="zh">6. 升速：Recovery 與 Equalization</span><span class="en">6. Speeding up: Recovery and equalization</span></h2>
+<p class="zh">為了向下相容，<b>Link 一定先在 2.5 GT/s 進入 L0</b>（Polling.Speed 這個狀態因此「不可達」，§4.2.7.2.4）。雙方支援的速率早在 TS1/TS2 中交換過了，進入 L0 之後，任一方都可以經由 Recovery 發起變速；實務上多半是 Downstream Port 主導，而 8.0 GT/s 以上的第一次變速還必須做等化。</p>
+<p class="en">For backward compatibility, <b>a link always enters L0 at 2.5 GT/s first</b> (which is why the Polling.Speed state is "unreachable", §4.2.7.2.4). The supported rates were already exchanged in TS1/TS2. Once in L0, either side may start a speed change through Recovery; in practice the Downstream Port drives it, and the first change to 8.0 GT/s or above also requires equalization.</p>
+<figure>
+<div class="fig"><svg viewBox="0 0 760 200" role="img" aria-label="Recovery speed change sequence">
+  <defs><marker id="f3a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="c-acc"/></marker></defs>
+  <g font-size="12.5" text-anchor="middle">
+    <rect x="5" y="70" width="70" height="50" rx="8" class="tl" stroke-width="2"/><text x="40" y="92" class="txt" font-weight="700">L0</text><text x="40" y="110" class="txt-muted" font-size="11">2.5 GT/s</text>
+    <rect x="100" y="70" width="100" height="50" rx="8" class="phy" stroke-width="2"/><text x="150" y="92" class="txt">RcvrLock</text><text x="150" y="110" class="txt-muted" font-size="11">TS1</text>
+    <rect x="225" y="70" width="100" height="50" rx="8" class="phy" stroke-width="2"/><text x="275" y="92" class="txt">RcvrCfg</text><text x="275" y="110" class="txt-muted" font-size="11">TS2 · EQ preset</text>
+    <rect x="350" y="70" width="90" height="50" rx="8" class="phy" stroke-width="2"/><text x="395" y="92" class="txt">Speed</text><text x="395" y="110" class="txt-muted" font-size="11">idle → new rate</text>
+    <rect x="465" y="70" width="100" height="50" rx="8" class="phy" stroke-width="2"/><text x="515" y="92" class="txt">RcvrLock</text><text x="515" y="110" class="txt-muted" font-size="11">at new rate</text>
+    <rect x="465" y="150" width="100" height="44" rx="8" class="sw" stroke-width="2"/><text x="515" y="170" class="txt">Equalization</text><text x="515" y="186" class="txt-muted" font-size="11">Phase 1–3</text>
+    <rect x="590" y="70" width="70" height="50" rx="8" class="phy" stroke-width="2"/><text x="625" y="92" class="txt">RcvrCfg</text><text x="625" y="110" class="txt-muted" font-size="11">→ Idle</text>
+    <rect x="685" y="70" width="70" height="50" rx="8" class="tl" stroke-width="2"/><text x="720" y="92" class="txt" font-weight="700">L0</text><text x="720" y="110" class="txt-muted" font-size="11">8.0 GT/s</text>
+  </g>
+  <g class="s-acc" fill="none" stroke-width="2">
+    <path d="M75 95 H96" marker-end="url(#f3a)"/><path d="M200 95 H221" marker-end="url(#f3a)"/><path d="M325 95 H346" marker-end="url(#f3a)"/>
+    <path d="M440 95 H461" marker-end="url(#f3a)"/><path d="M500 120 V146" marker-end="url(#f3a)"/><path d="M530 150 V124" marker-end="url(#f3a)"/>
+    <path d="M565 95 H586" marker-end="url(#f3a)"/><path d="M660 95 H681" marker-end="url(#f3a)"/>
+  </g>
+  <text x="275" y="40" text-anchor="middle" class="txt-muted" font-size="12">Phase 0: DSP sends presets in EQ TS2 (old rate)</text>
+  <text x="515" y="40" text-anchor="middle" class="txt-muted" font-size="12">Phases 1–3 at the new rate</text>
+</svg></div>
+<figcaption><span class="zh">圖 5-3　一次 2.5 → 8.0 GT/s 的變速（簡化）。Phase 0 在舊速率的 Recovery.RcvrCfg 中傳遞 Preset；換速之後在 Recovery.Equalization 完成 Phase 1–3，再回到 L0。之後要升到 16.0、32.0 GT/s 時，各自再走一次。</span><span class="en">Figure 5-3 A 2.5 → 8.0 GT/s speed change (simplified). Phase 0 passes presets in Recovery.RcvrCfg at the old rate; after the switch, Recovery.Equalization runs phases 1–3 before returning to L0. Going on to 16.0 and 32.0 GT/s repeats the trip for each rate.</span></figcaption>
+</figure>
+<p class="zh"><span class="g">Equalization</span>（§4.2.4）是為了補償高速通道的損耗：傳送端可以調整 Preset 或去強調／預強調係數，接收端則調整自己的等化器。四個 Phase 分工如下：</p>
+<p class="en"><span class="g">Equalization</span> (§4.2.4) compensates for loss in a high-speed channel: the transmitter adjusts its preset or de-emphasis/preshoot coefficients and the receiver tunes its own equalizer. The four phases divide the work like this:</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>Phase</th><th><span class="zh">誰在做什麼</span><span class="en">Who does what</span></th></tr></thead>
+  <tbody>
+    <tr><td>0</td><td><span class="zh">還在舊速率時，Downstream Port 用 EQ TS2 把 Upstream Port 該用的 Transmitter Preset 告訴它。</span><span class="en">Still at the old rate, the Downstream Port uses EQ TS2s to tell the Upstream Port which transmitter preset to use.</span></td></tr>
+    <tr><td>1</td><td><span class="zh">換到新速率後，兩端先用初始 Preset 讓 Link「勉強能通」，能可靠交換 TS1（64.0 GT/s 用 TS0）即可；規格預期此時 BER 小於 10<sup>−4</sup>。</span><span class="en">At the new rate, both ends use the initial presets to make the link just good enough to exchange TS1s (TS0s at 64.0 GT/s) reliably; the spec expects a BER below 10<sup>−4</sup> at this point.</span></td></tr>
+    <tr><td>2</td><td><span class="zh"><b>Upstream Port</b> 逐條 Lane 要求調整 <b>Downstream Port 的傳送端</b>，並調整自己的接收端，直到下行方向達標（32.0 GT/s 以下 BER 小於 10<sup>−12</sup>）。</span><span class="en">The <b>Upstream Port</b> asks, lane by lane, for changes to the <b>Downstream Port's transmitter</b> and tunes its own receiver until the downstream direction meets the target (BER below 10<sup>−12</sup> up to 32.0 GT/s).</span></td></tr>
+    <tr><td>3</td><td><span class="zh">反過來，<b>Downstream Port</b> 調整 <b>Upstream Port 的傳送端</b>與自己的接收端；最後送 EC = 00b 的 TS1 宣告等化結束。</span><span class="en">The other way round: the <b>Downstream Port</b> tunes the <b>Upstream Port's transmitter</b> and its own receiver, then sends TS1s with EC = 00b to end equalization.</span></td></tr>
+  </tbody>
+</table></div>
+<p class="zh">成功與否記錄在暫存器裡：例如 8.0 GT/s 要看 Link Status 2 的 Equalization 8.0 GT/s Phase 3 Successful 與 Complete 兩個位元都為 1。等化通常要一個速率一個速率做（8.0 → 16.0 → 32.0 → 64.0），64.0 GT/s 的等化只能從 32.0 GT/s 發起。採用自主等化時，在需要的等化完成之前，兩端除了 NOP2 以外不送任何 DLLP，所以 Flow Control 初始化也要等它。如果重做了有限次數之後仍無法在該速率穩定運作，Link 必須<b>退回較低速率</b>——這就是「卡能跑 32 GT/s，實際只跑 16 GT/s」最常見的原因之一。6.x 也定義了兩個可選的捷徑（Equalization Bypass to Highest NRZ Rate、No Equalization Needed），只在雙方都支援 32.0 GT/s 以上時使用。</p>
+<p class="en">Success is recorded in registers: at 8.0 GT/s, for example, both the Equalization 8.0 GT/s Phase 3 Successful and Complete bits in Link Status 2 must be 1. Equalization normally goes one rate at a time (8.0 → 16.0 → 32.0 → 64.0), and 64.0 GT/s equalization can only be started from 32.0 GT/s. With autonomous equalization, neither end sends any DLLP except NOP2 until the required equalization is done, so flow-control initialization waits for it too. If, after a finite number of redos, the link still cannot run reliably at that rate, it must <b>fall back to a lower rate</b>. This is one of the most common reasons a 32 GT/s card runs at 16 GT/s. 6.x also defines two optional shortcuts (Equalization Bypass to Highest NRZ Rate, and No Equalization Needed), used only when both ends support 32.0 GT/s or higher.</p>
+
+<h2 id="sim"><span class="zh">7. 互動：Link 訓練模擬器</span><span class="en">7. Interactive: link training simulator</span></h2>
+<p class="zh">選一個情境，按「下一步」讓 LTSSM 往前走。右側會顯示目前狀態、使用中的 Lane、速率，以及軟體能從 Link Status 讀到的值。勾選「預測模式」時，關鍵步驟前會先問你結果。</p>
+<p class="en">Pick a scenario and press "Next" to advance the LTSSM. The panel shows the current state, the active lanes, the rate, and what software would read from Link Status. With "Predict mode" on, you will be asked for the outcome before key steps.</p>
+<div class="widget" id="lt">
+  <div class="w-head">🔌 <span class="zh">Link 訓練模擬器</span><span class="en">Link training simulator</span><span class="hint" id="lt-hint"></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <label><span class="zh">情境</span><span class="en">Scenario</span>
+        <select id="lt-sc"></select></label>
+      <button class="btn" id="lt-back"><span class="zh">上一步</span><span class="en">Back</span></button>
+      <button class="btn primary" id="lt-next"><span class="zh">下一步</span><span class="en">Next</span></button>
+      <button class="btn" id="lt-reset">↺ <span class="zh">重來</span><span class="en">Restart</span></button>
+      <label><input type="checkbox" id="lt-pred"> <span class="zh">預測模式</span><span class="en">Predict mode</span></label>
+    </div>
+    <div class="lt-grid">
+      <div class="fig"><svg id="lt-svg" viewBox="0 0 520 250" role="img" aria-label="LTSSM state diagram"></svg></div>
+      <div class="lt-panel" id="lt-panel"></div>
+    </div>
+    <div class="lt-lanes" id="lt-lanes" aria-hidden="true"></div>
+    <div class="lt-ask" id="lt-ask" hidden></div>
+    <div class="lt-out lt-log" id="lt-log" aria-live="polite"></div>
+  </div>
+</div>
+
+<div class="box ok">
+  <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
+  <p class="zh">兩個數字來自不同階段。<b>寬度 x8</b> 在 Detect 與 Configuration 決定：最常見的是插槽只接了 8 條 Lane（機構上是 x16、電氣上是 x8），或某些 Lane 偵測不到對方、無法完成訓練。<b>速率 16 GT/s</b> 則是在進入 L0（2.5 GT/s）之後、經由 Recovery 升速時決定：可能是 Root Port 本身最高只到 16 GT/s，也可能是 32 GT/s 的等化重做後仍不穩定而退回。BAR 與這兩件事無關——要先看兩端的 Link Capabilities（Max Link Speed／Width）、Link Status，以及 Equalization 狀態位元。</p>
+  <p class="en">The two numbers come from different phases. <b>Width x8</b> is decided in Detect and Configuration: most often the slot has only 8 lanes wired (x16 mechanically, x8 electrically), or some lanes fail to detect the partner or to train. <b>Speed 16 GT/s</b> is decided after the first L0 at 2.5 GT/s, when Recovery raises the rate: either the Root Port only supports 16 GT/s, or equalization at 32 GT/s stayed unreliable after redos and the link fell back. BARs have nothing to do with either. Look first at both ends' Link Capabilities (Max Link Speed and Width), Link Status, and the equalization status bits.</p>
+</div>
+
+<h2 id="pitfalls"><span class="zh">8. 常見誤解</span><span class="en">8. Common misconceptions</span></h2>
+<div class="box warn">
+  <ul class="zh">
+    <li>「x16 Gen5 是 128 GB/s」：那是兩個方向的原始線速相加（編碼後約 126 GB/s）。單一方向約 63 GB/s，而且還沒扣掉 TLP Header、DLLP 等開銷。</li>
+    <li>「Link 一開機就直接跑到最高速」：一定先在 2.5 GT/s 進 L0，之後經 Recovery 升速。</li>
+    <li>「Link 只會在出錯時進 Recovery」：變速、等化、離開 L1 也都經過 Recovery；在 L0 和 Recovery 之間來回本身不是錯誤。</li>
+    <li>「寬度變窄一定是卡壞了」：先確認插槽電氣上接了幾條 Lane，以及兩端是否支援中間寬度（選用能力）。</li>
+    <li>「64 GT/s 才會用 Flit」：兩端支援時，較低速率也能用 Flit Mode；但 64 GT/s 一定是 Flit Mode。</li>
+    <li>「PAM4 讓訊號頻率加倍」：PAM4 每個 UI 傳 2 bit，64 GT/s 的符號率和 32 GT/s NRZ 一樣是 32 GBaud。</li>
+  </ul>
+  <ul class="en">
+    <li>"x16 Gen5 is 128 GB/s": that adds the raw line rate of both directions (about 126 GB/s after encoding). One direction is about 63 GB/s, before TLP header and DLLP overhead.</li>
+    <li>"A link trains straight to its top speed": it always reaches L0 at 2.5 GT/s first, then speeds up through Recovery.</li>
+    <li>"A link only enters Recovery on errors": speed changes, equalization and exit from L1 also go through Recovery; moving between L0 and Recovery is not an error in itself.</li>
+    <li>"A narrow link means the card is broken": first check how many lanes the slot wires electrically, and whether both ends support intermediate widths (an optional feature).</li>
+    <li>"Flits are only used at 64 GT/s": with support on both ends Flit Mode runs at lower rates too, but 64 GT/s always uses Flit Mode.</li>
+    <li>"PAM4 doubles the signal frequency": PAM4 carries 2 bits per UI, so 64 GT/s has the same 32 GBaud symbol rate as 32 GT/s NRZ.</li>
+  </ul>
+</div>
+
+<h2 id="spec"><span class="zh">9. 規格導讀</span><span class="en">9. Spec reading guide</span></h2>
+<p class="zh">對應 PCI Express Base Specification Rev 6.4。第 4 章非常長（約 300 頁），而且大部分是給 PHY 設計者看的。第一次讀請只追主線。</p>
+<p class="en">Based on PCI Express Base Specification Rev 6.4. Chapter 4 is very long (about 300 pages) and mostly written for PHY designers. On a first read, follow only the main line.</p>
+<div class="table-wrap"><table class="specmap">
+  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
+  <tbody>
+    <tr><th scope="row">§4.1, §4.2 intro</th><td><span class="zh">Physical Layer 的分層（Logical / Electrical）與 Flit / Non-Flit 處理流程（Figure 4-27、4-28）。</span><span class="en">Physical Layer structure (logical / electrical) and Flit / Non-Flit processing (Figures 4-27, 4-28).</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+    <tr><th scope="row">§4.2.2.1</th><td><span class="zh">128b/130b 的 Sync Header 與 Block。</span><span class="en">128b/130b sync headers and blocks.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+    <tr><th scope="row">§4.2.3.1</th><td><span class="zh">1b/1b 與 PAM4（Figure 4-21 的 Symbol 擺放）。</span><span class="en">1b/1b and PAM4 (symbol placement in Figure 4-21).</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+    <tr><th scope="row">§4.2.4</th><td><span class="zh">等化程序總覽與 Phase 0–3 的說明；先讀開頭與 Phase 描述。</span><span class="en">Equalization overview and the phase 0–3 descriptions; read the opening and the phase text first.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+    <tr><th scope="row">§4.2.5.1, §4.2.5.11</th><td><span class="zh">TS1/TS2 欄位（Table 4-36、4-37）；Link 寬度與 Lane 協商、必要與選用行為。</span><span class="en">TS1/TS2 fields (Tables 4-36, 4-37); width and lane negotiation, required and optional behaviour.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+    <tr><th scope="row">§4.2.6</th><td><span class="zh">LTSSM 各狀態的一段式概述與 Figure 4-67。</span><span class="en">One-paragraph overview of each LTSSM state and Figure 4-67.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+    <tr><th scope="row">§4.2.7.1–4.2.7.2</th><td><span class="zh">Detect 與 Polling 的子狀態規則（12 ms、1024 TS1、8 個連續、24 ms、48 ms）。</span><span class="en">Detect and Polling substate rules (12 ms, 1024 TS1s, 8 consecutive, 24 ms, 48 ms).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+    <tr><th scope="row">§4.2.7.3–4.2.7.4</th><td><span class="zh">Configuration 與 Recovery 子狀態的完整規則。</span><span class="en">Full Configuration and Recovery substate rules.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip for now</span></td></tr>
+    <tr><th scope="row">§7.5.3.6–7.5.3.8</th><td><span class="zh">Link Capabilities、Link Control（Retrain Link）、Link Status（Current Link Speed、Negotiated Link Width、Link Training）。</span><span class="en">Link Capabilities, Link Control (Retrain Link), Link Status (Current Link Speed, Negotiated Link Width, Link Training).</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+    <tr><th scope="row"><span class="zh">第 8 章</span><span class="en">Ch 8</span></th><td><span class="zh">電氣規格、通道與量測方法。</span><span class="en">Electrical specs, channels and measurement methods.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip for now</span></td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="quiz"><span class="zh">10. 自我檢測</span><span class="en">10. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">1. x8、16.0 GT/s 的 Link，單一方向經 128b/130b 編碼後大約多少頻寬？</span><span class="en">1. Roughly how much bandwidth does an x8, 16.0 GT/s link carry in one direction after 128b/130b encoding?</span></div>
+    <label><input type="radio" value="a"><span class="zh">32 GB/s</span><span class="en">32 GB/s</span></label>
+    <label><input type="radio" value="b"><span class="zh">15.75 GB/s</span><span class="en">15.75 GB/s</span></label>
+    <label><input type="radio" value="c"><span class="zh">12.8 GB/s</span><span class="en">12.8 GB/s</span></label>
+    <div class="explain"><span class="zh">16 × 128/130 ≈ 15.75 Gb/s 每 Lane，÷ 8 ≈ 1.97 GB/s，× 8 條 Lane ≈ 15.75 GB/s。32 GB/s 是把兩個方向相加且忽略編碼；12.8 GB/s 是誤用 8b/10b。</span><span class="en">16 × 128/130 ≈ 15.75 Gb/s per lane, ÷ 8 ≈ 1.97 GB/s, × 8 lanes ≈ 15.75 GB/s. 32 GB/s adds both directions and ignores encoding; 12.8 GB/s wrongly applies 8b/10b.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">2. 在 128b/130b 編碼中，Sync Header 為 01b 的 Block 是什麼？</span><span class="en">2. In 128b/130b encoding, what is a block with sync header 01b?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Ordered Set Block</span><span class="en">An ordered set block</span></label>
+    <label><input type="radio" value="b"><span class="zh">Data Block</span><span class="en">A data block</span></label>
+    <label><input type="radio" value="c"><span class="zh">FEC Block</span><span class="en">An FEC block</span></label>
+    <div class="explain"><span class="zh">§4.2.2.1：10b = Data Block，01b = Ordered Set Block。128b/130b 沒有 FEC Block。</span><span class="en">§4.2.2.1: 10b = data block, 01b = ordered set block. There is no FEC block in 128b/130b.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">3. 兩端都支援 32.0 GT/s。Link 第一次進入 L0 時是什麼速率？</span><span class="en">3. Both ends support 32.0 GT/s. At what rate does the link first enter L0?</span></div>
+    <label><input type="radio" value="a"><span class="zh">32.0 GT/s</span><span class="en">32.0 GT/s</span></label>
+    <label><input type="radio" value="b"><span class="zh">8.0 GT/s</span><span class="en">8.0 GT/s</span></label>
+    <label><input type="radio" value="c"><span class="zh">2.5 GT/s</span><span class="en">2.5 GT/s</span></label>
+    <div class="explain"><span class="zh">Detect.Quiet 把速率固定為 2.5 GT/s，Link 一定先在 2.5 GT/s 進入 L0，再經 Recovery 變速（§4.2.7.2.4 的實作說明）。</span><span class="en">Detect.Quiet forces 2.5 GT/s; the link always reaches L0 at 2.5 GT/s and then changes rate through Recovery (implementation note in §4.2.7.2.4).</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">4. 等化的 Phase 2 中，誰在調整誰的傳送端？</span><span class="en">4. In equalization phase 2, who adjusts whose transmitter?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Downstream Port 調整 Upstream Port 的傳送端</span><span class="en">The Downstream Port adjusts the Upstream Port's transmitter</span></label>
+    <label><input type="radio" value="b"><span class="zh">Upstream Port 調整 Downstream Port 的傳送端</span><span class="en">The Upstream Port adjusts the Downstream Port's transmitter</span></label>
+    <label><input type="radio" value="c"><span class="zh">兩端各自調整自己的傳送端</span><span class="en">Each end adjusts its own transmitter</span></label>
+    <div class="explain"><span class="zh">Phase 2 由 Upstream Port 評估下行方向，要求 Downstream Port 改變傳送端設定；Phase 3 則反過來。</span><span class="en">In phase 2 the Upstream Port evaluates the downstream direction and asks the Downstream Port to change its transmitter; phase 3 is the reverse.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. 查 §7.5.3.8 的 Table 7-26：Link Status 的 Negotiated Link Width 欄位在哪些位元？讀到 00 1000b 代表什麼？</span><span class="en">5. Look up Table 7-26 in §7.5.3.8: which bits hold Negotiated Link Width in Link Status, and what does 00 1000b mean?</span></div>
+    <label><input type="radio" value="a"><span class="zh">bits 3:0，代表 32.0 GT/s</span><span class="en">bits 3:0, meaning 32.0 GT/s</span></label>
+    <label><input type="radio" value="b"><span class="zh">bits 9:4，代表 x16</span><span class="en">bits 9:4, meaning x16</span></label>
+    <label><input type="radio" value="c"><span class="zh">bits 9:4，代表 x8</span><span class="en">bits 9:4, meaning x8</span></label>
+    <div class="explain"><span class="zh">Negotiated Link Width 是 bits 9:4，編碼 00 0001b = x1、00 0010b = x2、00 0100b = x4、00 1000b = x8、01 0000b = x16；Link 沒起來時值未定義。bits 3:0 是 Current Link Speed。</span><span class="en">Negotiated Link Width is bits 9:4, with 00 0001b = x1, 00 0010b = x2, 00 0100b = x4, 00 1000b = x8 and 01 0000b = x16; the value is undefined when the link is down. Bits 3:0 hold Current Link Speed.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">6. Detect.Active 時，16 條 Lane 中只有 Lane 0–7 偵測到對方。12 ms 後再測一次，結果相同。接下來會怎樣？</span><span class="en">6. In Detect.Active only lanes 0–7 of 16 detect a receiver. After 12 ms a second detection gives the same result. What happens next?</span></div>
+    <label><input type="radio" value="a"><span class="zh">帶著 Lane 0–7 進入 Polling，其餘 Lane 進入電氣閒置</span><span class="en">Go to Polling with lanes 0–7; the other lanes go to electrical idle</span></label>
+    <label><input type="radio" value="b"><span class="zh">回到 Detect.Quiet，直到 16 條都偵測到</span><span class="en">Return to Detect.Quiet until all 16 detect</span></label>
+    <label><input type="radio" value="c"><span class="zh">以 x16 進入 Polling，在 Configuration 再處理</span><span class="en">Go to Polling as x16 and sort it out in Configuration</span></label>
+    <div class="explain"><span class="zh">§4.2.7.1.2：若兩次偵測到的 Lane 完全相同就進 Polling；沒偵測到的 Lane 若無法分給另一個 LTSSM，就進入電氣閒置。最後能否組成 x8 還要看兩端是否支援這個寬度。</span><span class="en">§4.2.7.1.2: if exactly the same lanes detect a receiver both times, go to Polling; lanes that did not detect go to electrical idle unless another LTSSM can take them. Whether an x8 link then forms depends on both ends supporting that width.</span></div>
+  </div>
+</div>
+
+<h2 id="media"><span class="zh">11. 投影片與教學影片</span><span class="en">11. Slides and video</span></h2>
 <div class="media" data-slug="05-physical-ltssm"></div>
+
 </main>
 <nav class="toc"></nav>
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/glossary.js"></script>
 <script src="../assets/site.js"></script>
+<style>
+#lt-sc { max-width: 100%; }
+.lt-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 12px; align-items: start; margin-top: 10px; }
+@media (max-width: 860px) { .lt-grid { grid-template-columns: 1fr; } }
+.lt-panel { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--panel); font-size: 0.9rem; }
+.lt-row { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; border-bottom: 1px dotted var(--line); }
+.lt-row:last-child { border-bottom: 0; }
+.lt-row b { text-align: right; font-family: var(--mono); font-size: 0.85rem; }
+.lt-lanes { display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; margin-top: 10px; }
+.lt-lane { font-family: var(--mono); font-size: 0.7rem; text-align: center; padding: 3px 0; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); background: var(--bg-soft); }
+.lt-lane.on { color: var(--l-tl); border-color: var(--l-tl); background: var(--l-tl-soft); }
+.lt-lane.off { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); text-decoration: line-through; }
+.lt-ask { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--bg-soft); font-size: 0.92rem; margin-top: 10px; }
+.lt-ask .btn { margin: 6px 6px 0 0; }
+#lt-svg .st rect { transition: stroke-width .2s; }
+#lt-svg .st.cur rect { stroke-width: 4; }
+#lt-svg .st.cur text { font-weight: 700; }
+.lt-out { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--bg-soft); font-size: 0.9rem; line-height: 1.6; }
+.lt-log { max-height: 260px; overflow-y: auto; }
+.lt-log > div { padding: 3px 0; border-bottom: 1px dotted var(--line); }
+.lt-log > div:last-child { border-bottom: 0; }
+#bw-out b { font-family: var(--mono); }
+</style>
+<script>
+/* ---------- one-direction bandwidth calculator ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  function enc(r) {
+    if (r <= 5) return { n: '8b/10b', f: 8 / 10, sig: 'NRZ' };
+    if (r <= 32) return { n: '128b/130b', f: 128 / 130, sig: 'NRZ' };
+    return { n: '1b/1b', f: 1, sig: 'PAM4' };
+  }
+  let userFlit = false;
+  function render() {
+    const r = parseFloat($('bw-rate').value), w = parseInt($('bw-width').value, 10);
+    const flitBox = $('bw-flit');
+    if (r >= 64) { if (!flitBox.disabled) userFlit = flitBox.checked; flitBox.checked = true; flitBox.disabled = true; }
+    else if (flitBox.disabled) { flitBox.disabled = false; flitBox.checked = userFlit; }
+    const e = enc(r), flit = flitBox.checked;
+    const laneGb = r * e.f;                       // Gb/s per lane per direction after line code
+    const linkGB = laneGb * w / 8;                // GB/s per direction
+    const tlpGB = flit ? linkGB * 236 / 256 : null;
+    const baud = e.sig === 'PAM4' ? r / 2 : r;
+    const f = (x) => x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(2) : x.toFixed(3);
+    $('bw-out').innerHTML = Site.t({
+      zh: `<div>${r} GT/s · x${w} · <b>${e.n}</b>（${e.sig}，符號率 ${baud} GBaud）</div><div>每條 Lane：${r} × ${e.n === '8b/10b' ? '8/10' : e.n === '128b/130b' ? '128/130' : '1'} = <b>${f(laneGb)} Gb/s</b></div><div>整條 Link、單一方向：${f(laneGb)} × ${w} ÷ 8 = <b>${f(linkGB)} GB/s</b>（兩個方向相加 ${f(linkGB * 2)} GB/s）</div>` +
+          (flit ? `<div>Flit Mode：每 256 bytes 只有 236 bytes 放 TLP → TLP 位元組上限 <b>${f(tlpGB)} GB/s</b></div>` : '') +
+          (flit ? `<div class="muted">236/256 已扣掉 DLP、CRC、ECC；還沒扣掉 TLP Header、NOP／IDLE Flit 與 Ordered Set，實際資料吞吐量會再低一些。</div>` : `<div class="muted">尚未扣除 TLP Header、DLLP、SKP 等開銷；實際資料吞吐量會再低一些。</div>`),
+      en: `<div>${r} GT/s · x${w} · <b>${e.n}</b> (${e.sig}, symbol rate ${baud} GBaud)</div><div>Per lane: ${r} × ${e.n === '8b/10b' ? '8/10' : e.n === '128b/130b' ? '128/130' : '1'} = <b>${f(laneGb)} Gb/s</b></div><div>Whole link, one direction: ${f(laneGb)} × ${w} ÷ 8 = <b>${f(linkGB)} GB/s</b> (both directions together ${f(linkGB * 2)} GB/s)</div>` +
+          (flit ? `<div>Flit Mode: only 236 of every 256 bytes carry TLPs → TLP-byte ceiling <b>${f(tlpGB)} GB/s</b></div>` : '') +
+          (flit ? `<div class="muted">236/256 already removes the DLP, CRC and ECC bytes; TLP headers, NOP/IDLE flits and ordered sets are not yet removed, so real data throughput is lower.</div>` : `<div class="muted">TLP headers, DLLPs, SKPs and other overhead are not yet removed; real data throughput is lower.</div>`)
+    });
+    $('bw-hint').textContent = r >= 64 ? Site.t({ zh: '64 GT/s 一律 Flit Mode', en: '64 GT/s always uses Flit Mode' }) : '';
+  }
+  ['bw-rate', 'bw-width', 'bw-flit'].forEach(id => $(id).addEventListener('change', render));
+  Site.onLang(render);
+})();
+
+/* ---------- LTSSM link-training simulator ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const ST = {
+    Detect: [20, 30, 110], Polling: [150, 30, 110], Configuration: [280, 30, 130], L0: [430, 30, 80],
+    Recovery: [410, 140, 100], Equalization: [270, 140, 120]
+  };
+  const ALL = [...Array(16).keys()];
+  const R0_7 = [...Array(8).keys()];
+  // step: [state, sub, lanes(array|null), rate, linkUp, zh, en, ask?]
+  // ask: {zh, en, opts:[[zh,en]...], ok:index}
+  function base(lanes, maxRate, eqFail) {
+    const s = [];
+    const L = lanes, partial = lanes.length < 16;
+    s.push({ st: 'Detect', sub: 'Detect.Quiet', lanes: null, rate: 2.5, up: 0,
+      zh: '上電或 Reset 後從 Detect.Quiet 開始：傳送端電氣閒置，速率固定 2.5 GT/s，LinkUp = 0。12 ms 逾時（或偵測到對方離開電氣閒置）後進入 Detect.Active。',
+      en: 'After power-up or reset we start in Detect.Quiet: transmitters idle, rate forced to 2.5 GT/s, LinkUp = 0. After 12 ms (or on seeing an exit from electrical idle) go to Detect.Active.' });
+    if (!partial) {
+      s.push({ st: 'Detect', sub: 'Detect.Active', lanes: L, rate: 2.5, up: 0,
+        zh: '在 16 條 Lane 上做 Receiver Detection，全部都偵測到對方的終端電阻 → 進入 Polling。',
+        en: 'Receiver detection on all 16 lanes: every lane sees a far-end termination → go to Polling.',
+        ask: { zh: '16 條 Lane 都偵測到對方。下一個狀態是？', en: 'All 16 lanes detect a receiver. Next state?', opts: [['Polling', 'Polling'], ['Configuration', 'Configuration'], ['L0', 'L0']], ok: 0 } });
+    } else {
+      s.push({ st: 'Detect', sub: 'Detect.Active', lanes: L, rate: 2.5, up: 0,
+        zh: '只有 Lane 0–7 偵測到對方，Lane 8–15 沒有（插槽電氣上只接了 8 條）。規則：部分偵測到時先等 12 ms 再測一次。',
+        en: 'Only lanes 0–7 detect a receiver; lanes 8–15 do not (the slot wires only 8 lanes). Rule: when only some lanes detect, wait 12 ms and detect again.',
+        ask: { zh: '只有 Lane 0–7 偵測到對方，LTSSM 接下來？', en: 'Only lanes 0–7 detect a receiver. What does the LTSSM do next?', opts: [['立刻回 Detect.Quiet', 'Return to Detect.Quiet at once'], ['等 12 ms 再偵測一次', 'Wait 12 ms and detect again'], ['以 x16 進入 Polling', 'Enter Polling as x16']], ok: 1 } });
+      s.push({ st: 'Detect', sub: 'Detect.Active', lanes: L, rate: 2.5, up: 0,
+        zh: '12 ms 後再偵測，仍是同樣的 Lane 0–7 → 帶著這 8 條 Lane 進入 Polling；Lane 8–15 進入電氣閒置。',
+        en: 'Detection after 12 ms finds exactly the same lanes 0–7 → enter Polling with these 8 lanes; lanes 8–15 go to electrical idle.' });
+    }
+    s.push({ st: 'Polling', sub: 'Polling.Active', lanes: L, rate: 2.5, up: 0,
+      zh: '每條 Lane 送 TS1（Link／Lane Number = PAD），建立 Bit Lock 與 Symbol Lock。至少送出 1024 個 TS1，且每條 Lane 都連續收到 8 個合格的 TS1／TS2 → Polling.Configuration。TS1 中也宣告了支援的速率（此時最多宣告到 32.0 GT/s）。',
+      en: 'Each lane sends TS1s (link/lane number = PAD) and gains bit and symbol lock. After at least 1024 TS1s sent and 8 consecutive qualifying TS1/TS2s received on every lane → Polling.Configuration. The TS1s also advertise supported rates (up to 32.0 GT/s in this state).' });
+    s.push({ st: 'Polling', sub: 'Polling.Configuration', lanes: L, rate: 2.5, up: 0,
+      zh: '改送 TS2，接收端必要時反轉 Lane 極性。連續收到 8 個 PAD 的 TS2，且收到第一個 TS2 後已送出 16 個 TS2 → Configuration。',
+      en: 'Switch to TS2s; receivers invert lane polarity if needed. After 8 consecutive PAD TS2s received and 16 TS2s sent since the first one arrived → Configuration.' });
+    s.push({ st: 'Configuration', sub: 'Configuration.Linkwidth / Lanenum', lanes: L, rate: 2.5, up: 0, width: L.length,
+      zh: `Downstream Port 在 TS1 中提出 Link Number 與 Lane Number 0–${L.length - 1}，Upstream Port 回應接受 → Link 寬度定為 x${L.length}。${partial ? '能組成 x8，是因為兩端都支援「介於 xN 與 x1 之間的寬度」這個選用能力。' : ''}同時做 Lane 間 De-skew，並記下對方宣告的速率。`,
+      en: `The Downstream Port proposes a link number and lane numbers 0–${L.length - 1} in its TS1s; the Upstream Port accepts → width settles at x${L.length}. ${partial ? 'An x8 link is possible only because both ends implement the optional "widths between xN and x1". ' : ''}Lanes are de-skewed and each side records the rates the other advertised.`,
+      ask: { zh: 'Configuration 結束時，Negotiated Link Width 會是？', en: 'When Configuration finishes, what is the Negotiated Link Width?', opts: [['x16', 'x16'], ['x8', 'x8'], ['x1', 'x1']], ok: partial ? 1 : 0 } });
+    s.push({ st: 'L0', sub: 'L0', lanes: L, rate: 2.5, up: 1, width: L.length,
+      zh: `Configuration.Idle 把 LinkUp 設為 1，收到足夠的 Idle 資料 → <b>L0</b>。注意速率仍是 <b>2.5 GT/s</b>：Link 一定先在 2.5 GT/s 進 L0。DL 狀態機離開 DL_Inactive；但因為接下來要做自主等化，除了 NOP2 以外的 DLLP（包括 InitFC）要等等化完成才送。`,
+      en: `Configuration.Idle sets LinkUp to 1 and, after enough idle data → <b>L0</b>. Note the rate is still <b>2.5 GT/s</b>: a link always reaches L0 at 2.5 GT/s first. The DL state machine leaves DL_Inactive, but because autonomous equalization comes next, DLLPs other than NOP2 (InitFCs included) wait until it is done.`,
+      ask: { zh: '兩端都支援 32.0 GT/s。第一次進入 L0 時的速率是？', en: 'Both ends support 32.0 GT/s. What is the rate on first entry to L0?', opts: [['2.5 GT/s', '2.5 GT/s'], ['8.0 GT/s', '8.0 GT/s'], ['32.0 GT/s', '32.0 GT/s']], ok: 0 } });
+    const rates = [8, 16, 32].filter(r => r <= maxRate);
+    let cur = 2.5;
+    for (const r of rates) {
+      const fail = eqFail && r === eqFail;
+      s.push({ st: 'Recovery', sub: 'Recovery.RcvrLock → RcvrCfg', lanes: L, rate: cur, up: 1, width: L.length,
+        zh: `Downstream Port 從 L0 進入 Recovery，要求變速到 ${r} GT/s（只宣告到 ${r} GT/s，不宣告更高的速率）。在 RcvrCfg 用 EQ TS2 把 Preset 告訴 Upstream Port，這就是 Phase 0。`,
+        en: `The Downstream Port goes from L0 to Recovery and asks for ${r} GT/s (advertising nothing above ${r} GT/s). In RcvrCfg it sends the presets to the Upstream Port in EQ TS2s: this is phase 0.` });
+      s.push({ st: 'Equalization', sub: 'Recovery.Speed → Equalization', lanes: L, rate: r, up: 1, width: L.length, eq: r,
+        zh: `Recovery.Speed 換到 ${r} GT/s，經 Recovery.RcvrLock 進入 Recovery.Equalization：Phase 1 讓 Link 先能交換 TS1；Phase 2 由 Upstream Port 調整 Downstream Port 的傳送端；Phase 3 反過來。`,
+        en: `Recovery.Speed switches to ${r} GT/s and, via Recovery.RcvrLock, Recovery.Equalization runs: phase 1 makes the link good enough to exchange TS1s; in phase 2 the Upstream Port tunes the Downstream Port's transmitter; phase 3 is the reverse.` });
+      if (fail) {
+        s.push({ st: 'Equalization', sub: 'Equalization (redo)', lanes: L, rate: r, up: 1, width: L.length, eq: r, eqbad: true,
+          zh: `${r} GT/s 的等化未達標，Downstream Port 重做了幾次（次數由實作決定，但必須有限），仍無法穩定運作。`,
+          en: `Equalization at ${r} GT/s misses the target. The Downstream Port redoes it a few times (the count is implementation specific but finite) and the link is still not reliable.`,
+          ask: { zh: `${r} GT/s 等化重做後仍不穩定，接下來？`, en: `Equalization at ${r} GT/s is still unreliable after redos. What next?`, opts: [['回到 Detect 重新訓練', 'Back to Detect and retrain'], ['退回較低速率運作', 'Fall back to a lower rate'], ['維持該速率，靠 Replay 補救', 'Stay at that rate and rely on replay']], ok: 1 } });
+        s.push({ st: 'L0', sub: 'L0', lanes: L, rate: cur, up: 1, width: L.length, done: true,
+          zh: `依 §4.2.4，無法在 ${r} GT/s 可靠運作就必須退回較低速率：經 Recovery.Speed 換回 ${cur} GT/s、重新鎖定，再回到 <b>L0 @ ${cur} GT/s</b>。軟體看到的 Current Link Speed 就停在 ${cur} GT/s。`,
+          en: `Per §4.2.4, a link that cannot run reliably at ${r} GT/s must revert to a lower rate: Recovery.Speed switches back to ${cur} GT/s, the link relocks and returns to <b>L0 at ${cur} GT/s</b>. Software sees Current Link Speed stuck at ${cur} GT/s.` });
+        return s;
+      }
+      cur = r;
+      s.push({ st: 'L0', sub: 'L0', lanes: L, rate: r, up: 1, width: L.length, done: r === rates[rates.length - 1],
+        zh: `Phase 3 結束（EC = 00b），Equalization ${r} GT/s Phase 3 Successful 與 Complete 位元為 1 → 經 RcvrLock、RcvrCfg、Idle 回到 <b>L0 @ ${r} GT/s</b>。` + (r === rates[rates.length - 1] ? '已達雙方共同支援的最高速率，訓練完成。' : '接著立刻再進 Recovery，處理下一個速率。'),
+        en: `Phase 3 ends (EC = 00b) and the Equalization ${r} GT/s Phase 3 Successful and Complete bits are 1 → via RcvrLock, RcvrCfg and Idle back to <b>L0 at ${r} GT/s</b>. ` + (r === rates[rates.length - 1] ? 'This is the highest common rate; training is complete.' : 'The Downstream Port goes straight back to Recovery for the next rate.') });
+    }
+    return s;
+  }
+  const SC = [
+    { zh: '正常：x16 卡 + x16 插槽，兩端最高 32 GT/s', en: 'Normal: x16 card, x16 slot, both up to 32 GT/s', steps: () => base(ALL, 32, 0) },
+    { zh: '插槽只接 8 條 Lane', en: 'Slot wires only 8 lanes', steps: () => base(R0_7, 32, 0) },
+    { zh: '32 GT/s 等化失敗', en: 'Equalization fails at 32 GT/s', steps: () => base(ALL, 32, 32) },
+    { zh: '開頭的預測情境（x8 + 32 GT/s 等化失敗）', en: 'The opening prediction (x8 + EQ fails at 32 GT/s)', steps: () => base(R0_7, 32, 32) }
+  ];
+  let steps = [], i = 0, waiting = false, pending = -1, score = { ok: 0, n: 0 };
+  function drawSvg(cur) {
+    const svg = $('lt-svg');
+    const cls = { Detect: 'fill-soft stroke-line', Polling: 'dll', Configuration: 'dll', L0: 'tl', Recovery: 'phy', Equalization: 'sw' };
+    let h = '<defs><marker id="lta" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="c-acc"/></marker></defs>';
+    h += '<g class="s-acc" fill="none" stroke-width="2"><path d="M130 55 H146" marker-end="url(#lta)"/><path d="M260 55 H276" marker-end="url(#lta)"/><path d="M410 55 H426" marker-end="url(#lta)"/>' +
+         '<path d="M455 80 V136" marker-end="url(#lta)"/><path d="M485 140 V84" marker-end="url(#lta)"/><path d="M410 175 H394" marker-end="url(#lta)"/><path d="M390 190 H406" marker-end="url(#lta)"/></g>';
+    for (const [k, [x, y, w]] of Object.entries(ST)) {
+      const on = k === cur;
+      h += `<g class="st${on ? ' cur' : ''}"><rect x="${x}" y="${y}" width="${w}" height="50" rx="9" class="${cls[k]}" stroke-width="${on ? 4 : 1.5}" opacity="${on ? 1 : 0.55}"/>` +
+           `<text x="${x + w / 2}" y="${y + 31}" text-anchor="middle" class="txt" font-size="${k === 'Configuration' || k === 'Equalization' ? 13 : 14}">${k}</text></g>`;
+    }
+    h += `<text x="260" y="235" text-anchor="middle" class="txt-muted" font-size="12">${Site.t({ zh: '亮起的方塊 = 目前狀態', en: 'highlighted box = current state' })}</text>`;
+    svg.innerHTML = h;
+  }
+  const speedCode = { 2.5: '0001b', 5: '0010b', 8: '0011b', 16: '0100b', 32: '0101b' };
+  const widthCode = { 1: '00 0001b', 2: '00 0010b', 4: '00 0100b', 8: '00 1000b', 16: '01 0000b' };
+  function render() {
+    const s = steps[i];
+    drawSvg(s.st);
+    const up = s.up === 1;
+    $('lt-panel').innerHTML =
+      `<div class="lt-row"><span>${Site.t({ zh: '子狀態', en: 'Substate' })}</span><b>${s.sub}</b></div>` +
+      `<div class="lt-row"><span>${Site.t({ zh: '速率', en: 'Rate' })}</span><b>${s.rate} GT/s</b></div>` +
+      `<div class="lt-row"><span>LinkUp</span><b>${s.up}</b></div>` +
+      `<div class="lt-row"><span>Current Link Speed</span><b>${up ? speedCode[s.rate] + ' (' + s.rate + ')' : Site.t({ zh: '未定義', en: 'undefined' })}</b></div>` +
+      `<div class="lt-row"><span>Negotiated Link Width</span><b>${up && s.width ? widthCode[s.width] + ' (x' + s.width + ')' : Site.t({ zh: '未定義', en: 'undefined' })}</b></div>` +
+      (s.eq ? `<div class="lt-row"><span>EQ ${s.eq} GT/s</span><b>${s.eqbad ? Site.t({ zh: '失敗／重做', en: 'failed / redo' }) : Site.t({ zh: '進行中', en: 'in progress' })}</b></div>` : '');
+    const lanes = $('lt-lanes');
+    lanes.innerHTML = ALL.map(n => {
+      const c = !s.lanes ? '' : s.lanes.includes(n) ? 'on' : 'off';
+      return `<div class="lt-lane ${c}">${n}</div>`;
+    }).join('');
+    $('lt-log').innerHTML = steps.slice(0, i + 1).map((x, k) => `<div${k === i ? '' : ' class="muted"'}><b>${k + 1}.</b> ${Site.t({ zh: x.zh, en: x.en })}</div>`).reverse().join('');
+    $('lt-hint').textContent = `${i + 1} / ${steps.length}` + (score.n ? Site.t({ zh: ` · 預測 ${score.ok}/${score.n}`, en: ` · predictions ${score.ok}/${score.n}` }) : '');
+    $('lt-back').disabled = i === 0; $('lt-next').disabled = i === steps.length - 1 || waiting;
+  }
+  function ask(next) {
+    const a = steps[next].ask, box = $('lt-ask');
+    waiting = true; pending = next; box.hidden = false;
+    box.innerHTML = `<div>🤔 ${Site.t({ zh: a.zh, en: a.en })}</div>` + a.opts.map((o, k) => `<button class="btn" data-k="${k}">${Site.t({ zh: o[0], en: o[1] })}</button>`).join('');
+    box.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+      const ok = +b.dataset.k === a.ok; score.n++; if (ok) score.ok++;
+      box.innerHTML = `<div>${ok ? '✅' : '❌'} ${Site.t({ zh: ok ? '答對了。' : '再想想：答案是「' + a.opts[a.ok][0] + '」。', en: ok ? 'Correct.' : 'Not quite: the answer is "' + a.opts[a.ok][1] + '".' })}</div>`;
+      waiting = false; pending = -1; i = next; render();
+    }));
+    render();
+  }
+  function next() {
+    if (waiting || i >= steps.length - 1) return;
+    $('lt-ask').hidden = true;
+    if ($('lt-pred').checked && steps[i + 1].ask) ask(i + 1); else { i++; render(); }
+  }
+  function load() {
+    steps = SC[+$('lt-sc').value].steps(); i = 0; waiting = false; pending = -1; $('lt-ask').hidden = true; render();
+  }
+  function fillSc() {
+    const sel = $('lt-sc'), v = sel.value || '0';
+    sel.innerHTML = SC.map((s, k) => `<option value="${k}">${Site.t({ zh: s.zh, en: s.en })}</option>`).join('');
+    sel.value = v;
+  }
+  $('lt-sc').addEventListener('change', () => { score = { ok: 0, n: 0 }; load(); });
+  $('lt-next').addEventListener('click', next);
+  $('lt-back').addEventListener('click', () => { if (waiting) { waiting = false; pending = -1; $('lt-ask').hidden = true; render(); return; } if (i > 0) { i--; $('lt-ask').hidden = true; render(); } });
+  $('lt-reset').addEventListener('click', () => { score = { ok: 0, n: 0 }; load(); });
+  fillSc(); load();
+  Site.onLang(() => { fillSc(); if (waiting && pending >= 0) ask(pending); else render(); });
+})();
+</script>
 </body>
 </html>

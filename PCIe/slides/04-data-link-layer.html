@@ -3,62 +3,379 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Data Link Layer：可靠傳輸</title>
+<title>04 Slides</title>
 <link rel="stylesheet" href="../assets/slides.css">
 </head>
 <body data-ch="04">
-
 <div class="deck">
+
 <section class="slide title-slide">
-  <div class="kicker">PCIe · Base 6.4 · 04</div>
+  <div class="kicker">PCIe · CHAPTER 04</div>
   <h1><span class="zh">Data Link Layer：可靠傳輸</span><span class="en">Data Link Layer: reliable delivery</span></h1>
-  <div class="sub"><span class="zh">DLLP、Sequence Number、LCRC、ACK/NAK 與 Replay Buffer；Flit Mode 下的重送改變。</span><span class="en">DLLPs, sequence numbers, LCRC, ACK/NAK and the replay buffer; what changes in Flit Mode.</span></div>
-  <aside class="notes"><p class="zh">這一章來看Data Link Layer：可靠傳輸。DLLP、Sequence Number、LCRC、ACK/NAK 與 Replay Buffer；Flit Mode 下的重送改變。</p><p class="en">This chapter looks at data Link Layer: reliable delivery. DLLPs, sequence numbers, LCRC, ACK/NAK and the replay buffer; what changes in Flit Mode.</p></aside>
+  <div class="sub"><span class="zh">序號、LCRC、Ack/Nak 與 Retry Buffer，讓每一段 Link 都能從傳輸錯誤中恢復</span><span class="en">Sequence numbers, LCRC, Ack/Nak and the retry buffer let each link recover from transmission errors</span></div>
+  <div class="meta">PCI Express Base Specification 6.4 · Ch 3, §4.2.3.4.2.1</div>
+  <aside class="notes">
+    <p class="zh">歡迎來到第四章。上一章的 Credit 保證接收端不會因為緩衝區滿而丟封包，但線路上的雜訊還是可能把位元打錯。這一章要看夾在中間的 Data Link Layer 怎麼處理：它替每個 TLP 編號、加上 LCRC、留一份副本，對面收好就回 Ack，出錯就回 Nak，傳送端再從副本重送。最後也會看 Flit Mode 下這套機制怎麼改變。</p>
+    <p class="en">Welcome to chapter four. Last chapter, credits guaranteed that a receiver never drops a packet because its buffer is full. But noise on the wire can still flip bits. This chapter looks at the layer in the middle, the Data Link Layer. It numbers each TLP, adds an LCRC and keeps a copy. The far side answers with an Ack when all is well and a Nak when something is wrong, and the sender replays from its copy. At the end we'll see how Flit Mode changes this.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
-  <div class="card tl"><p class="zh">Switch 與 Endpoint 間有短暫傳輸錯誤。哪一端能重送，原 CPU 需要重新發出 MMIO 讀取嗎？</p><p class="en">A brief error corrupts a packet between a switch and endpoint. Which side can replay it, and does the CPU need to reissue its MMIO read?</p></div>
-  <aside class="notes"><p class="zh">Switch 與 Endpoint 間有短暫傳輸錯誤。哪一端能重送，原 CPU 需要重新發出 MMIO 讀取嗎？</p><p class="en">A brief error corrupts a packet between a switch and endpoint. Which side can replay it, and does the CPU need to reissue its MMIO read?</p></aside>
+  <h2><span class="zh">先預測</span><span class="en">Make a prediction</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 470">
+    <defs><marker id="p2a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-tl"/></marker></defs>
+    <rect x="20" y="70" width="300" height="300" rx="22" class="fill-soft stroke-line" stroke-width="4"/>
+    <text x="170" y="140" text-anchor="middle" class="txt" font-size="40" font-weight="700">TX</text>
+    <text x="170" y="200" text-anchor="middle" class="txt-muted t-mono" font-size="30">000 001</text>
+    <text x="170" y="245" text-anchor="middle" class="txt-muted t-mono" font-size="30">002 003</text>
+    <rect x="1280" y="70" width="300" height="300" rx="22" class="fill-soft stroke-line" stroke-width="4"/>
+    <text x="1430" y="140" text-anchor="middle" class="txt" font-size="40" font-weight="700">RX</text>
+    <text x="1430" y="215" text-anchor="middle" class="txt-muted" font-size="30">Ack? Nak?</text>
+    <line x1="340" y1="220" x2="1260" y2="220" class="s-tl" stroke-width="6" marker-end="url(#p2a)"/>
+    <g font-size="36" text-anchor="middle" class="t-mono">
+      <rect x="1020" y="160" width="140" height="80" rx="12" class="tl" stroke-width="3"/><text x="1090" y="214" class="txt">000</text>
+      <rect x="820" y="160" width="140" height="80" rx="12" class="phy" stroke-width="5"/><text x="890" y="214" class="txt">001 ⚡</text>
+      <rect x="620" y="160" width="140" height="80" rx="12" class="tl" stroke-width="3"/><text x="690" y="214" class="txt">002</text>
+      <rect x="420" y="160" width="140" height="80" rx="12" class="tl" stroke-width="3"/><text x="490" y="214" class="txt">003</text>
+    </g>
+    <text x="890" y="300" text-anchor="middle" class="txt" font-size="30">LCRC ✗</text>
+    <text x="800" y="430" text-anchor="middle" class="txt-muted" font-size="32">Non-Flit Mode</text>
+  </svg>
+  </div>
+  <p class="small"><span class="zh">接收端回 Ack 還是 Nak？帶哪個序號？002、003 怎麼辦？最後重送哪幾個？</span><span class="en">Does the receiver send an Ack or a Nak, with which number? What happens to 002 and 003? Which TLPs get replayed?</span></p>
+  <aside class="notes">
+    <p class="zh">先做個預測。Link 剛初始化，用的是 Non-Flit Mode。傳送端連續送出序號零、一、二、三四個 TLP，其中序號一在線路上被雜訊打壞，LCRC 檢查失敗，其他三個都完好。請想一想：接收端會送 Ack 還是 Nak？帶的序號是多少？序號二和三抵達時會怎樣？傳送端最後要重送哪幾個？先寫下答案，後面的例題會揭曉。</p>
+    <p class="en">Let's start with a prediction. The link has just come up in Non-Flit Mode. The sender transmits four TLPs numbered zero, one, two and three. Number one is hit by noise and fails its LCRC check; the other three arrive intact. Think about it. Does the receiver send an Ack or a Nak, and with which sequence number? What happens when two and three arrive? Which TLPs does the sender replay in the end? Write down your answer; the worked example will reveal it.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">傳送端保留副本</span><span class="en">The transmitter keeps a copy</span></h2>
-  <div class="card tl"><p class="zh">在 Non-Flit Mode，Link 傳送端為 TLP 加上自己的序號和 LCRC。在取得足夠的確認前，傳送端保留可用於重送的副本。</p><p class="en">In non-Flit Mode the link transmitter adds its own sequence number and LCRC. It keeps a copy for retry until the required acknowledgment arrives.</p></div>
-  <aside class="notes"><p class="zh">在 Non-Flit Mode，Link 傳送端為 TLP 加上自己的序號和 LCRC。在取得足夠的確認前，傳送端保留可用於重送的副本。</p><p class="en">In non-Flit Mode the link transmitter adds its own sequence number and LCRC. It keeps a copy for retry until the required acknowledgment arrives.</p></aside>
+  <h2><span class="zh">Data Link Layer 的工作</span><span class="en">What the Data Link Layer does</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 560">
+    <defs>
+      <marker id="s3a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-dll"/></marker>
+    </defs>
+    <g font-size="34" text-anchor="middle">
+      <rect x="40" y="30" width="560" height="110" rx="16" class="tl" stroke-width="3"/><text x="320" y="98" class="txt">Transaction Layer · TLP</text>
+      <rect x="40" y="180" width="560" height="190" rx="16" class="dll" stroke-width="3"/>
+      <text x="320" y="240" class="txt" font-weight="700">Data Link Layer</text>
+      <text x="320" y="292" class="txt-muted" font-size="28">+ Seq · + LCRC · Retry Buffer</text>
+      <text x="320" y="338" class="txt-muted" font-size="28">DL state machine · FC init</text>
+      <rect x="40" y="410" width="560" height="110" rx="16" class="phy" stroke-width="3"/><text x="320" y="478" class="txt">Physical Layer</text>
+      <rect x="1000" y="30" width="560" height="110" rx="16" class="tl" stroke-width="3"/><text x="1280" y="98" class="txt">Transaction Layer</text>
+      <rect x="1000" y="180" width="560" height="190" rx="16" class="dll" stroke-width="3"/>
+      <text x="1280" y="240" class="txt" font-weight="700">Data Link Layer</text>
+      <text x="1280" y="292" class="txt-muted" font-size="28">check LCRC · check Seq</text>
+      <text x="1280" y="338" class="txt-muted" font-size="28">Ack / Nak</text>
+      <rect x="1000" y="410" width="560" height="110" rx="16" class="phy" stroke-width="3"/><text x="1280" y="478" class="txt">Physical Layer</text>
+    </g>
+    <line x1="610" y1="240" x2="990" y2="240" class="s-dll" stroke-width="7" marker-end="url(#s3a)"/>
+    <text x="800" y="220" text-anchor="middle" class="txt" font-size="30">TLP + Seq + LCRC</text>
+    <line x1="990" y1="320" x2="610" y2="320" class="s-dll" stroke-width="7" stroke-dasharray="18 10" marker-end="url(#s3a)"/>
+    <text x="800" y="365" text-anchor="middle" class="txt" font-size="30">DLLP: Ack / Nak / FC</text>
+    <text x="800" y="465" text-anchor="middle" class="txt-muted" font-size="28">one link · neighbours only</text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">Data Link Layer 只做一件事：讓這一段 Link 上的 TLP 可靠、依序、不重複地送到對面。傳送端替每個 TLP 加上序號和 LCRC，把副本放進 Retry Buffer；接收端檢查 LCRC 和序號，再用 Ack 或 Nak 回覆。它也負責 Link 的生命週期狀態機和 Flow Control 初始化。回覆用的 DLLP 只在相鄰兩個 Port 之間流動，Switch 不會轉送它們。</p>
+    <p class="en">The Data Link Layer has one job: deliver TLPs across this one link reliably, in order, and without duplicates. The sender adds a sequence number and an LCRC to each TLP and keeps a copy in its retry buffer. The receiver checks the LCRC and the sequence number, then answers with an Ack or a Nak. The layer also runs the link's life-cycle state machine and flow-control initialization. The DLLPs it uses travel only between two neighbouring ports; switches never forward them.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">接收端核對序號及 LCRC</span><span class="en">The receiver checks sequence and LCRC</span></h2>
-  <div class="card dll"><p class="zh">接收端檢查封包是否完整，以及是否為預期序號。序號也幫助判別已處理過的重複封包，避免重送時重複上交交易。</p><p class="en">The receiver checks packet integrity and the expected sequence number. The sequence check also identifies duplicates so replay does not deliver the same transaction twice.</p></div>
-  <aside class="notes"><p class="zh">接收端檢查封包是否完整，以及是否為預期序號。序號也幫助判別已處理過的重複封包，避免重送時重複上交交易。</p><p class="en">The receiver checks packet integrity and the expected sequence number. The sequence check also identifies duplicates so replay does not deliver the same transaction twice.</p></aside>
+  <h2><span class="zh">兩種封包、兩種保護</span><span class="en">Two packet kinds, two kinds of protection</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 520">
+    <text x="40" y="60" class="txt" font-size="36" font-weight="700">TLP (Non-Flit Mode)</text>
+    <g font-size="32" text-anchor="middle">
+      <rect x="40" y="90" width="300" height="110" rx="12" class="dll" stroke-width="3"/><text x="190" y="140" class="txt">Seq Num</text><text x="190" y="180" class="txt-muted" font-size="26">4 rsvd + 12 bit</text>
+      <rect x="340" y="90" width="820" height="110" rx="12" class="tl" stroke-width="3"/><text x="750" y="155" class="txt">TLP (Header · [Data] · [ECRC])</text>
+      <rect x="1160" y="90" width="300" height="110" rx="12" class="dll" stroke-width="3"/><text x="1310" y="140" class="txt">LCRC</text><text x="1310" y="180" class="txt-muted" font-size="26">32 bit</text>
+    </g>
+    <text x="40" y="250" class="txt-muted" font-size="28">✔ numbered · ✔ kept in Retry Buffer · ✔ replayed</text>
+    <text x="40" y="340" class="txt" font-size="36" font-weight="700">DLLP (Non-Flit Mode)</text>
+    <g font-size="32" text-anchor="middle">
+      <rect x="40" y="370" width="300" height="110" rx="12" class="acc" stroke-width="3"/><text x="190" y="420" class="txt">Type</text><text x="190" y="460" class="txt-muted" font-size="26">8 bit</text>
+      <rect x="340" y="370" width="520" height="110" rx="12" class="fill-soft stroke-line" stroke-width="3"/><text x="600" y="420" class="txt">24-bit content</text><text x="600" y="460" class="txt-muted" font-size="26">AckNak_Seq_Num · FC …</text>
+      <rect x="860" y="370" width="300" height="110" rx="12" class="dll" stroke-width="3"/><text x="1010" y="420" class="txt">CRC</text><text x="1010" y="460" class="txt-muted" font-size="26">16 bit</text>
+    </g>
+    <text x="1190" y="415" class="txt-muted" font-size="28">✘ no own Seq</text>
+    <text x="1190" y="458" class="txt-muted" font-size="28">✘ never replayed</text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">在 Non-Flit Mode，TLP 前面加上十二位元的序號，後面加上三十二位元的 LCRC。它有編號，副本留在 Retry Buffer，所以可以重送。DLLP 不一樣：第一個位元組是 Type，最後是十六位元的 CRC，沒有序號，也不會重送。DLLP 壞了就直接丟掉，記一個 Bad DLLP，靠協定本身的冗餘補救：下一個 Ack 會涵蓋前一個，UpdateFC 本來就會定期再送。</p>
+    <p class="en">In Non-Flit Mode a TLP gets a twelve-bit sequence number in front and a thirty-two-bit LCRC at the end. It is numbered and its copy stays in the retry buffer, so it can be replayed. A DLLP is different. Its first byte is the type and it ends with a sixteen-bit CRC. It has no sequence number and is never replayed. A corrupted DLLP is simply dropped and logged as a Bad DLLP. Redundancy covers the loss: the next Ack includes the previous one, and UpdateFCs are resent periodically anyway.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">NAK 或逾時觸發重送</span><span class="en">NAK or timeout can trigger replay</span></h2>
-  <div class="card phy"><p class="zh">NAK 告知傳送端有錯誤需要重送。若等不到 ACK，Replay Timer 也可觸發重送。排查時先定位出錯方向和最早仍未確認的單元。</p><p class="en">A NAK tells the sender that retry is needed. A replay timer can also trigger retry when acknowledgment does not arrive. Identify the failing link direction and the earliest unacknowledged unit.</p></div>
-  <aside class="notes"><p class="zh">NAK 告知傳送端有錯誤需要重送。若等不到 ACK，Replay Timer 也可觸發重送。排查時先定位出錯方向和最早仍未確認的單元。</p><p class="en">A NAK tells the sender that retry is needed. A replay timer can also trigger retry when acknowledgment does not arrive. Identify the failing link direction and the earliest unacknowledged unit.</p></aside>
+  <h2><span class="zh">Link 的生命週期：DL 狀態機</span><span class="en">The link's life cycle: the DL state machine</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 520">
+    <defs><marker id="s5a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-acc"/></marker></defs>
+    <g font-size="34" text-anchor="middle">
+      <rect x="20" y="150" width="320" height="150" rx="20" class="fill-soft stroke-line" stroke-width="4"/>
+      <text x="180" y="215" class="txt" font-weight="700">DL_Inactive</text><text x="180" y="262" class="txt-muted" font-size="28">DL_Down</text>
+      <rect x="420" y="20" width="320" height="150" rx="20" class="sw" stroke-width="4" stroke-dasharray="14 8"/>
+      <text x="580" y="85" class="txt" font-weight="700">DL_Feature</text><text x="580" y="132" class="txt-muted" font-size="28">optional · DL_Down</text>
+      <rect x="820" y="150" width="320" height="150" rx="20" class="dll" stroke-width="4"/>
+      <text x="980" y="215" class="txt" font-weight="700">DL_Init</text><text x="980" y="262" class="txt-muted" font-size="26">FC_INIT1 Down · INIT2 Up</text>
+      <rect x="1240" y="150" width="340" height="150" rx="20" class="tl" stroke-width="4"/>
+      <text x="1410" y="215" class="txt" font-weight="700">DL_Active</text><text x="1410" y="262" class="txt-muted" font-size="28">DL_Up</text>
+    </g>
+    <g class="s-acc" fill="none" stroke-width="5">
+      <path d="M340 190 L420 120" marker-end="url(#s5a)"/>
+      <path d="M740 120 L820 190" marker-end="url(#s5a)"/>
+      <path d="M340 240 L810 240" marker-end="url(#s5a)"/>
+      <path d="M1140 225 L1230 225" marker-end="url(#s5a)"/>
+      <path d="M1410 300 C1410 440 180 440 180 312" marker-end="url(#s5a)"/>
+    </g>
+    <text x="800" y="472" text-anchor="middle" class="txt" font-size="30">Physical LinkUp = 0 (from any state)</text>
+    <text x="575" y="285" text-anchor="middle" class="txt-muted" font-size="26">LinkUp = 1</text>
+    <text x="800" y="510" text-anchor="middle" class="txt-muted" font-size="26">FLR does not change DL state</text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">第三點二節的 DL 狀態機只有四個狀態，由 Physical Layer 回報的 LinkUp 驅動。Reset 後在 DL_Inactive。LinkUp 變成一之後，若本端支援並啟用 Feature Exchange 就先進 DL_Feature，否則直接到 DL_Init 做 Flow Control 初始化。要注意，FC_INIT2 時就已回報 DL_Up，但 TLP 要等 VC0 初始化完成才能送。進入 DL_Active 後正常收送。LinkUp 掉到零就回到 DL_Inactive，而 FLR 不影響 DL 狀態。</p>
+    <p class="en">The DL state machine in section 3.2 has just four states, driven by LinkUp from the Physical Layer. After reset it sits in DL_Inactive. Once LinkUp is one, it goes to DL_Feature if this port supports and enables feature exchange, otherwise straight to DL_Init for flow-control initialization. Note that DL_Up is already reported in FC_INIT2, but TLPs wait until VC0 is initialized. DL_Active is normal operation. If LinkUp drops to zero it returns to DL_Inactive. A function level reset does not affect the DL state.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">Flit Mode 改變保護粒度</span><span class="en">Flit Mode changes the unit of protection</span></h2>
-  <div class="card sw"><p class="zh">Flit Mode 以 Flit 為保護與重送單元，搭配 FEC 和 CRC。在 trace 中先確認模式，再決定要追蹤 TLP 序號或 Flit 的確認狀態。</p><p class="en">Flit Mode protects and retries flits, using FEC and CRC. Find the mode in a trace before looking for a TLP sequence number or flit acknowledgment state.</p></div>
-  <aside class="notes"><p class="zh">Flit Mode 以 Flit 為保護與重送單元，搭配 FEC 和 CRC。在 trace 中先確認模式，再決定要追蹤 TLP 序號或 Flit 的確認狀態。</p><p class="en">Flit Mode protects and retries flits, using FEC and CRC. Find the mode in a trace before looking for a TLP sequence number or flit acknowledgment state.</p></aside>
+  <h2><span class="zh">DLLP 的種類（Table 3-5）</span><span class="en">DLLP types (Table 3-5)</span></h2>
+  <table style="font-size:32px">
+    <tr><th><span class="zh">類別</span><span class="en">Class</span></th><th>Type</th><th><span class="zh">用途</span><span class="en">Purpose</span></th></tr>
+    <tr><td><span class="lt dll">Ack / Nak</span></td><td class="mono">0000 0000 / 0001 0000</td><td><span class="zh">確認／要求重送（僅 Non-Flit）</span><span class="en">acknowledge / request replay (non-Flit only)</span></td></tr>
+    <tr><td><span class="lt tl">InitFC1/2, UpdateFC</span></td><td class="mono">01xx / 11xx / 10xx + VC</td><td><span class="zh">Flow Control（第 3 章）</span><span class="en">flow control (chapter 3)</span></td></tr>
+    <tr><td><span class="lt phy">PM</span></td><td class="mono">0010 0xxx</td><td><span class="zh">進入 L1、L2/L3 等</span><span class="en">enter L1, L2/L3, …</span></td></tr>
+    <tr><td><span class="lt sw">Data Link Feature</span></td><td class="mono">0000 0010</td><td>Feature Exchange</td></tr>
+    <tr><td><span class="lt sw">Link Management</span></td><td class="mono">0010 1000</td><td><span class="zh">僅 Flit Mode（L0p）</span><span class="en">Flit Mode only (L0p)</span></td></tr>
+  </table>
+  <p class="small muted" style="margin-top:20px"><span class="zh">CRC 錯 → 丟棄並記 Bad DLLP；不支援的 Type → 默默丟棄</span><span class="en">CRC error → drop and log Bad DLLP; unsupported type → silently drop</span></p>
+  <aside class="notes">
+    <p class="zh">DLLP 的類型寫在第一個位元組，對照表是 Table 3-5。最常見的是 Ack 和 Nak，它們只在 Non-Flit Mode 存在。接著是上一章的 InitFC 和 UpdateFC，低三位元放 VC 編號。電源管理用 PM 類 DLLP，第八章會再看到。Data Link Feature 用在 Feature Exchange，Link Management 只在 Flit Mode 使用。CRC 錯的 DLLP 要丟棄並記錯；不認得的 Type 則默默丟掉，不算錯誤。</p>
+    <p class="en">A DLLP's type is in its first byte; the list is Table 3-5. The most common are Ack and Nak, which exist only in Non-Flit Mode. Next come InitFC and UpdateFC from the last chapter, with the VC number in the low three bits. Power management uses PM DLLPs, which we'll meet again in chapter eight. Data Link Feature is used for feature exchange, and Link Management exists only in Flit Mode. A DLLP with a bad CRC is dropped and logged; an unknown type is quietly dropped and is not an error.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
-  <div class="card ok"><p class="zh">在可恢復的 Non-Flit Mode 範例中，該段 Link 的傳送端保留 TLP 副本，依確認狀態從 Replay Buffer 重送。交易層原有請求仍等待 Completion。</p><p class="en">In this recoverable non-Flit Mode example, the transmitting side of that link retains the TLP and replays it from its retry buffer. The original request remains outstanding at the transaction layer.</p></div>
-  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">Link 傳送端</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Link transmitter</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">保留副本</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Keep a copy</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">Replay Buffer</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Replay buffer</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">必要時重送</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Replay if needed</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">Link 接收端</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Link receiver</text></svg></div>
-  <aside class="notes"><p class="zh">在可恢復的 Non-Flit Mode 範例中，該段 Link 的傳送端保留 TLP 副本，依確認狀態從 Replay Buffer 重送。交易層原有請求仍等待 Completion。</p><p class="en">In this recoverable non-Flit Mode example, the transmitting side of that link retains the TLP and replays it from its retry buffer. The original request remains outstanding at the transaction layer.</p></aside>
+  <h2><span class="zh">兩端的計數器（§3.6）</span><span class="en">The counters on each side (§3.6)</span></h2>
+  <div class="cols">
+    <div class="card tl">
+      <h3><span class="zh">傳送端</span><span class="en">Transmitter</span></h3>
+      <ul class="small">
+        <li><b class="mono">NEXT_TRANSMIT_SEQ</b> <span class="zh">下一個新序號（000h 起）</span><span class="en">next new number (from 000h)</span></li>
+        <li><b class="mono">ACKD_SEQ</b> <span class="zh">最後確認的序號（FFFh 起）</span><span class="en">last acknowledged (from FFFh)</span></li>
+        <li><b class="mono">REPLAY_TIMER</b> <span class="zh">多久沒有進展</span><span class="en">time without progress</span></li>
+        <li><b class="mono">REPLAY_NUM</b> <span class="zh">3-bit 重送次數</span><span class="en">3-bit replay count</span></li>
+      </ul>
+    </div>
+    <div class="card dll">
+      <h3><span class="zh">接收端</span><span class="en">Receiver</span></h3>
+      <ul class="small">
+        <li><b class="mono">NEXT_RCV_SEQ</b> <span class="zh">預期的序號（000h 起）</span><span class="en">expected number (from 000h)</span></li>
+        <li><b class="mono">NAK_SCHEDULED</b> <span class="zh">已排 Nak，不再重複</span><span class="en">Nak pending, don't repeat</span></li>
+        <li><b class="mono">AckNak_LATENCY_TIMER</b> <span class="zh">Ack 不能拖太久</span><span class="en">don't hold an Ack too long</span></li>
+      </ul>
+      <p class="small"><span class="zh">Ack/Nak 帶 <b class="mono">NEXT_RCV_SEQ − 1</b></span><span class="en">Ack/Nak carries <b class="mono">NEXT_RCV_SEQ − 1</b></span></p>
+    </div>
+  </div>
+  <p class="small muted"><span class="zh">序號 12 bit，mod 4096；未確認 TLP 最多 2047 個</span><span class="en">12-bit numbers, mod 4096; at most 2047 unacknowledged TLPs</span></p>
+  <aside class="notes">
+    <p class="zh">規格用幾個概念上的計數器描述行為。傳送端的 NEXT_TRANSMIT_SEQ 是下一個新 TLP 的序號，ACKD_SEQ 是最後被確認的序號。REPLAY_TIMER 計算多久沒有進展，REPLAY_NUM 記錄重送次數。接收端的 NEXT_RCV_SEQ 是預期收到的序號，NAK_SCHEDULED 避免重複送 Nak。Ack 和 Nak 都帶 NEXT_RCV_SEQ 減一，意思是到這裡為止都收好了。序號以四零九六為模數繞回，所以未確認的 TLP 最多兩千零四十七個。</p>
+    <p class="en">The spec describes the behaviour with a few conceptual counters. On the transmitter, NEXT_TRANSMIT_SEQ is the number for the next new TLP and ACKD_SEQ is the last acknowledged one. REPLAY_TIMER measures time without progress and REPLAY_NUM counts replays. On the receiver, NEXT_RCV_SEQ is the expected number, and NAK_SCHEDULED prevents duplicate Naks. Both Ack and Nak carry NEXT_RCV_SEQ minus one, meaning everything up to here arrived. Numbers wrap modulo four thousand ninety-six, so at most two thousand forty-seven TLPs can be unacknowledged.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
-  <div class="card warn"><p class="zh">在 Non-Flit Mode，誰持有供重送的副本？</p><p class="en">Who holds a copy for replay in non-Flit Mode?</p></div>
-  <p class="zh">ACK 可以累積確認同一段 Link 上的多筆 TLP，而且確認的範圍在該 Link。</p><p class="en">An ACK can cover several TLPs cumulatively and applies to that one link.</p>
-  <aside class="notes"><p class="zh">在 Non-Flit Mode，誰持有供重送的副本？ACK 可以累積確認同一段 Link 上的多筆 TLP，而且確認的範圍在該 Link。這一題的答案是該段 Link 的傳送端。</p><p class="en">Who holds a copy for replay in non-Flit Mode? An ACK can cover several TLPs cumulatively and applies to that one link. The answer is The transmitting side of the affected link.</p></aside>
+  <h2><span class="zh">接收端的決策</span><span class="en">The receiver's decision</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 560">
+    <defs><marker id="s8a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-acc"/></marker></defs>
+    <rect x="620" y="10" width="360" height="80" rx="14" class="fill-soft stroke-line" stroke-width="3"/>
+    <text x="800" y="62" text-anchor="middle" class="txt" font-size="34" font-weight="700">TLP arrives</text>
+    <polygon points="800,120 960,190 800,260 640,190" class="acc" stroke-width="3"/>
+    <text x="800" y="202" text-anchor="middle" class="txt" font-size="32">LCRC OK?</text>
+    <polygon points="800,300 1000,380 800,460 600,380" class="acc" stroke-width="3"/>
+    <text x="800" y="392" text-anchor="middle" class="txt" font-size="30">Seq = NEXT_RCV?</text>
+    <g class="s-acc" fill="none" stroke-width="5">
+      <path d="M800 90 V112" marker-end="url(#s8a)"/>
+      <path d="M800 260 V292" marker-end="url(#s8a)"/>
+      <path d="M640 190 H380" marker-end="url(#s8a)"/>
+      <path d="M1000 380 H1190" marker-end="url(#s8a)"/>
+      <path d="M600 380 H380" marker-end="url(#s8a)"/>
+    </g>
+    <text x="510" y="175" text-anchor="middle" class="txt-muted" font-size="28">no</text>
+    <text x="830" y="285" class="txt-muted" font-size="28">yes</text>
+    <text x="1095" y="365" text-anchor="middle" class="txt-muted" font-size="28">yes</text>
+    <text x="490" y="365" text-anchor="middle" class="txt-muted" font-size="28">no</text>
+    <rect x="20" y="130" width="350" height="120" rx="14" class="phy" stroke-width="3"/>
+    <text x="195" y="180" text-anchor="middle" class="txt" font-size="30">drop · Nak*</text>
+    <text x="195" y="225" text-anchor="middle" class="txt-muted" font-size="24">Bad TLP</text>
+    <rect x="20" y="300" width="350" height="250" rx="14" class="fill-soft stroke-line" stroke-width="3"/>
+    <text x="195" y="345" text-anchor="middle" class="txt" font-size="28">duplicate → drop · Ack</text>
+    <text x="195" y="385" text-anchor="middle" class="txt-muted" font-size="24">not an error</text>
+    <text x="195" y="450" text-anchor="middle" class="txt" font-size="28">out of order → drop · Nak</text>
+    <text x="195" y="490" text-anchor="middle" class="txt-muted" font-size="24">Bad TLP</text>
+    <text x="195" y="530" text-anchor="middle" class="txt-muted" font-size="22">* only if no Nak is scheduled</text>
+    <rect x="1200" y="320" width="380" height="140" rx="14" class="tl" stroke-width="3"/>
+    <text x="1390" y="375" text-anchor="middle" class="txt" font-size="30">deliver to TL</text>
+    <text x="1390" y="420" text-anchor="middle" class="txt-muted" font-size="26">NEXT_RCV + 1 · clear NAK flag</text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">接收端先看 LCRC。錯了就丟掉，如果還沒排過 Nak，就立刻排一個，這是 Bad TLP 錯誤。LCRC 正確再看序號。序號等於預期值，就拿掉序號和 LCRC 交給 Transaction Layer，預期序號加一，並清除 NAK_SCHEDULED。序號不對時要分兩種：如果是之前收過的重複封包，丟掉並回 Ack，這不是錯誤；如果是跳號，代表中間有封包遺失，丟掉並送 Nak。判斷方式是看預期序號減去收到的序號，模四零九六後是否小於等於兩千零四十八。</p>
+    <p class="en">The receiver checks the LCRC first. If it fails, the TLP is dropped and, unless a Nak is already scheduled, one is scheduled now; this is a Bad TLP error. With a good LCRC it checks the number. If it matches, the sequence number and LCRC are stripped, the TLP goes to the Transaction Layer, the expected number goes up by one, and NAK_SCHEDULED is cleared. A wrong number has two cases. A duplicate seen before is dropped and acknowledged, and that's not an error. A number that skips ahead means something was lost, so it is dropped with a Nak. The test is whether expected minus received, modulo four thousand ninety-six, is at most two thousand forty-eight.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
-  <p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
-  <ul><li><span class="mono">第 3 章 / Ch 3</span> <span class="zh">先讀 DLLP、Sequence Number、LCRC 與重送流程。</span><span class="en">Read the DLLP, sequence number, LCRC, and replay rules first.</span></li><li><span class="mono">§2.2</span> <span class="zh">需要時回看資料封包格式與 ECRC。</span><span class="en">Look up TLP format and ECRC as needed.</span></li></ul>
-  <p class="zh">接著閱讀第 05 章。</p><p class="en">Continue with Chapter 5.</p>
-  <aside class="notes"><p class="zh">先讀 DLLP、Sequence Number、LCRC 與重送流程。需要時回看資料封包格式與 ECRC。接著閱讀第 05 章。</p><p class="en">Read the DLLP, sequence number, LCRC, and replay rules first. Look up TLP format and ECRC as needed. Continue with Chapter 5.</p></aside>
+  <h2><span class="zh">例題：001 壞掉之後</span><span class="en">Worked example: after 001 goes bad</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 600">
+    <defs>
+      <marker id="s9a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-tl"/></marker>
+      <marker id="s9b" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-dll"/></marker>
+      <marker id="s9c" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-phy"/></marker>
+    </defs>
+    <text x="300" y="40" text-anchor="middle" class="txt" font-size="36" font-weight="700">TX</text>
+    <text x="1300" y="40" text-anchor="middle" class="txt" font-size="36" font-weight="700">RX</text>
+    <line x1="300" y1="55" x2="300" y2="590" class="s-muted" stroke-width="4"/>
+    <line x1="1300" y1="55" x2="1300" y2="590" class="s-muted" stroke-width="4"/>
+    <g fill="none" stroke-width="5">
+      <path d="M300 80 L1290 110" class="s-tl" marker-end="url(#s9a)"/>
+      <path d="M300 130 L1290 160" class="s-phy" marker-end="url(#s9c)"/>
+      <path d="M300 180 L1290 210" class="s-tl" marker-end="url(#s9a)"/>
+      <path d="M300 230 L1290 260" class="s-tl" marker-end="url(#s9a)"/>
+      <path d="M1300 175 L310 330" class="s-phy" stroke-dasharray="16 10" marker-end="url(#s9c)"/>
+      <path d="M300 380 L1290 410" class="s-tl" marker-end="url(#s9a)"/>
+      <path d="M300 430 L1290 460" class="s-tl" marker-end="url(#s9a)"/>
+      <path d="M300 480 L1290 510" class="s-tl" marker-end="url(#s9a)"/>
+      <path d="M1300 525 L310 580" class="s-dll" stroke-dasharray="16 10" marker-end="url(#s9b)"/>
+    </g>
+    <g font-size="28" class="t-mono">
+      <text x="40" y="90" class="txt">000</text>
+      <text x="40" y="140" class="txt">001 ⚡</text>
+      <text x="40" y="190" class="txt">002</text>
+      <text x="40" y="240" class="txt">003</text>
+      <text x="40" y="340" class="txt">Nak 000</text>
+      <text x="40" y="390" class="txt">replay 001</text>
+      <text x="40" y="440" class="txt">replay 002</text>
+      <text x="40" y="490" class="txt">replay 003</text>
+      <text x="40" y="580" class="txt">Ack 003</text>
+    </g>
+    <g font-size="26">
+      <text x="1320" y="118" class="txt">✔ deliver</text>
+      <text x="1320" y="168" class="txt">✘ LCRC → Nak</text>
+      <text x="1320" y="218" class="txt-muted">drop (out of order)</text>
+      <text x="1320" y="268" class="txt-muted">drop (Nak already set)</text>
+      <text x="1320" y="418" class="txt">✔ 001</text>
+      <text x="1320" y="468" class="txt">✔ 002</text>
+      <text x="1320" y="518" class="txt">✔ 003</text>
+    </g>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">來看預測的答案。序號零正常抵達，預期序號變成一。序號一的 LCRC 錯了，接收端丟掉它，送出 Nak，帶的序號是預期值減一，也就是零，並設定 NAK_SCHEDULED。序號二、三抵達時不是預期的一，也不是重複的，所以是亂序，直接丟棄，不再送第二個 Nak。傳送端收到 Nak 零：先把零從 Retry Buffer 清掉，因為 Nak 同時也確認了零，再從一開始依序重送一、二、三。如果重送的三個 TLP 在 Ack 排程期限內都收好，接收端可以只回一個 Ack 三。</p>
+    <p class="en">Here is the answer to the prediction. Zero arrives fine, so the expected number becomes one. One fails its LCRC: the receiver drops it and sends a Nak carrying the expected number minus one, which is zero, and sets NAK_SCHEDULED. Two and three arrive, but they are not the expected one and not duplicates, so they are out of order and dropped, with no second Nak. The sender gets Nak zero. It first purges zero from the retry buffer, because the Nak also acknowledges it, then replays one, two and three in order. If the three replayed TLPs all arrive within the Ack scheduling window, one Ack three can cover them.</p>
+  </aside>
 </section>
+
+<section class="slide">
+  <h2><span class="zh">沒有回音時：REPLAY_TIMER 與 REPLAY_NUM</span><span class="en">When nothing comes back: REPLAY_TIMER and REPLAY_NUM</span></h2>
+  <div class="cols">
+    <div class="card dll">
+      <h3>REPLAY_TIMER</h3>
+      <ul class="small">
+        <li><span class="zh">Ack 或 Nak 遺失，且仍有未確認 TLP → 逾時 → 重送</span><span class="en">Ack or Nak lost while TLPs are outstanding → timeout → replay</span></li>
+        <li><span class="zh">記 Replay Timer Timeout（可更正錯誤）</span><span class="en">logs Replay Timer Timeout (correctable)</span></li>
+        <li><span class="zh">Recovery 期間暫停</span><span class="en">paused during Recovery</span></li>
+      </ul>
+    </div>
+    <div class="card phy">
+      <h3>REPLAY_NUM <span class="small muted">3 bit, +2</span></h3>
+      <p class="mono small">000 → 010 → 100 → 110 → 000</p>
+      <ul class="small">
+        <li><span class="zh">第 4 次沒有進展的重送 → 繞回</span><span class="en">4th replay without progress → rollover</span></li>
+        <li><span class="zh">要求 Physical Layer 重新訓練 Link</span><span class="en">asks the Physical Layer to retrain</span></li>
+        <li><b><span class="zh">Retry Buffer 保留</span><span class="en">retry buffer is kept</span></b></li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">如果 Ack 或 Nak 本身在路上遺失呢？傳送端的 REPLAY_TIMER 會在一段時間沒有進展後逾時，自動重送，並記一個可更正的 Replay Timer Timeout 錯誤。接收端收到重複的 TLP 會丟掉並回 Ack，所以重送是安全的。REPLAY_NUM 在 Non-Flit Mode 每次重送加二，連續四次都沒進展就會繞回，這時傳送端請 Physical Layer 重新訓練 Link，訓練完繼續重送。Retry Buffer 不會清掉，除非 Link 真的掉了。</p>
+    <p class="en">What if the Ack or Nak itself is lost? The sender's REPLAY_TIMER expires after a period without progress, triggers a replay automatically, and logs a correctable Replay Timer Timeout. Since the receiver drops and acknowledges duplicates, replaying is safe. In Non-Flit Mode REPLAY_NUM goes up by two on each replay. After four replays with no progress it rolls over, and the sender asks the Physical Layer to retrain the link, then continues replaying. The retry buffer is not cleared unless the link actually goes down.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">Flit Mode：以 Flit 為單位重送</span><span class="en">Flit Mode: replay by flit</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 330">
+    <g font-size="32" text-anchor="middle">
+      <rect x="20" y="40" width="944" height="110" rx="12" class="tl" stroke-width="3"/><text x="492" y="90" class="txt">TLP bytes</text><text x="492" y="130" class="txt-muted" font-size="26">236 B</text>
+      <rect x="964" y="40" width="200" height="110" rx="12" class="dll" stroke-width="3"/><text x="1064" y="90" class="txt">DLP</text><text x="1064" y="130" class="txt-muted" font-size="26">6 B</text>
+      <rect x="1164" y="40" width="216" height="110" rx="12" class="acc" stroke-width="3"/><text x="1272" y="90" class="txt">CRC</text><text x="1272" y="130" class="txt-muted" font-size="26">8 B</text>
+      <rect x="1380" y="40" width="200" height="110" rx="12" class="phy" stroke-width="3"/><text x="1480" y="90" class="txt">ECC</text><text x="1480" y="130" class="txt-muted" font-size="26">6 B</text>
+    </g>
+    <text x="800" y="200" text-anchor="middle" class="txt" font-size="32">256-byte flit · DLP 0–1: 10-bit Seq or Ack/Nak field · DLP 2–5: DLLP, …</text>
+    <text x="800" y="270" text-anchor="middle" class="txt-muted" font-size="28">Payload flits: Seq 1–1023 · NOP flits use none · no per-TLP Seq or LCRC</text>
+  </svg>
+  </div>
+  <div class="cols">
+    <div class="card tl"><h3>Standard Nak</h3><p class="small"><span class="zh">重送 N 之後所有未確認的 Flit</span><span class="en">replay every unacknowledged flit after N</span></p></div>
+    <div class="card sw"><h3>Selective Nak</h3><p class="small"><span class="zh">只重送 N + 1，後面的先存在 RX Retry Buffer</span><span class="en">replay only N + 1; later flits wait in the RX retry buffer</span></p></div>
+  </div>
+  <aside class="notes">
+    <p class="zh">在 Flit Mode，六十四 GT/s 必用，其他速率可協商。Data Link Layer 不再替每個 TLP 加序號和 LCRC，而是以兩百五十六位元組的 Flit 為單位。每個 Flit 有兩百三十六位元組放 TLP，六位元組 DLP，八位元組 CRC，六位元組 ECC。Payload Flit 的序號是十位元，從一到一千零二十三，NOP Flit 不消耗序號。Ack 和 Nak 改寫在 DLP 裡。Standard Nak 和以前一樣全部重送；Selective Nak 只要求重送 N 加一那一個 Flit，大幅減少高速下的頻寬損失。</p>
+    <p class="en">In Flit Mode, which is required at sixty-four gigatransfers per second and negotiable at other rates, the Data Link Layer no longer adds a sequence number and LCRC to each TLP. It works on two hundred fifty-six byte flits. Each flit has two hundred thirty-six bytes for TLPs, six bytes of DLP, eight bytes of CRC and six bytes of ECC. Payload flits are numbered with ten bits, from one to one thousand twenty-three; NOP flits use no number. Acks and Naks live in the DLP. A Standard Nak replays everything as before; a Selective Nak asks only for flit N plus one, saving bandwidth at high speed.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">常見誤解</span><span class="en">Common misconceptions</span></h2>
+  <ul class="zh">
+    <li>❌ Ack = 交易完成 → ✅ 只代表這一段 Link 收好</li>
+    <li>❌ 每個 TLP 要一個 Ack → ✅ Ack 是累計式，可以合併</li>
+    <li>❌ Nak 只重送壞的那一個 → ✅ Non-Flit 從最舊的全部重送</li>
+    <li>❌ 重複 TLP 是錯誤 → ✅ 丟掉並回 Ack 即可</li>
+    <li>❌ REPLAY_NUM 繞回會掉 TLP → ✅ 只重新訓練；LinkUp 維持時 Buffer 保留</li>
+    <li>❌ DLLP 也會重送 → ✅ 沒有序號，壞了就丟</li>
+  </ul>
+  <ul class="en">
+    <li>❌ Ack = transaction done → ✅ only this link received it</li>
+    <li>❌ One Ack per TLP → ✅ Acks are cumulative and can coalesce</li>
+    <li>❌ Nak replays only the bad TLP → ✅ non-Flit replays from the oldest</li>
+    <li>❌ A duplicate TLP is an error → ✅ drop it and Ack</li>
+    <li>❌ REPLAY_NUM rollover loses TLPs → ✅ it retrains; buffer kept while LinkUp holds</li>
+    <li>❌ DLLPs get replayed → ✅ no number; dropped if bad</li>
+  </ul>
+  <aside class="notes">
+    <p class="zh">整理常見誤解。第一，Ack 只代表這一段 Link 的對面收好了，TLP 過了 Switch 會在下一段 Link 重新編號，需要回應的請求（例如 Memory Read）要等到 Completion 才算完成。第二，Ack 是累計式的，可以合併。第三，Non-Flit Mode 的 Nak 會從最舊的未確認 TLP 全部重送。第四，重複的 TLP 不是錯誤。第五，REPLAY_NUM 繞回只會重新訓練 Link；只要 LinkUp 維持，Retry Buffer 就保留。第六，DLLP 沒有序號，不會被重送。</p>
+    <p class="en">Let's list the common misconceptions. First, an Ack only means the far side of this link received the TLP; after a switch it gets a new number on the next link, and a request that needs a response, such as a memory read, is done only when its Completion arrives. Second, Acks are cumulative and can be coalesced. Third, in Non-Flit Mode a Nak replays everything from the oldest unacknowledged TLP. Fourth, a duplicate TLP is not an error. Fifth, a REPLAY_NUM rollover only retrains the link; as long as LinkUp holds, the retry buffer is kept. Sixth, DLLPs have no sequence number and are never replayed.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">回到規格：該讀哪裡</span><span class="en">Back to the spec: what to read</span></h2>
+  <table>
+    <tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">重點</span><span class="en">Focus</span></th></tr>
+    <tr><td>§3.2–3.2.1</td><td><span class="zh">DL 狀態機、Figure 3-2</span><span class="en">DL state machine, Figure 3-2</span></td></tr>
+    <tr><td>§3.6.1–3.6.2</td><td><span class="zh">傳送端計數器、LCRC、重送、REPLAY_TIMER</span><span class="en">TX counters, LCRC, replay, REPLAY_TIMER</span></td></tr>
+    <tr><td>§3.6.3</td><td><span class="zh">接收端規則、Table 3-10 ~ 3-12 Ack Latency</span><span class="en">RX rules, Tables 3-10 to 3-12 Ack latency</span></td></tr>
+    <tr><td>§3.5</td><td><span class="zh">Table 3-5 DLLP 類型（查閱）</span><span class="en">Table 3-5 DLLP types (look up)</span></td></tr>
+    <tr><td>§4.2.3.4.2.1</td><td><span class="zh">Flit 序號與 Standard / Selective Nak（略讀）</span><span class="en">Flit sequence numbers, Standard / Selective Nak (skim)</span></td></tr>
+  </table>
+  <p class="small muted" style="margin-top:24px"><span class="zh">下一章：Physical Layer 與 LTSSM →</span><span class="en">Next: the Physical Layer and LTSSM →</span></p>
+  <aside class="notes">
+    <p class="zh">現在可以回到規格了。先讀三點二節的 DL 狀態機和 Figure 3-2。接著是本章核心：三點六點一和三點六點二節的傳送端規則，包括計數器、LCRC、重送和 REPLAY_TIMER；再讀三點六點三節的接收端規則和 Ack Latency 表格。DLLP 類型在 Table 3-5，需要時查閱。Flit Mode 的四點二點三點四點二點一節先略讀定義。下一章，我們要往下走到 Physical Layer，看 LTSSM 怎麼把 Link 帶起來。</p>
+    <p class="en">Now you're ready for the spec. Start with the DL state machine in section 3.2 and Figure 3-2. Then the core of this chapter: the transmitter rules in sections 3.6.1 and 3.6.2, covering counters, LCRC, replay and REPLAY_TIMER, followed by the receiver rules and Ack latency tables in section 3.6.3. Look up DLLP types in Table 3-5 when needed. For Flit Mode, skim the definitions in section 4.2.3.4.2.1. Next chapter, we go down to the Physical Layer and see how the LTSSM brings a link up.</p>
+  </aside>
+</section>
+
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/slides.js"></script>

@@ -1,76 +1,449 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:04.184
-This chapter looks at hDM decoders & interleaving.
+1
+00:00:00.000 --> 00:00:02.967
+Welcome to chapter five of the CXL spec guide.
 
-00:00:04.267 --> 00:00:13.115
-From HPA to DPA: CFMWS, host-bridge/switch/device decoding and interleave arithmetic.
+2
+00:00:02.967 --> 00:00:09.159
+Last chapter covered CXL.mem messages, but every request carries just one host address, the HPA.
 
-00:00:13.600 --> 00:00:19.753
-Two Type 3 devices interleave at 256-byte granularity with an aligned region base.
+3
+00:00:09.159 --> 00:00:14.705
+When a system has several memory devices, who decides which device an address goes to,
 
-00:00:19.837 --> 00:00:25.025
-Which target receives an access 768 bytes from that base?
+4
+00:00:14.705 --> 00:00:17.156
+and where it lands inside that device?
 
-00:00:25.600 --> 00:00:30.379
-Check whether the HPA is inside the enabled region's base and size.
+5
+00:00:17.156 --> 00:00:20.445
+The HDM decoders in every component along the path.
 
-00:00:30.462 --> 00:00:35.410
-An in-range access follows the configured targets and interleave parameters.
+6
+00:00:20.445 --> 00:00:25.670
+In this chapter we'll learn two calculations: choosing a target from the address,
 
-00:00:36.000 --> 00:00:42.813
-In a single-stage round-robin model, subtract region base from HPA and divide by granularity.
+7
+00:00:25.670 --> 00:00:29.088
+and converting the address into the device's own DPA.
 
-00:00:42.896 --> 00:00:47.855
-The quotient is the stripe number and the remainder is the offset within that stripe.
+8
+00:00:29.800 --> 00:00:31.671
+Let's start with a prediction.
 
-00:00:48.400 --> 00:00:51.889
-Take the stripe number modulo the number of ways.
+9
+00:00:31.671 --> 00:00:37.098
+This is the topology from spec Figure 9-17: one host bridge with two switches below it,
 
-00:00:51.972 --> 00:01:03.605
-In this example, offsets 0, 256, 512, and 768 bytes select 0, 1, 0, and 1.
+10
+00:00:37.098 --> 00:00:40.777
+each switch connected to four memory devices, eight in all.
 
-00:01:03.688 --> 00:01:06.272
-Check the configured target order.
+11
+00:00:40.777 --> 00:00:45.892
+The host bridge interleaves two ways at four kilobytes, looking at HPA bit twelve.
 
-00:01:06.800 --> 00:01:10.304
-Upstream decoders route a request downstream.
+12
+00:00:45.892 --> 00:00:51.007
+Each switch interleaves four ways at one kilobyte, looking at bits ten and eleven.
 
-00:01:10.387 --> 00:01:14.146
-An endpoint decoder determines its device address.
+13
+00:00:51.007 --> 00:00:53.439
+The region starts at sixteen terabytes.
 
-00:01:14.229 --> 00:01:21.608
-Real platforms also require checking multilevel interleave, DPA base, and device-specific
+14
+00:00:53.439 --> 00:00:57.368
+The host reads sixteen terabytes plus hex three four zero zero.
 
-00:01:21.691 --> 00:01:23.455
-capabilities.
+15
+00:00:57.368 --> 00:01:01.984
+Which device does it reach, and what is the DPA offset inside that device?
 
-00:01:24.000 --> 00:01:28.409
-Integer division by 256 gives stripe 3.
+16
+00:01:02.700 --> 00:01:06.845
+A CXL.mem request carries only an HPA, the address the host sees,
 
-00:01:28.492 --> 00:01:32.561
-The remainder after dividing 3 by two selects target 1.
+17
+00:01:06.845 --> 00:01:10.481
+but each device has its own DPA space starting from zero.
 
-00:01:32.644 --> 00:01:38.052
-This is a simplified single-stage, equal-granularity round-robin example.
+18
+00:01:10.481 --> 00:01:16.986
+So the HDM decoders along the path must decide where an HPA goes and where it lands inside the device.
 
-00:01:38.600 --> 00:01:42.424
-Which decoder type resolves the local device address?
+19
+00:01:16.986 --> 00:01:22.917
+If each device simply owned a separate HPA range, streaming access would hit one device only.
 
-00:01:42.507 --> 00:01:48.066
-HPA is in the host physical address space and DPA is local to the device.
+20
+00:01:22.917 --> 00:01:28.593
+Interleaving rotates consecutive addresses across several devices at a fixed granularity,
 
-00:01:48.149 --> 00:01:53.628
-Configured decoders connect them, and one region can span several devices.
+21
+00:01:28.593 --> 00:01:33.121
+so their bandwidth adds up, just as a CPU spreads DRAM across channels.
 
-00:01:53.711 --> 00:01:56.355
-The answer is Endpoint decoder.
+22
+00:01:33.121 --> 00:01:38.988
+The Base and Size of an interleave set must be multiples of two hundred fifty-six megabytes.
 
-00:01:56.800 --> 00:02:01.029
-Draw HDM routing and address mapping from the software view.
+23
+00:01:39.700 --> 00:01:41.984
+An HPA passes through these levels.
 
-00:02:01.112 --> 00:02:05.661
-Find HDM decoder capabilities and control registers.
+24
+00:01:41.984 --> 00:01:47.010
+At the top is the CFMWS, which platform firmware puts in the ACPI CEDT table.
 
-00:02:05.744 --> 00:02:08.223
-Continue with Chapter 6.
+25
+00:01:47.010 --> 00:01:50.470
+It isn't a routing step but a description for the OS.
+
+26
+00:01:50.470 --> 00:01:54.777
+It describes a fixed HPA window, interleaving across host bridges,
+
+27
+00:01:54.777 --> 00:01:57.845
+usage restrictions and the target host bridges.
+
+28
+00:01:57.845 --> 00:02:04.241
+Next, the host bridge HDM decoder checks whether the address lies between Base and Base plus Size,
+
+29
+00:02:04.241 --> 00:02:07.048
+and picks a root port from its target list.
+
+30
+00:02:07.048 --> 00:02:11.617
+The upstream switch port decoder picks a downstream port the same way.
+
+31
+00:02:11.617 --> 00:02:14.685
+Finally, the device decoder has no target list;
+
+32
+00:02:14.685 --> 00:02:16.708
+it converts the HPA into a DPA.
+
+33
+00:02:17.408 --> 00:02:19.505
+Interleaving has two parameters.
+
+34
+00:02:19.505 --> 00:02:25.993
+IW is how many targets take turns, and IG is how many consecutive bytes each target gets at a time.
+
+35
+00:02:25.993 --> 00:02:29.204
+Both are encoded in the decoder control register.
+
+36
+00:02:29.204 --> 00:02:36.282
+Granularity is two hundred fifty-six times two to the power IG, so an IG of two means one kilobyte, not two.
+
+37
+00:02:36.282 --> 00:02:40.148
+IW values zero to three mean one, two, four and eight ways,
+
+38
+00:02:40.148 --> 00:02:44.670
+and a host bridge or switch can't exceed its advertised target count.
+
+39
+00:02:44.670 --> 00:02:45.915
+Four means sixteen;
+
+40
+00:02:45.915 --> 00:02:51.420
+eight, nine and hex A mean three, six and twelve, which only memory devices may use,
+
+41
+00:02:51.420 --> 00:02:53.386
+each with its own capable bit.
+
+42
+00:02:53.386 --> 00:02:57.515
+Host bridges and switches must support all seven granularities;
+
+43
+00:02:57.515 --> 00:03:00.464
+a device supports at least one of two groups.
+
+44
+00:03:01.208 --> 00:03:04.234
+Host bridge and switch decoding takes two steps.
+
+45
+00:03:04.234 --> 00:03:09.782
+First, find a committed decoder whose Base to Base plus Size range contains the address.
+
+46
+00:03:09.782 --> 00:03:13.690
+Second, take IW bits of the HPA starting at bit IG plus eight.
+
+47
+00:03:13.690 --> 00:03:17.347
+That is the interleave way, which indexes the target list.
+
+48
+00:03:17.347 --> 00:03:23.273
+Here is the spec's example: IW is two and IG is one, so we take two bits starting at bit nine.
+
+49
+00:03:23.273 --> 00:03:29.640
+For one hundred twenty-nine gigabytes plus one thousand twenty-eight, bits ten and nine are one zero,
+
+50
+00:03:29.640 --> 00:03:30.712
+which is way two.
+
+51
+00:03:30.712 --> 00:03:37.016
+Because Base is a multiple of two hundred fifty-six megabytes, there's no need to subtract it first.
+
+52
+00:03:37.716 --> 00:03:40.184
+A device only receives its own chunks.
+
+53
+00:03:40.184 --> 00:03:44.861
+If it used the HPA offset as the DPA, its memory would be full of holes.
+
+54
+00:03:44.861 --> 00:03:48.953
+So the device decoder does the opposite: for power-of-two ways,
+
+55
+00:03:48.953 --> 00:03:56.033
+it removes the IW bits used for target selection and shifts the higher bits down, packing its chunks tightly.
+
+56
+00:03:56.033 --> 00:03:59.995
+The spec's example is eight-way at five hundred twelve bytes.
+
+57
+00:03:59.995 --> 00:04:04.022
+The HPA offset is hex four zero zero zero zero four zero four.
+
+58
+00:04:04.022 --> 00:04:08.634
+Removing bits nine to eleven gives eight zero zero zero zero zero four.
+
+59
+00:04:08.634 --> 00:04:13.051
+Adding this decoder's DPABase of four gigabytes gives the final DPA.
+
+60
+00:04:13.051 --> 00:04:17.923
+For three, six and twelve ways, the upper part is divided by three instead,
+
+61
+00:04:17.923 --> 00:04:20.196
+and the low bits are kept the same.
+
+62
+00:04:20.916 --> 00:04:22.637
+DPABase is not a register;
+
+63
+00:04:22.637 --> 00:04:25.286
+the device accumulates it during commit.
+
+64
+00:04:25.286 --> 00:04:27.669
+Decoder zero starts at its DPA Skip.
+
+65
+00:04:27.669 --> 00:04:33.694
+Each later decoder continues after the DPA used by the previous one, plus its own DPA Skip;
+
+66
+00:04:33.694 --> 00:04:37.467
+the amount used is the previous Size divided by its ways.
+
+67
+00:04:37.467 --> 00:04:43.492
+In our example, all skips are zero, and decoder zero is thirty-two gigabytes at eight ways,
+
+68
+00:04:43.492 --> 00:04:49.186
+so each device uses only four gigabytes, and decoder one starts at DPA four gigabytes.
+
+69
+00:04:49.186 --> 00:04:53.555
+DPA Skip lets software leave a stretch of DPA unmapped on purpose.
+
+70
+00:04:53.555 --> 00:04:59.580
+On a device it occupies the same register slots that hold the target list on a host bridge.
+
+71
+00:05:00.316 --> 00:05:04.132
+The host bridge and switches can interleave at the same time,
+
+72
+00:05:04.132 --> 00:05:11.013
+as long as each level uses different but adjacent HPA bits, and no interleave set has more than eight devices.
+
+73
+00:05:11.013 --> 00:05:16.769
+In Figure 9-17, the host bridge splits the region in two at four kilobytes using bit twelve.
+
+74
+00:05:16.769 --> 00:05:21.773
+Each switch splits its half into four at one kilobyte using bits ten and eleven.
+
+75
+00:05:21.773 --> 00:05:28.092
+From the devices' point of view, the whole region is eight-way at one kilobyte on bits ten to twelve.
+
+76
+00:05:28.092 --> 00:05:33.534
+So the host bridge decoder uses IW one and IG four, the switches use IW two and IG two,
+
+77
+00:05:33.534 --> 00:05:36.412
+and all eight devices use IW three and IG two.
+
+78
+00:05:37.116 --> 00:05:39.126
+Back to the opening prediction.
+
+79
+00:05:39.126 --> 00:05:45.222
+Hex three four zero zero in binary is zero zero one one, zero one zero zero, then eight zeros.
+
+80
+00:05:45.222 --> 00:05:48.464
+The host bridge looks at bit twelve, which is one,
+
+81
+00:05:48.464 --> 00:05:52.354
+so it picks way one: the root port in target list entry one.
+
+82
+00:05:52.354 --> 00:05:55.597
+The switch looks at bits eleven and ten, zero one,
+
+83
+00:05:55.597 --> 00:06:00.460
+so it also picks way one: the downstream port in its target list entry one.
+
+84
+00:06:00.460 --> 00:06:06.101
+Overall, the device position is bits twelve to ten, one zero one, which is device five.
+
+85
+00:06:06.101 --> 00:06:12.132
+The device removes those three bits, so offset bit thirteen moves down to DPA offset bit ten,
+
+86
+00:06:12.132 --> 00:06:15.569
+and the DPA offset is hex four hundred, one kilobyte.
+
+87
+00:06:15.569 --> 00:06:22.572
+Check: device five's chunks start at five, thirteen, twenty-one kilobytes, and thirteen is its second chunk.
+
+88
+00:06:23.316 --> 00:06:30.097
+To program a decoder, software writes Base, Size, IG, IW, and the target list or, on a device, DPA Skip,
+
+89
+00:06:30.097 --> 00:06:34.792
+plus Target Range Type and BI where applicable, then sets Commit to one.
+
+90
+00:06:34.792 --> 00:06:40.334
+Within ten milliseconds the decoder must set either Committed or Error Not Committed.
+
+91
+00:06:40.334 --> 00:06:47.506
+If Lock On Commit is also set, hardware checks first: decoders are committed in order and each Base is no lowe
+
+92
+00:06:47.506 --> 00:06:53.765
+r than the end of the previous one, the range can't wrap, Size is a multiple of three for three,
+
+93
+00:06:53.765 --> 00:06:58.264
+six and twelve ways, and host bridge and switch targets are distinct.
+
+94
+00:06:58.264 --> 00:07:00.416
+After that the fields are locked.
+
+95
+00:07:00.416 --> 00:07:03.285
+When no decoder matches, writes are dropped;
+
+96
+00:07:03.285 --> 00:07:08.892
+reads get MemData-NXM from a component that supports it, otherwise all ones or poison.
+
+97
+00:07:09.616 --> 00:07:12.203
+Let's list the common misconceptions.
+
+98
+00:07:12.203 --> 00:07:18.427
+First, IG and IW are encoded: an IG of two is one kilobyte, an IW of three is eight ways,
+
+99
+00:07:18.427 --> 00:07:20.106
+and eight is three ways.
+
+100
+00:07:20.106 --> 00:07:24.022
+Second, with interleaving the DPA is not HPA minus Base;
+
+101
+00:07:24.022 --> 00:07:27.029
+the target-select bits must be removed too.
+
+102
+00:07:27.029 --> 00:07:33.532
+Third, the host bridge and upstream switch port decoders choose the route, not the root port.
+
+103
+00:07:33.532 --> 00:07:39.407
+Fourth, in multi-level interleaving each level must use different and adjacent bits.
+
+104
+00:07:39.407 --> 00:07:46.120
+Fifth, CFMWS is a description from firmware to the OS through ACPI, not an HDM decoder register.
+
+105
+00:07:46.820 --> 00:07:49.246
+Now you're ready for the spec.
+
+106
+00:07:49.246 --> 00:07:56.606
+Start with Memory Interleaving in section 9.13.1: the five parameters of an interleave set,
+
+107
+00:07:56.606 --> 00:08:01.540
+and the one- to three-level examples in Figures 9-16 to 9-18.
+
+108
+00:08:01.540 --> 00:08:09.465
+Then read the Decoder Control register in section 8.2.4.20.7 and remember the IG and IW encodings.
+
+109
+00:08:09.465 --> 00:08:17.634
+Next, read the commit checks in sections 8.2.4.20.12 and 13, along with the two implementation notes,
+
+110
+00:08:17.634 --> 00:08:20.788
+which contain complete worked examples.
+
+111
+00:08:20.788 --> 00:08:23.295
+Skim CFMWS in section 9.18.1.3.
+
+112
+00:08:23.295 --> 00:08:28.148
+Next chapter, we'll go down to the CXL link layer and flits.

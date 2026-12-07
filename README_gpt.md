@@ -15,6 +15,13 @@
 - 生成兩站全部的繁中與英文旁白 MP4 和 WebVTT。使用本機 Windows 語音與 FFmpeg CPU 編碼。影片採 1280 × 720、H.264 和 AAC，字幕依每句音訊的長度計時。
 - 修正手機章節頁的水平溢出、完成狀態的即時更新，並讓投影片連結沿用頁面語言。各章可分別下載當前語言的字幕。
 
+## 2026-12-07 深化第 04、05 章
+
+- PCIe 04（Data Link Layer）投影片改寫為 13 張，含 Ack／Nak 重送實例；依規格修正後重製影片。
+- PCIe 05（Physical Layer 與 LTSSM）章節頁重寫：編碼與頻寬計算器、LTSSM 狀態圖、Equalization 四階段、可互動的 LTSSM 模擬器（含 x8、32 GT/s 等化失敗情境）；新投影片 15 張與中英文影片。
+- CXL 05（HDM Decoder）章節頁重寫：IW／IG 編碼、規格範例的 Target 選擇與 HPA→DPA 換算、DPA Skip、多層交錯計算器（HB 1/2/4 路 × Switch 1/2/4/8 路）、Commit 與 Lock On Commit；新投影片 13 張與中英文影片。
+- 以上內容皆對照 PCIe 6.4／CXL 3.2 規格文字，並經 codex CLI 審閱後修正。
+
 ## 開啟課程
 
 直接用瀏覽器開啟 [index.html](index.html)，即可閱讀教材、操作練習、開啟投影片及播放影片。投影片按 `L` 切換語系，按 `N` 開關講稿。

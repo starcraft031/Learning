@@ -1,70 +1,377 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:05.649
-This chapter looks at cXL.mem: host access to device memory.
+1
+00:00:00.000 --> 00:00:02.898
+Welcome to chapter four of the CXL spec guide.
 
-00:00:05.732 --> 00:00:16.265
-M2S/S2M messages, MemRd/MemWr, metadata, Back-Invalidate (BI) and typical flows.
+2
+00:00:02.898 --> 00:00:09.827
+Our topic is CXL.mem, the protocol that lets the host use device-attached memory with ordinary reads and write
 
-00:00:16.800 --> 00:00:20.619
-The CPU reads a mapped CXL memory address.
+3
+00:00:09.827 --> 00:00:09.953
+s.
 
-00:00:20.702 --> 00:00:24.581
-What roles do the host and device play in the transaction?
+4
+00:00:09.953 --> 00:00:13.858
+We'll cover its six message channels, the most common opcodes,
 
-00:00:25.000 --> 00:00:30.928
-In a host access to device memory, the master normally issues an M2S request.
+5
+00:00:13.858 --> 00:00:20.158
+what the two small metadata fields really record, and the read and write flows of a memory expander.
 
-00:00:31.012 --> 00:00:35.800
-The subordinate returns S2M responses and read data where appropriate.
+6
+00:00:20.158 --> 00:00:23.685
+Finally we'll look at Back-Invalidate, added in CXL 3.0,
 
-00:00:36.400 --> 00:00:40.159
-A read starts with a request and waits for device data.
+7
+00:00:23.685 --> 00:00:27.528
+which lets the device ask the host to give a cache line back.
 
-00:00:40.242 --> 00:00:44.785
-A write sends data and tracks its required completion information.
+8
+00:00:28.228 --> 00:00:33.884
+On PCIe, a CPU can only reach device memory through MMIO: uncacheable, high latency,
 
-00:00:44.869 --> 00:00:48.798
-The message class narrows the opcode tables to consult.
+9
+00:00:33.884 --> 00:00:37.453
+and data often has to be copied to host memory first.
 
-00:00:49.400 --> 00:00:58.823
-When comparing HDM-H, HDM-D, and HDM-DB flows, mark the data owner, coherence manager, and message
+10
+00:00:37.453 --> 00:00:38.867
+CXL.mem changes that.
 
-00:00:58.906 --> 00:01:01.860
-requirements of the selected memory mode.
+11
+00:00:38.867 --> 00:00:44.389
+The device's memory becomes part of the system physical address space, called HDM.
 
-00:01:02.400 --> 00:01:07.279
-In supported modes the device can initiate handling of host cache copies.
+12
+00:00:44.389 --> 00:00:50.718
+The CPU's coherency engine reads and writes it in 64-byte cache lines, just like its own DRAM.
 
-00:01:07.362 --> 00:01:14.665
-Use the direction and completion conditions of BISnp and BIRsp to identify this part of a trace.
+13
+00:00:50.718 --> 00:00:56.644
+The spec calls the requesting host the Master and the responding device the Subordinate.
 
-00:01:15.200 --> 00:01:19.849
-HDM decoding steers the host's request to the target device.
+14
+00:00:57.344 --> 00:01:01.262
+One CXL.mem protocol serves three kinds of memory region.
 
-00:01:19.932 --> 00:01:26.470
-For ordinary host access, the host is the master and the device handles the request and returns the
+15
+00:01:01.262 --> 00:01:04.080
+In HDM-H only the host caches the memory;
 
-00:01:26.554 --> 00:01:29.168
-appropriate response or data.
+16
+00:01:04.080 --> 00:01:08.753
+it's the typical Type 3 expander and the device tracks no coherence.
 
-00:01:29.600 --> 00:01:33.399
-What should you check to locate the applicable opcode table?
+17
+00:01:08.753 --> 00:01:16.313
+HDM-D is for legacy Type 2 accelerators that also cache the memory and coordinate with the host over CXL.cache
 
-00:01:33.482 --> 00:01:40.390
-Identify the memory coherence type before interpreting metadata, snoop behavior, or back-invalidate
+18
+00:01:16.313 --> 00:01:16.382
+.
 
-00:01:40.473 --> 00:01:42.013
-traffic.
+19
+00:01:16.382 --> 00:01:20.368
+HDM-DB instead uses CXL.mem's own Back-Invalidate channel.
 
-00:01:42.096 --> 00:01:45.245
-The answer is Direction and message class.
+20
+00:01:20.368 --> 00:01:27.104
+Both of these device-coherent types contain a DCOH that snoops device caches and updates metadata.
 
-00:01:45.800 --> 00:01:50.973
-Identify master and subordinate roles, message directions, and opcodes.
+21
+00:01:27.844 --> 00:01:32.235
+CXL.mem has three message classes in each direction.
 
-00:01:51.057 --> 00:01:55.730
-Compare flows to device-attached memory and Type 3 HDM-H.
+22
+00:01:32.235 --> 00:01:39.412
+From host to device, M2S, there are requests without data, called Req, such as MemRd;
 
-00:01:55.814 --> 00:01:58.203
-Continue with Chapter 5.
+23
+00:01:39.412 --> 00:01:44.309
+requests with 64 bytes of data, called RwD, such as MemWr;
+
+24
+00:01:44.309 --> 00:01:47.771
+and BIRsp, which answers Back-Invalidate.
+
+25
+00:01:47.771 --> 00:01:53.850
+From device to host, S2M, there are no-data responses, NDR, such as Cmp;
+
+26
+00:01:53.850 --> 00:01:57.059
+data responses, DRS, carrying MemData;
+
+27
+00:01:57.059 --> 00:01:59.761
+and BISnp, issued by the device.
+
+28
+00:01:59.761 --> 00:02:04.996
+The two dashed BI channels exist only with 256B and PBR flits.
+
+29
+00:02:05.744 --> 00:02:08.779
+Each channel has its own opcode table.
+
+30
+00:02:08.779 --> 00:02:17.086
+The ones you'll meet most are MemRd and MemInv on Req, MemWr and MemWrPtl on RwD, the Cmp family on NDR,
+
+31
+00:02:17.086 --> 00:02:18.603
+and MemData on DRS.
+
+32
+00:02:18.603 --> 00:02:26.111
+A few fields recur: the address carries only bits 6 to 51, because the unit is a 64-byte line.
+
+33
+00:02:26.111 --> 00:02:32.900
+The 16-bit Tag is reflected in the response, and the spec says it need not be unique.
+
+34
+00:02:32.900 --> 00:02:40.328
+Poison appears only in the data-carrying RwD and DRS, and DevLoad rides in every NDR and DRS.
+
+35
+00:02:41.044 --> 00:02:43.410
+A request carries two 2-bit fields.
+
+36
+00:02:43.410 --> 00:02:48.413
+MetaField says whether to update metadata, and MetaValue is the new value.
+
+37
+00:02:48.413 --> 00:02:53.619
+For HDM-D and HDM-DB, MetaValue's I, S and A don't describe the device cache.
+
+38
+00:02:53.619 --> 00:02:56.459
+They describe what copy the host may hold.
+
+39
+00:02:56.459 --> 00:03:01.800
+I means no host copy, S means at most shared, and A means anything is possible.
+
+40
+00:03:01.800 --> 00:03:05.992
+Think of it as a small directory stored next to device memory.
+
+41
+00:03:05.992 --> 00:03:09.643
+SnpType tells the DCOH whether to snoop device caches.
+
+42
+00:03:09.643 --> 00:03:14.308
+For HDM-H, the two bits are host-defined and SnpType is always No-Op.
+
+43
+00:03:15.044 --> 00:03:21.495
+The HDM-H region of a memory expander has no DCOH, so its flows reduce to reads and writes.
+
+44
+00:03:21.495 --> 00:03:26.954
+For a read, the host sends MemRd and the device returns a single DRS MemData.
+
+45
+00:03:26.954 --> 00:03:31.420
+No NDR is needed, because coherence is entirely the host's job.
+
+46
+00:03:31.420 --> 00:03:39.006
+For a write, the host sends MemWr with 64 bytes on the RwD channel, and the device answers with an NDR Cmp.
+
+47
+00:03:39.006 --> 00:03:46.804
+Unlike a posted PCIe write, the spec only guarantees the data is visible to later accesses after the write com
+
+48
+00:03:46.804 --> 00:03:47.300
+pletes.
+
+49
+00:03:48.044 --> 00:03:56.418
+For device-coherent HDM-D and HDM-DB, the opcode, MetaValue and SnpType together set the expected response.
+
+50
+00:03:56.418 --> 00:04:02.132
+To read with ownership, the host sends MemRd with MetaValue A and SnpInv,
+
+51
+00:04:02.132 --> 00:04:07.454
+and the device returns two messages: an NDR Cmp-E and a DRS MemData.
+
+52
+00:04:07.454 --> 00:04:12.619
+For a shared copy, it uses S with SnpData and gets Cmp-S or Cmp-E.
+
+53
+00:04:12.619 --> 00:04:15.985
+For ownership without data, it uses MemInv.
+
+54
+00:04:15.985 --> 00:04:18.411
+This is Table 3-39 in the spec;
+
+55
+00:04:18.411 --> 00:04:21.620
+Appendix C lists every legal combination.
+
+56
+00:04:22.344 --> 00:04:29.236
+An HDM-DB device keeps an inclusive snoop filter recording which of its lines the host has cached.
+
+57
+00:04:29.236 --> 00:04:30.994
+Here is spec Figure 3-21.
+
+58
+00:04:30.994 --> 00:04:37.745
+The host reads X, but the snoop filter is full, so the device must evict Y and sends BISnpInv Y.
+
+59
+00:04:37.745 --> 00:04:44.426
+The host finds Y modified, writes it back on the RwD channel, and after the Cmp answers BIRspI.
+
+60
+00:04:44.426 --> 00:04:49.068
+With a free entry, the read of X completes with Cmp-E and MemData.
+
+61
+00:04:49.068 --> 00:04:55.608
+The key rule: Req may be blocked by a BISnp, but RwD never may, or the system could deadlock.
+
+62
+00:04:56.344 --> 00:04:58.459
+There are three kinds of BISnp.
+
+63
+00:04:58.459 --> 00:05:04.668
+BISnpCur wants only the current value without caching it, so the host may answer I, S or E.
+
+64
+00:05:04.668 --> 00:05:10.262
+BISnpData means the device wants Shared or Exclusive, and the host answers I or S.
+
+65
+00:05:10.262 --> 00:05:15.174
+BISnpInv wants exclusivity, and is also used for snoop-filter evictions;
+
+66
+00:05:15.174 --> 00:05:17.358
+the host may answer only BIRspI.
+
+67
+00:05:17.358 --> 00:05:21.519
+Each has a block version covering two or four adjacent lines.
+
+68
+00:05:21.519 --> 00:05:27.660
+If the host finds a BISnp colliding with one of its pending requests, it sends BIConflict,
+
+69
+00:05:27.660 --> 00:05:30.184
+and the device replies BIConflictAck.
+
+70
+00:05:30.884 --> 00:05:32.583
+A few system-level rules.
+
+71
+00:05:32.583 --> 00:05:39.244
+First, space for NDR and DRS must be pre-allocated by the requester, so responses can always sink.
+
+72
+00:05:39.244 --> 00:05:43.526
+Second, write data is only guaranteed visible after completion.
+
+73
+00:05:43.526 --> 00:05:50.119
+Third, NDR and DRS travel on different channels with no ordering, and the host pairs them by Tag.
+
+74
+00:05:50.119 --> 00:05:57.392
+The device also puts DevLoad in every response, from light load at zero zero to severe overload at one one,
+
+75
+00:05:57.392 --> 00:05:59.091
+so the host can throttle.
+
+76
+00:05:59.091 --> 00:06:06.500
+Finally, poison marks only that data as bad, and an undecodable address returns MemData-NXM filled with ones.
+
+77
+00:06:07.200 --> 00:06:10.372
+Let's collect some common misconceptions.
+
+78
+00:06:10.372 --> 00:06:13.235
+First, CXL.mem writes are not posted;
+
+79
+00:06:13.235 --> 00:06:15.324
+every write receives a Cmp.
+
+80
+00:06:15.324 --> 00:06:19.270
+Second, a read doesn't always return Cmp plus data;
+
+81
+00:06:19.270 --> 00:06:21.591
+HDM-H reads return only a DRS.
+
+82
+00:06:21.591 --> 00:06:28.631
+Third, MetaValue is not the device cache state but the device's record of the host's state.
+
+83
+00:06:28.631 --> 00:06:31.107
+Fourth, Tags need not be unique;
+
+84
+00:06:31.107 --> 00:06:33.273
+the spec says so explicitly.
+
+85
+00:06:33.273 --> 00:06:38.767
+Fifth, the Back-Invalidate channels exist only with 256B and PBR flits,
+
+86
+00:06:38.767 --> 00:06:41.784
+so 68B-flit devices can only use HDM-D.
+
+87
+00:06:42.500 --> 00:06:45.673
+Now you can return to the spec with a map.
+
+88
+00:06:45.673 --> 00:06:50.734
+Start with sections 3.3.1 through 3.3.3 for the roles and channels.
+
+89
+00:06:50.734 --> 00:06:55.493
+Sections 3.3.5 through 3.3.10 hold the field and opcode tables;
+
+90
+00:06:55.493 --> 00:06:57.230
+look them up as needed.
+
+91
+00:06:57.230 --> 00:06:59.572
+Section 3.3.12 covers ordering.
+
+92
+00:06:59.572 --> 00:07:06.975
+Then read the BISnp flows in 3.5.1 and the HDM-H flows in 3.6, and use Appendix C as a dictionary.
+
+93
+00:07:06.975 --> 00:07:15.284
+In the next chapter, we'll see how a host address passes through several levels of HDM decoders and is interle
+
+94
+00:07:15.284 --> 00:07:17.324
+aved onto device addresses.

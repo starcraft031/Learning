@@ -1,70 +1,449 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:04.334
-This chapter looks at data Link Layer: reliable delivery.
+1
+00:00:00.000 --> 00:00:01.444
+Welcome to chapter four.
 
-00:00:04.417 --> 00:00:11.620
-DLLPs, sequence numbers, LCRC, ACK/NAK and the replay buffer;
+2
+00:00:01.444 --> 00:00:07.279
+Last chapter, credits guaranteed that a receiver never drops a packet because its buffer is full.
 
-00:00:11.704 --> 00:00:13.943
-what changes in Flit Mode.
+3
+00:00:07.279 --> 00:00:09.806
+But noise on the wire can still flip bits.
 
-00:00:14.400 --> 00:00:18.359
-A brief error corrupts a packet between a switch and endpoint.
+4
+00:00:09.806 --> 00:00:13.837
+This chapter looks at the layer in the middle, the Data Link Layer.
 
-00:00:18.442 --> 00:00:24.110
-Which side can replay it, and does the CPU need to reissue its MMIO read?
+5
+00:00:13.837 --> 00:00:16.905
+It numbers each TLP, adds an LCRC and keeps a copy.
 
-00:00:24.600 --> 00:00:29.844
-In non-Flit Mode the link transmitter adds its own sequence number and LCRC.
+6
+00:00:16.905 --> 00:00:21.958
+The far side answers with an Ack when all is well and a Nak when something is wrong,
 
-00:00:29.927 --> 00:00:34.610
-It keeps a copy for retry until the required acknowledgment arrives.
+7
+00:00:21.958 --> 00:00:24.184
+and the sender replays from its copy.
 
-00:00:35.200 --> 00:00:39.648
-The receiver checks packet integrity and the expected sequence number.
+8
+00:00:24.184 --> 00:00:27.072
+At the end we'll see how Flit Mode changes this.
 
-00:00:39.732 --> 00:00:46.260
-The sequence check also identifies duplicates so replay does not deliver the same transaction twice.
+9
+00:00:27.800 --> 00:00:29.656
+Let's start with a prediction.
 
-00:00:46.800 --> 00:00:50.284
-A NAK tells the sender that retry is needed.
+10
+00:00:29.656 --> 00:00:32.315
+The link has just come up in Non-Flit Mode.
 
-00:00:50.367 --> 00:00:55.396
-A replay timer can also trigger retry when acknowledgment does not arrive.
+11
+00:00:32.315 --> 00:00:36.336
+The sender transmits four TLPs numbered zero, one, two and three.
 
-00:00:55.479 --> 00:01:00.098
-Identify the failing link direction and the earliest unacknowledged unit.
+12
+00:00:36.336 --> 00:00:39.552
+Number one is hit by noise and fails its LCRC check;
 
-00:01:00.600 --> 00:01:06.038
-Flit Mode protects and retries flits, using FEC and CRC.
+13
+00:00:39.552 --> 00:00:41.408
+the other three arrive intact.
 
-00:01:06.122 --> 00:01:12.465
-Find the mode in a trace before looking for a TLP sequence number or flit acknowledgment state.
+14
+00:00:41.408 --> 00:00:42.335
+Think about it.
 
-00:01:13.000 --> 00:01:19.953
-In this recoverable non-Flit Mode example, the transmitting side of that link retains the TLP and
+15
+00:00:42.335 --> 00:00:46.727
+Does the receiver send an Ack or a Nak, and with which sequence number?
 
-00:01:20.036 --> 00:01:22.796
-replays it from its retry buffer.
+16
+00:00:46.727 --> 00:00:49.139
+What happens when two and three arrive?
 
-00:01:22.879 --> 00:01:27.222
-The original request remains outstanding at the transaction layer.
+17
+00:00:49.139 --> 00:00:51.922
+Which TLPs does the sender replay in the end?
 
-00:01:27.800 --> 00:01:31.229
-Who holds a copy for replay in non-Flit Mode?
+18
+00:00:51.922 --> 00:00:53.345
+Write down your answer;
 
-00:01:31.312 --> 00:01:36.405
-An ACK can cover several TLPs cumulatively and applies to that one link.
+19
+00:00:53.345 --> 00:00:55.448
+the worked example will reveal it.
 
-00:01:36.489 --> 00:01:40.158
-The answer is The transmitting side of the affected link.
+20
+00:00:56.148 --> 00:01:03.063
+The Data Link Layer has one job: deliver TLPs across this one link reliably, in order, and without duplicates.
 
-00:01:40.600 --> 00:01:46.349
-Read the DLLP, sequence number, LCRC, and replay rules first.
+21
+00:01:03.063 --> 00:01:09.034
+The sender adds a sequence number and an LCRC to each TLP and keeps a copy in its retry buffer.
 
-00:01:46.432 --> 00:01:50.396
-Look up TLP format and ECRC as needed.
+22
+00:01:09.034 --> 00:01:14.566
+The receiver checks the LCRC and the sequence number, then answers with an Ack or a Nak.
 
-00:01:50.479 --> 00:01:52.868
-Continue with Chapter 5.
+23
+00:01:14.566 --> 00:01:20.097
+The layer also runs the link's life-cycle state machine and flow-control initialization.
+
+24
+00:01:20.097 --> 00:01:23.932
+The DLLPs it uses travel only between two neighbouring ports;
+
+25
+00:01:23.932 --> 00:01:25.692
+switches never forward them.
+
+26
+00:01:26.392 --> 00:01:33.080
+In Non-Flit Mode a TLP gets a twelve-bit sequence number in front and a thirty-two-bit LCRC at the end.
+
+27
+00:01:33.080 --> 00:01:38.079
+It is numbered and its copy stays in the retry buffer, so it can be replayed.
+
+28
+00:01:38.079 --> 00:01:39.378
+A DLLP is different.
+
+29
+00:01:39.378 --> 00:01:43.404
+Its first byte is the type and it ends with a sixteen-bit CRC.
+
+30
+00:01:43.404 --> 00:01:46.520
+It has no sequence number and is never replayed.
+
+31
+00:01:46.520 --> 00:01:50.416
+A corrupted DLLP is simply dropped and logged as a Bad DLLP.
+
+32
+00:01:50.416 --> 00:01:54.766
+Redundancy covers the loss: the next Ack includes the previous one,
+
+33
+00:01:54.766 --> 00:01:57.688
+and UpdateFCs are resent periodically anyway.
+
+34
+00:01:58.392 --> 00:02:05.072
+The DL state machine in section 3.2 has just four states, driven by LinkUp from the Physical Layer.
+
+35
+00:02:05.072 --> 00:02:07.433
+After reset it sits in DL_Inactive.
+
+36
+00:02:07.433 --> 00:02:13.708
+Once LinkUp is one, it goes to DL_Feature if this port supports and enables feature exchange,
+
+37
+00:02:13.708 --> 00:02:17.892
+otherwise straight to DL_Init for flow-control initialization.
+
+38
+00:02:17.892 --> 00:02:23.830
+Note that DL_Up is already reported in FC_INIT2, but TLPs wait until VC0 is initialized.
+
+39
+00:02:23.830 --> 00:02:25.854
+DL_Active is normal operation.
+
+40
+00:02:25.854 --> 00:02:29.227
+If LinkUp drops to zero it returns to DL_Inactive.
+
+41
+00:02:29.227 --> 00:02:32.736
+A function level reset does not affect the DL state.
+
+42
+00:02:33.436 --> 00:02:35.817
+A DLLP's type is in its first byte;
+
+43
+00:02:35.817 --> 00:02:37.313
+the list is Table 3-5.
+
+44
+00:02:37.313 --> 00:02:41.870
+The most common are Ack and Nak, which exist only in Non-Flit Mode.
+
+45
+00:02:41.870 --> 00:02:48.264
+Next come InitFC and UpdateFC from the last chapter, with the VC number in the low three bits.
+
+46
+00:02:48.264 --> 00:02:53.161
+Power management uses PM DLLPs, which we'll meet again in chapter eight.
+
+47
+00:02:53.161 --> 00:02:59.486
+Data Link Feature is used for feature exchange, and Link Management exists only in Flit Mode.
+
+48
+00:02:59.486 --> 00:03:02.479
+A DLLP with a bad CRC is dropped and logged;
+
+49
+00:03:02.479 --> 00:03:06.220
+an unknown type is quietly dropped and is not an error.
+
+50
+00:03:06.936 --> 00:03:11.210
+The spec describes the behaviour with a few conceptual counters.
+
+51
+00:03:11.210 --> 00:03:18.555
+On the transmitter, NEXT_TRANSMIT_SEQ is the number for the next new TLP and ACKD_SEQ is the last acknowledged
+
+52
+00:03:18.555 --> 00:03:18.822
+one.
+
+53
+00:03:18.822 --> 00:03:23.763
+REPLAY_TIMER measures time without progress and REPLAY_NUM counts replays.
+
+54
+00:03:23.763 --> 00:03:30.174
+On the receiver, NEXT_RCV_SEQ is the expected number, and NAK_SCHEDULED prevents duplicate Naks.
+
+55
+00:03:30.174 --> 00:03:35.850
+Both Ack and Nak carry NEXT_RCV_SEQ minus one, meaning everything up to here arrived.
+
+56
+00:03:35.850 --> 00:03:43.128
+Numbers wrap modulo four thousand ninety-six, so at most two thousand forty-seven TLPs can be unacknowledged.
+
+57
+00:03:43.836 --> 00:03:46.103
+The receiver checks the LCRC first.
+
+58
+00:03:46.103 --> 00:03:52.126
+If it fails, the TLP is dropped and, unless a Nak is already scheduled, one is scheduled now;
+
+59
+00:03:52.126 --> 00:03:53.680
+this is a Bad TLP error.
+
+60
+00:03:53.680 --> 00:03:56.141
+With a good LCRC it checks the number.
+
+61
+00:03:56.141 --> 00:04:02.358
+If it matches, the sequence number and LCRC are stripped, the TLP goes to the Transaction Layer,
+
+62
+00:04:02.358 --> 00:04:06.568
+the expected number goes up by one, and NAK_SCHEDULED is cleared.
+
+63
+00:04:06.568 --> 00:04:08.446
+A wrong number has two cases.
+
+64
+00:04:08.446 --> 00:04:13.433
+A duplicate seen before is dropped and acknowledged, and that's not an error.
+
+65
+00:04:13.433 --> 00:04:18.614
+A number that skips ahead means something was lost, so it is dropped with a Nak.
+
+66
+00:04:18.614 --> 00:04:23.601
+The test is whether expected minus received, modulo four thousand ninety-six,
+
+67
+00:04:23.601 --> 00:04:25.932
+is at most two thousand forty-eight.
+
+68
+00:04:26.636 --> 00:04:28.975
+Here is the answer to the prediction.
+
+69
+00:04:28.975 --> 00:04:32.388
+Zero arrives fine, so the expected number becomes one.
+
+70
+00:04:32.388 --> 00:04:38.519
+One fails its LCRC: the receiver drops it and sends a Nak carrying the expected number minus one,
+
+71
+00:04:38.519 --> 00:04:40.921
+which is zero, and sets NAK_SCHEDULED.
+
+72
+00:04:40.921 --> 00:04:45.662
+Two and three arrive, but they are not the expected one and not duplicates,
+
+73
+00:04:45.662 --> 00:04:49.264
+so they are out of order and dropped, with no second Nak.
+
+74
+00:04:49.264 --> 00:04:50.845
+The sender gets Nak zero.
+
+75
+00:04:50.845 --> 00:04:57.102
+It first purges zero from the retry buffer, because the Nak also acknowledges it, then replays one,
+
+76
+00:04:57.102 --> 00:04:58.556
+two and three in order.
+
+77
+00:04:58.556 --> 00:05:04.940
+If the three replayed TLPs all arrive within the Ack scheduling window, one Ack three can cover them.
+
+78
+00:05:05.640 --> 00:05:07.980
+What if the Ack or Nak itself is lost?
+
+79
+00:05:07.980 --> 00:05:14.075
+The sender's REPLAY_TIMER expires after a period without progress, triggers a replay automatically,
+
+80
+00:05:14.075 --> 00:05:16.784
+and logs a correctable Replay Timer Timeout.
+
+81
+00:05:16.784 --> 00:05:21.217
+Since the receiver drops and acknowledges duplicates, replaying is safe.
+
+82
+00:05:21.217 --> 00:05:24.787
+In Non-Flit Mode REPLAY_NUM goes up by two on each replay.
+
+83
+00:05:24.787 --> 00:05:27.866
+After four replays with no progress it rolls over,
+
+84
+00:05:27.866 --> 00:05:33.099
+and the sender asks the Physical Layer to retrain the link, then continues replaying.
+
+85
+00:05:33.099 --> 00:05:37.224
+The retry buffer is not cleared unless the link actually goes down.
+
+86
+00:05:37.940 --> 00:05:44.757
+In Flit Mode, which is required at sixty-four gigatransfers per second and negotiable at other rates,
+
+87
+00:05:44.757 --> 00:05:49.752
+the Data Link Layer no longer adds a sequence number and LCRC to each TLP.
+
+88
+00:05:49.752 --> 00:05:52.789
+It works on two hundred fifty-six byte flits.
+
+89
+00:05:52.789 --> 00:05:57.514
+Each flit has two hundred thirty-six bytes for TLPs, six bytes of DLP,
+
+90
+00:05:57.514 --> 00:06:00.213
+eight bytes of CRC and six bytes of ECC.
+
+91
+00:06:00.213 --> 00:06:05.613
+Payload flits are numbered with ten bits, from one to one thousand twenty-three;
+
+92
+00:06:05.613 --> 00:06:07.233
+NOP flits use no number.
+
+93
+00:06:07.233 --> 00:06:09.258
+Acks and Naks live in the DLP.
+
+94
+00:06:09.258 --> 00:06:12.227
+A Standard Nak replays everything as before;
+
+95
+00:06:12.227 --> 00:06:17.492
+a Selective Nak asks only for flit N plus one, saving bandwidth at high speed.
+
+96
+00:06:18.240 --> 00:06:20.656
+Let's list the common misconceptions.
+
+97
+00:06:20.656 --> 00:06:25.096
+First, an Ack only means the far side of this link received the TLP;
+
+98
+00:06:25.096 --> 00:06:30.972
+after a switch it gets a new number on the next link, and a request that needs a response,
+
+99
+00:06:30.972 --> 00:06:35.151
+such as a memory read, is done only when its Completion arrives.
+
+100
+00:06:35.151 --> 00:06:38.350
+Second, Acks are cumulative and can be coalesced.
+
+101
+00:06:38.350 --> 00:06:43.835
+Third, in Non-Flit Mode a Nak replays everything from the oldest unacknowledged TLP.
+
+102
+00:06:43.835 --> 00:06:46.447
+Fourth, a duplicate TLP is not an error.
+
+103
+00:06:46.447 --> 00:06:49.842
+Fifth, a REPLAY_NUM rollover only retrains the link;
+
+104
+00:06:49.842 --> 00:06:53.106
+as long as LinkUp holds, the retry buffer is kept.
+
+105
+00:06:53.106 --> 00:06:57.024
+Sixth, DLLPs have no sequence number and are never replayed.
+
+106
+00:06:57.740 --> 00:07:00.067
+Now you're ready for the spec.
+
+107
+00:07:00.067 --> 00:07:04.876
+Start with the DL state machine in section 3.2 and Figure 3-2.
+
+108
+00:07:04.876 --> 00:07:13.098
+Then the core of this chapter: the transmitter rules in sections 3.6.1 and 3.6.2, covering counters, LCRC,
+
+109
+00:07:13.098 --> 00:07:20.544
+replay and REPLAY_TIMER, followed by the receiver rules and Ack latency tables in section 3.6.3.
+
+110
+00:07:20.544 --> 00:07:23.957
+Look up DLLP types in Table 3-5 when needed.
+
+111
+00:07:23.957 --> 00:07:28.533
+For Flit Mode, skim the definitions in section 4.2.3.4.2.1.
+
+112
+00:07:28.533 --> 00:07:35.204
+Next chapter, we go down to the Physical Layer and see how the LTSSM brings a link up.
