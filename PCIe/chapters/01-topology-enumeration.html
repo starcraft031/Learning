@@ -118,7 +118,7 @@
 </figure>
 
 <h3><span class="zh">Switch：一顆晶片，軟體看到好幾個 Bridge</span><span class="en">The switch: one chip, several bridges to software</span></h3>
-<p class="zh">規格 §1.3.3 把 Switch 定義為「多個虛擬 PCI-to-PCI Bridge 的邏輯組合」（Figure 1-3）。Upstream Port 是一個 Bridge，它的 Secondary Bus 代表 Switch 的<b>內部路由邏輯</b>；每個 Downstream Port 又是一個 Bridge，從內部 bus 橋接到各自的 Link（§7.1、Figure 7-2）。所以一顆 3 埠的 Switch 會占掉 <b>2 + 1 = 3 種 bus 號</b>的位置：上游 Link（USP 所在）、內部 bus、以及每個 DSP 往下的 Link。</p>
+<p class="zh">規格 §1.3.3 把 Switch 定義為「多個虛擬 PCI-to-PCI Bridge 的邏輯組合」（Figure 1-3）。Upstream Port 是一個 Bridge，它的 Secondary Bus 代表 Switch 的<b>內部路由邏輯</b>；每個 Downstream Port 又是一個 Bridge，從內部 bus 橋接到各自的 Link（§7.1、Figure 7-2）。所以一顆 3 埠的 Switch 牽涉好幾個 bus 號：上游 Link（USP 所在的 bus）、內部 bus，以及每個 DSP 往下的 Link 各一個。</p>
 <p class="en">Spec §1.3.3 defines a switch as "a logical assembly of multiple virtual PCI-to-PCI Bridge devices" (Figure 1-3). The upstream port is one bridge whose secondary bus represents the switch's <b>internal routing logic</b>; each downstream port is another bridge from that internal bus to its own link (§7.1, Figure 7-2). So a 3-port switch involves several bus numbers: the upstream link (where the USP sits), the internal bus, and one link below each DSP.</p>
 
 <figure>
@@ -258,7 +258,175 @@
 
 <figure>
 <div class="fig">
-<!--HDRMAP-->
+<svg viewBox="0 0 800 454" role="img" aria-label="Type 0 and Type 1 configuration header layouts">
+<text x="214" y="20" text-anchor="middle" class="txt" font-weight="700" font-size="14">Type 0 header (Endpoint, RCiEP)</text>
+<text x="91.0" y="38" text-anchor="middle" class="txt-muted" font-size="10">byte 3</text>
+<text x="173.0" y="38" text-anchor="middle" class="txt-muted" font-size="10">byte 2</text>
+<text x="255.0" y="38" text-anchor="middle" class="txt-muted" font-size="10">byte 1</text>
+<text x="337.0" y="38" text-anchor="middle" class="txt-muted" font-size="10">byte 0</text>
+<text x="44" y="62" text-anchor="end" class="txt-muted t-mono" font-size="10.5">00h</text>
+<rect x="50" y="46" width="164" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="132.0" y="61.5" text-anchor="middle" class="txt" font-size="10.5">Device ID</text>
+<rect x="214" y="46" width="164" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="296.0" y="61.5" text-anchor="middle" class="txt" font-size="10.5">Vendor ID</text>
+<text x="44" y="85" text-anchor="end" class="txt-muted t-mono" font-size="10.5">04h</text>
+<rect x="50" y="69" width="164" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="132.0" y="84.5" text-anchor="middle" class="txt" font-size="10.5">Status</text>
+<rect x="214" y="69" width="164" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="296.0" y="84.5" text-anchor="middle" class="txt" font-size="10.5">Command</text>
+<text x="44" y="108" text-anchor="end" class="txt-muted t-mono" font-size="10.5">08h</text>
+<rect x="50" y="92" width="246" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="173.0" y="107.5" text-anchor="middle" class="txt" font-size="10.5">Class Code</text>
+<rect x="296" y="92" width="82" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="337.0" y="107.5" text-anchor="middle" class="txt" font-size="10.5">Revision ID</text>
+<text x="44" y="131" text-anchor="end" class="txt-muted t-mono" font-size="10.5">0Ch</text>
+<rect x="50" y="115" width="82" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="91.0" y="130.5" text-anchor="middle" class="txt" font-size="10.5">BIST</text>
+<rect x="132" y="115" width="82" height="23" class="phy" stroke-width="1"/>
+<text x="173.0" y="130.5" text-anchor="middle" class="txt" font-size="10.5">Header Type</text>
+<rect x="214" y="115" width="82" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="255.0" y="130.5" text-anchor="middle" class="txt" font-size="10.5">Lat. Timer</text>
+<rect x="296" y="115" width="82" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="337.0" y="130.5" text-anchor="middle" class="txt" font-size="10.5">Cache Line</text>
+<text x="44" y="154" text-anchor="end" class="txt-muted t-mono" font-size="10.5">10h</text>
+<rect x="50" y="138" width="328" height="23" class="tl" stroke-width="1"/>
+<text x="214.0" y="153.5" text-anchor="middle" class="txt" font-size="10.5">BAR0</text>
+<text x="44" y="177" text-anchor="end" class="txt-muted t-mono" font-size="10.5">14h</text>
+<rect x="50" y="161" width="328" height="23" class="tl" stroke-width="1"/>
+<text x="214.0" y="176.5" text-anchor="middle" class="txt" font-size="10.5">BAR1</text>
+<text x="44" y="200" text-anchor="end" class="txt-muted t-mono" font-size="10.5">18h</text>
+<rect x="50" y="184" width="328" height="23" class="tl" stroke-width="1"/>
+<text x="214.0" y="199.5" text-anchor="middle" class="txt" font-size="10.5">BAR2</text>
+<text x="44" y="223" text-anchor="end" class="txt-muted t-mono" font-size="10.5">1Ch</text>
+<rect x="50" y="207" width="328" height="23" class="tl" stroke-width="1"/>
+<text x="214.0" y="222.5" text-anchor="middle" class="txt" font-size="10.5">BAR3</text>
+<text x="44" y="246" text-anchor="end" class="txt-muted t-mono" font-size="10.5">20h</text>
+<rect x="50" y="230" width="328" height="23" class="tl" stroke-width="1"/>
+<text x="214.0" y="245.5" text-anchor="middle" class="txt" font-size="10.5">BAR4</text>
+<text x="44" y="269" text-anchor="end" class="txt-muted t-mono" font-size="10.5">24h</text>
+<rect x="50" y="253" width="328" height="23" class="tl" stroke-width="1"/>
+<text x="214.0" y="268.5" text-anchor="middle" class="txt" font-size="10.5">BAR5</text>
+<text x="44" y="292" text-anchor="end" class="txt-muted t-mono" font-size="10.5">28h</text>
+<rect x="50" y="276" width="328" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="214.0" y="291.5" text-anchor="middle" class="txt" font-size="10.5">Cardbus CIS Pointer (unused)</text>
+<text x="44" y="315" text-anchor="end" class="txt-muted t-mono" font-size="10.5">2Ch</text>
+<rect x="50" y="299" width="164" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="132.0" y="314.5" text-anchor="middle" class="txt" font-size="10.5">Subsystem ID</text>
+<rect x="214" y="299" width="164" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="296.0" y="314.5" text-anchor="middle" class="txt" font-size="10.5">Subsystem Vendor ID</text>
+<text x="44" y="338" text-anchor="end" class="txt-muted t-mono" font-size="10.5">30h</text>
+<rect x="50" y="322" width="328" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="214.0" y="337.5" text-anchor="middle" class="txt" font-size="10.5">Expansion ROM Base Address</text>
+<text x="44" y="361" text-anchor="end" class="txt-muted t-mono" font-size="10.5">34h</text>
+<rect x="50" y="345" width="246" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="173.0" y="360.5" text-anchor="middle" class="txt" font-size="10.5">Reserved</text>
+<rect x="296" y="345" width="82" height="23" class="dll" stroke-width="1"/>
+<text x="337.0" y="360.5" text-anchor="middle" class="txt" font-size="10.5">Cap. Ptr</text>
+<text x="44" y="384" text-anchor="end" class="txt-muted t-mono" font-size="10.5">38h</text>
+<rect x="50" y="368" width="328" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="214.0" y="383.5" text-anchor="middle" class="txt" font-size="10.5">Reserved</text>
+<text x="44" y="407" text-anchor="end" class="txt-muted t-mono" font-size="10.5">3Ch</text>
+<rect x="50" y="391" width="82" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="91.0" y="406.5" text-anchor="middle" class="txt" font-size="10.5">Max_Lat</text>
+<rect x="132" y="391" width="82" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="173.0" y="406.5" text-anchor="middle" class="txt" font-size="10.5">Min_Gnt</text>
+<rect x="214" y="391" width="82" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="255.0" y="406.5" text-anchor="middle" class="txt" font-size="10.5">Int. Pin</text>
+<rect x="296" y="391" width="82" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="337.0" y="406.5" text-anchor="middle" class="txt" font-size="10.5">Int. Line</text>
+<text x="614" y="20" text-anchor="middle" class="txt" font-weight="700" font-size="14">Type 1 header (Root Port, Switch Port)</text>
+<text x="491.0" y="38" text-anchor="middle" class="txt-muted" font-size="10">byte 3</text>
+<text x="573.0" y="38" text-anchor="middle" class="txt-muted" font-size="10">byte 2</text>
+<text x="655.0" y="38" text-anchor="middle" class="txt-muted" font-size="10">byte 1</text>
+<text x="737.0" y="38" text-anchor="middle" class="txt-muted" font-size="10">byte 0</text>
+<text x="444" y="62" text-anchor="end" class="txt-muted t-mono" font-size="10.5">00h</text>
+<rect x="450" y="46" width="164" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="532.0" y="61.5" text-anchor="middle" class="txt" font-size="10.5">Device ID</text>
+<rect x="614" y="46" width="164" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="696.0" y="61.5" text-anchor="middle" class="txt" font-size="10.5">Vendor ID</text>
+<text x="444" y="85" text-anchor="end" class="txt-muted t-mono" font-size="10.5">04h</text>
+<rect x="450" y="69" width="164" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="532.0" y="84.5" text-anchor="middle" class="txt" font-size="10.5">Status</text>
+<rect x="614" y="69" width="164" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="696.0" y="84.5" text-anchor="middle" class="txt" font-size="10.5">Command</text>
+<text x="444" y="108" text-anchor="end" class="txt-muted t-mono" font-size="10.5">08h</text>
+<rect x="450" y="92" width="246" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="573.0" y="107.5" text-anchor="middle" class="txt" font-size="10.5">Class Code</text>
+<rect x="696" y="92" width="82" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="737.0" y="107.5" text-anchor="middle" class="txt" font-size="10.5">Revision ID</text>
+<text x="444" y="131" text-anchor="end" class="txt-muted t-mono" font-size="10.5">0Ch</text>
+<rect x="450" y="115" width="82" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="491.0" y="130.5" text-anchor="middle" class="txt" font-size="10.5">BIST</text>
+<rect x="532" y="115" width="82" height="23" class="phy" stroke-width="1"/>
+<text x="573.0" y="130.5" text-anchor="middle" class="txt" font-size="10.5">Header Type</text>
+<rect x="614" y="115" width="82" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="655.0" y="130.5" text-anchor="middle" class="txt" font-size="10.5">Pri. Lat.</text>
+<rect x="696" y="115" width="82" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="737.0" y="130.5" text-anchor="middle" class="txt" font-size="10.5">Cache Line</text>
+<text x="444" y="154" text-anchor="end" class="txt-muted t-mono" font-size="10.5">10h</text>
+<rect x="450" y="138" width="328" height="23" class="tl" stroke-width="1"/>
+<text x="614.0" y="153.5" text-anchor="middle" class="txt" font-size="10.5">BAR0</text>
+<text x="444" y="177" text-anchor="end" class="txt-muted t-mono" font-size="10.5">14h</text>
+<rect x="450" y="161" width="328" height="23" class="tl" stroke-width="1"/>
+<text x="614.0" y="176.5" text-anchor="middle" class="txt" font-size="10.5">BAR1</text>
+<text x="444" y="200" text-anchor="end" class="txt-muted t-mono" font-size="10.5">18h</text>
+<rect x="450" y="184" width="82" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="491.0" y="199.5" text-anchor="middle" class="txt" font-size="10.5">Sec. Lat.</text>
+<rect x="532" y="184" width="82" height="23" class="sw" stroke-width="1"/>
+<text x="573.0" y="199.5" text-anchor="middle" class="txt" font-size="10.5">Subordinate</text>
+<rect x="614" y="184" width="82" height="23" class="sw" stroke-width="1"/>
+<text x="655.0" y="199.5" text-anchor="middle" class="txt" font-size="10.5">Secondary</text>
+<rect x="696" y="184" width="82" height="23" class="sw" stroke-width="1"/>
+<text x="737.0" y="199.5" text-anchor="middle" class="txt" font-size="10.5">Primary</text>
+<text x="444" y="223" text-anchor="end" class="txt-muted t-mono" font-size="10.5">1Ch</text>
+<rect x="450" y="207" width="164" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="532.0" y="222.5" text-anchor="middle" class="txt" font-size="10.5">Secondary Status</text>
+<rect x="614" y="207" width="82" height="23" class="sw" stroke-width="1"/>
+<text x="655.0" y="222.5" text-anchor="middle" class="txt" font-size="10.5">I/O Limit</text>
+<rect x="696" y="207" width="82" height="23" class="sw" stroke-width="1"/>
+<text x="737.0" y="222.5" text-anchor="middle" class="txt" font-size="10.5">I/O Base</text>
+<text x="444" y="246" text-anchor="end" class="txt-muted t-mono" font-size="10.5">20h</text>
+<rect x="450" y="230" width="164" height="23" class="sw" stroke-width="1"/>
+<text x="532.0" y="245.5" text-anchor="middle" class="txt" font-size="10.5">Memory Limit</text>
+<rect x="614" y="230" width="164" height="23" class="sw" stroke-width="1"/>
+<text x="696.0" y="245.5" text-anchor="middle" class="txt" font-size="10.5">Memory Base</text>
+<text x="444" y="269" text-anchor="end" class="txt-muted t-mono" font-size="10.5">24h</text>
+<rect x="450" y="253" width="164" height="23" class="sw" stroke-width="1"/>
+<text x="532.0" y="268.5" text-anchor="middle" class="txt" font-size="10.5">64-bit Mem Limit</text>
+<rect x="614" y="253" width="164" height="23" class="sw" stroke-width="1"/>
+<text x="696.0" y="268.5" text-anchor="middle" class="txt" font-size="10.5">64-bit Mem Base</text>
+<text x="444" y="292" text-anchor="end" class="txt-muted t-mono" font-size="10.5">28h</text>
+<rect x="450" y="276" width="328" height="23" class="sw" stroke-width="1"/>
+<text x="614.0" y="291.5" text-anchor="middle" class="txt" font-size="10.5">64-bit Base Upper 32 Bits</text>
+<text x="444" y="315" text-anchor="end" class="txt-muted t-mono" font-size="10.5">2Ch</text>
+<rect x="450" y="299" width="328" height="23" class="sw" stroke-width="1"/>
+<text x="614.0" y="314.5" text-anchor="middle" class="txt" font-size="10.5">64-bit Limit Upper 32 Bits</text>
+<text x="444" y="338" text-anchor="end" class="txt-muted t-mono" font-size="10.5">30h</text>
+<rect x="450" y="322" width="164" height="23" class="sw" stroke-width="1"/>
+<text x="532.0" y="337.5" text-anchor="middle" class="txt" font-size="10.5">I/O Limit Upper 16</text>
+<rect x="614" y="322" width="164" height="23" class="sw" stroke-width="1"/>
+<text x="696.0" y="337.5" text-anchor="middle" class="txt" font-size="10.5">I/O Base Upper 16</text>
+<text x="444" y="361" text-anchor="end" class="txt-muted t-mono" font-size="10.5">34h</text>
+<rect x="450" y="345" width="246" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="573.0" y="360.5" text-anchor="middle" class="txt" font-size="10.5">Reserved</text>
+<rect x="696" y="345" width="82" height="23" class="dll" stroke-width="1"/>
+<text x="737.0" y="360.5" text-anchor="middle" class="txt" font-size="10.5">Cap. Ptr</text>
+<text x="444" y="384" text-anchor="end" class="txt-muted t-mono" font-size="10.5">38h</text>
+<rect x="450" y="368" width="328" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="614.0" y="383.5" text-anchor="middle" class="txt" font-size="10.5">Expansion ROM Base Address</text>
+<text x="444" y="407" text-anchor="end" class="txt-muted t-mono" font-size="10.5">3Ch</text>
+<rect x="450" y="391" width="164" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="532.0" y="406.5" text-anchor="middle" class="txt" font-size="10.5">Bridge Control</text>
+<rect x="614" y="391" width="82" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="655.0" y="406.5" text-anchor="middle" class="txt" font-size="10.5">Int. Pin</text>
+<rect x="696" y="391" width="82" height="23" class="fill-soft stroke-line" stroke-width="1"/>
+<text x="737.0" y="406.5" text-anchor="middle" class="txt" font-size="10.5">Int. Line</text>
+<rect x="20" y="425" width="14" height="14" class="fill-soft stroke-line" stroke-width="1"/><text x="40" y="436" class="txt-muted" font-size="11">common / legacy</text>
+<rect x="157.0" y="425" width="14" height="14" class="phy" stroke-width="1"/><text x="177.0" y="436" class="txt-muted" font-size="11">Header Type</text>
+<rect x="269.2" y="425" width="14" height="14" class="tl" stroke-width="1"/><text x="289.2" y="436" class="txt-muted" font-size="11">BARs</text>
+<rect x="338.0" y="425" width="14" height="14" class="sw" stroke-width="1"/><text x="358.0" y="436" class="txt-muted" font-size="11">bus numbers & forwarding windows</text>
+<rect x="580.4" y="425" width="14" height="14" class="dll" stroke-width="1"/><text x="600.4" y="436" class="txt-muted" font-size="11">Capabilities Pointer</text>
+</svg>
 </div>
 <figcaption><span class="zh">圖 1-4　Type 0（左，對照 Figure 7-10）與 Type 1（右，對照 Figure 7-14）Header。注意 Type 1 在 <code>18h</code> 的三個 Bus Number 與 <code>20h–2Ch</code> 的轉送視窗；Type 0 有 6 個 BAR，Type 1 只有 2 個。</span><span class="en">Figure 1-4. Type 0 (left, cf. Figure 7-10) and Type 1 (right, cf. Figure 7-14) headers. Note Type 1's three bus numbers at <code>18h</code> and its forwarding windows at <code>20h–2Ch</code>. Type 0 has six BARs; Type 1 only two.</span></figcaption>
 </figure>
@@ -279,8 +447,8 @@
 
 <!-- ===================================================== 5 -->
 <h2 id="enum"><span class="zh">5. 深度優先列舉</span><span class="en">5. Depth-first enumeration</span></h2>
-<p class="zh">規格沒有規定列舉程式怎麼寫，但所有 BIOS/UEFI 與 OS 都用同一套源自 PCI 的深度優先演算法（下面的 Subordinate 先設 FFh 再回填是常見做法，不是規格條文）：</p>
-<p class="en">The spec does not mandate an enumeration program, but BIOS/UEFI and operating systems all use the same depth-first algorithm inherited from PCI (setting Subordinate to FFh first and fixing it on the way back is common practice, not spec text):</p>
+<p class="zh">規格沒有規定列舉程式怎麼寫，下面是 BIOS/UEFI 與 OS 常見的一種源自 PCI 的深度優先做法，範例從 bus 0 開始（下面的 Subordinate 先設 FFh 再回填是常見做法，不是規格條文）：</p>
+<p class="en">The spec does not mandate an enumeration program, but here is one common depth-first procedure inherited from PCI that BIOS/UEFI and operating systems use, starting at bus 0 in this example (setting Subordinate to FFh first and fixing it on the way back is common practice, not spec text):</p>
 <pre><code>scan(bus):
   for dev in 0..31:
     for fn in 0..7:                        # only fn 0 unless Header Type bit 7 = 1
@@ -566,13 +734,14 @@ const H = (n, w) => n.toString(16).toUpperCase().padStart(w, '0');
       ['Reg Num [7:2]', H((f.off >> 2) & 0x3F, 2), 'var(--l-phy-soft)'],
       ['[1:0]', String(f.off & 3), 'var(--bg-soft)']];
     $('ec-bar').innerHTML = seg.map(s => `<div style="flex:1; min-width:70px; background:${s[2]}; border:1px solid var(--line); border-radius:6px; padding:3px 6px; text-align:center"><div style="font-size:.7rem; color:var(--muted)">${s[0]}</div><b>${s[1]}</b></div>`).join('');
+    const row = (l, v) => l.padEnd(30) + v;
     const lines = [
-      `base                          ${H(f.base, 8)}h`,
-      `+ Bus ${H(f.bus, 2)}h << 20           ${H(f.bus * 0x100000, 8)}h`,
-      f.ari ? `+ Function ${H(f.fn, 2)}h << 12 (ARI)  ${H(f.fn * 0x1000, 8)}h`
-            : `+ Device ${H(f.dev, 2)}h << 15        ${H(f.dev * 0x8000, 8)}h\n+ Function ${f.fn} << 12          ${H(f.fn * 0x1000, 8)}h`,
-      `+ offset                      ${H(f.off, 8)}h`,
-      `= address                     ${H(addr, 8)}h`,
+      row('base', `${H(f.base, 8)}h`),
+      row(`+ Bus ${H(f.bus, 2)}h << 20`, `${H(f.bus * 0x100000, 8)}h`),
+      ...(f.ari ? [row(`+ Function ${H(f.fn, 2)}h << 12 (ARI)`, `${H(f.fn * 0x1000, 8)}h`)]
+        : [row(`+ Device ${H(f.dev, 2)}h << 15`, `${H(f.dev * 0x8000, 8)}h`), row(`+ Function ${f.fn} << 12`, `${H(f.fn * 0x1000, 8)}h`)]),
+      row('+ offset', `${H(f.off, 8)}h`),
+      row('= address', `${H(addr, 8)}h`),
       '',
       Site.t({ zh: `→ ${f.ari ? 'ARI ' : ''}BDF ${H(f.bus, 2)}:${f.ari ? '' : H(f.dev, 2) + '.'}${f.ari ? H(f.fn, 2) : f.fn}，暫存器 offset ${H(f.off, 3)}h ${f.off >= 0x100 ? '（Extended 區域：只有 ECAM 能存取）' : '（PCI 相容區域）'}`,
                 en: `→ ${f.ari ? 'ARI ' : ''}BDF ${H(f.bus, 2)}:${f.ari ? '' : H(f.dev, 2) + '.'}${f.ari ? H(f.fn, 2) : f.fn}, register offset ${H(f.off, 3)}h ${f.off >= 0x100 ? '(extended region: ECAM only)' : '(PCI-compatible region)'}` }),
@@ -763,7 +932,6 @@ const H = (n, w) => n.toString(16).toUpperCase().padStart(w, '0');
     const ask = $('en-ask');
     if (s.ask) {
       if (revealed.has(k)) {
-        const g2 = revealed.get ? '' : '';
         ask.innerHTML = `<div class="box ok" style="margin:.6em 0 0">${s.ask[Site.lang]}${lastGuess[k] !== undefined ? ' ' + (lastGuess[k] === s.ask.v ? Site.t({ zh: '你答對了 ✓', en: 'You got it ✓' }) : Site.t({ zh: `（你的答案：${lastGuess[k]}）`, en: `(your answer: ${lastGuess[k]})` })) : ''}</div>`;
       } else {
         ask.innerHTML = `<div class="w-controls" style="margin-top:8px">🤔 Subordinate = <input id="en-guess" size="4" class="mono" placeholder="?">
@@ -867,10 +1035,11 @@ const H = (n, w) => n.toString(16).toUpperCase().padStart(w, '0');
     const allMask = (1n << width) - 1n;
     const contiguousTop = ((full | (size - 1n)) === allMask);
     const invPlus = ((~full) & allMask) + 1n;
+    const hideAns = quiz && !quiz.shown;
     if (contiguousTop) {
-      out.push(`~${hx(full, Number(width) / 4)}h + 1 = ${hx(invPlus, Number(width) / 4)}h`);
+      if (!hideAns) out.push(`~${hx(full, Number(width) / 4)}h + 1 = ${hx(invPlus, Number(width) / 4)}h`);
     } else {
-      out.push(L(`可寫位元的最低位 = bit ${size.toString(2).length - 1}`, `lowest writable bit = bit ${size.toString(2).length - 1}`));
+      if (!hideAns) out.push(L(`可寫位元的最低位 = bit ${size.toString(2).length - 1}`, `lowest writable bit = bit ${size.toString(2).length - 1}`));
       const contiguousFromSize = ((full >> BigInt(size.toString(2).length - 1)) & ((full >> BigInt(size.toString(2).length - 1)) + 1n)) === 0n;
       if (!contiguousFromSize) out.push('⚠ ' + L('可寫的位址位元必須從大小那一位一路連續到最高位，這個讀回值不合法（BAR 一定是 2 的冪次、自然對齊）。', 'The writable address bits must be contiguous from the size bit upward; this read-back is invalid (BARs are always power-of-two and naturally aligned).'));
       else out.push(L(`高位沒有全部實作（例如 16-bit I/O 的高 16 bits 硬接 0），所以用「最低可寫位元」求大小，而不是直接 ~值+1。`, `The top bits are not all implemented (e.g. a 16-bit I/O BAR hard-wires bits 31:16), so the size comes from the lowest writable bit rather than ~value+1.`));
@@ -886,7 +1055,7 @@ const H = (n, w) => n.toString(16).toUpperCase().padStart(w, '0');
       quiz.size = size;
       if (!quiz.shown) {
         $('bw-quiz').innerHTML = `<div class="w-controls">🤔 ${L('這個 BAR 多大？', 'How big is this BAR?')}
-          <select id="bw-guess">${[4n, 7n, 8n, 10n, 12n, 14n, 16n, 20n, 22n, 24n, 26n, 28n, 30n, 32n, 34n, 36n].map(e => `<option value="${(1n << e).toString()}">${fmtSize(1n << e)}</option>`).join('')}</select>
+          <select id="bw-guess">${Array.from({ length: 33 }, (_, i) => BigInt(i + 4)).map(e => `<option value="${(1n << e).toString()}">${fmtSize(1n << e)}</option>`).join('')}</select>
           <button class="btn primary" id="bw-check">${L('檢查', 'Check')}</button></div>`;
         $('bw-check').onclick = () => { quiz.guess = BigInt($('bw-guess').value); quiz.shown = true; decode(); };
       } else {

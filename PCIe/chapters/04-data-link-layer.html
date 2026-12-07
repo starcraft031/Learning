@@ -3,114 +3,949 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Data Link Layer：可靠傳輸</title>
+<title>04 Data Link Layer：可靠傳輸</title>
 <link rel="stylesheet" href="../assets/site.css">
 </head>
 <body data-root="../" data-page="chapter" data-ch="04">
-
 <div class="layout">
 <aside class="sidebar"></aside>
 <main class="content">
+
 <header class="ch-head">
-  <div class="kicker">PCIe · CHAPTER 04</div>
+  <span class="kicker">CHAPTER 04</span>
   <h1><span class="zh">Data Link Layer：可靠傳輸</span><span class="en">Data Link Layer: reliable delivery</span></h1>
-  <div class="ch-meta"><span class="pill">Base 6.4</span><span class="pill spec">Ch 3</span></div>
+  <div class="ch-meta">
+    <span class="pill spec">PCIe Base 6.4 · Ch 3, §4.2.3.4.2.1</span>
+    <span class="pill">⏱ 40 min</span>
+    <span class="pill"><span class="zh">先備：第 3 章（Flow Control、InitFC）</span><span class="en">Prereq: Chapter 3 (flow control, InitFC)</span></span>
+  </div>
 </header>
+
 <div class="box goals">
-  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
-  <ul>
-    <li><span class="zh">解釋「傳送端保留副本」與「接收端核對序號及 LCRC」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
-    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
-    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  <div class="box-title">🎯 <span class="zh">學完本章，你能夠…</span><span class="en">After this chapter you can…</span></div>
+  <ul class="zh">
+    <li>說出 Data Link Control and Management State Machine 的四個狀態、轉換條件，以及何時回報 DL_Up / DL_Down。</li>
+    <li>畫出 Non-Flit Mode 下 <span class="g">TLP</span> 加上 12-bit <span class="g">Sequence Number</span> 與 32-bit <span class="g">LCRC</span> 的格式，以及 <span class="g">DLLP</span> 的 Type + 16-bit CRC 格式。</li>
+    <li>用 NEXT_TRANSMIT_SEQ、ACKD_SEQ、NEXT_RCV_SEQ 推演 <span class="g">ACK</span>/<span class="g">NAK</span> 與重送：收到壞 TLP、重複 TLP、亂序 TLP 時接收端各做什麼。</li>
+    <li>解釋 REPLAY_TIMER 逾時與 REPLAY_NUM 繞回（觸發重新訓練 Link）的意義。</li>
+    <li>描述 <span class="g">Flit Mode</span> 下以 Flit 為單位的序號、Explicit / Implicit Sequence Number，以及 Standard Nak 與 Selective Nak 的差別。</li>
+  </ul>
+  <ul class="en">
+    <li>Name the four states of the Data Link Control and Management State Machine, their transitions, and when DL_Up / DL_Down is reported.</li>
+    <li>Draw how a Non-Flit Mode <span class="g">TLP</span> is wrapped with a 12-bit <span class="g">Sequence Number</span> and a 32-bit <span class="g">LCRC</span>, and the Type + 16-bit CRC layout of a <span class="g">DLLP</span>.</li>
+    <li>Use NEXT_TRANSMIT_SEQ, ACKD_SEQ and NEXT_RCV_SEQ to trace <span class="g">ACK</span>/<span class="g">NAK</span> and replay: what the receiver does with a bad, duplicate or out-of-sequence TLP.</li>
+    <li>Explain what a REPLAY_TIMER timeout and a REPLAY_NUM rollover (which retrains the link) mean.</li>
+    <li>Describe per-flit sequence numbers in <span class="g">Flit Mode</span>, explicit vs implicit sequence numbers, and Standard vs Selective Nak.</li>
   </ul>
 </div>
-<div class="box tldr"><p class="zh">DLLP、Sequence Number、LCRC、ACK/NAK 與 Replay Buffer；Flit Mode 下的重送改變。</p><p class="en">DLLPs, sequence numbers, LCRC, ACK/NAK and the replay buffer; what changes in Flit Mode.</p></div>
+
+<div class="box tldr">
+  <div class="box-title">💡 <span class="zh">一句話總結</span><span class="en">In one sentence</span></div>
+  <p class="zh">Data Link Layer 讓每一段 Link 變得可靠：傳送端替每個 TLP 編號、加上 LCRC 並把副本留在 Retry Buffer，接收端逐一檢查後用累計式的 Ack 確認、用 Nak 要求重送；只要 TLP 沒被確認，傳送端就能從 Retry Buffer 重送它，上層完全感覺不到。</p>
+  <p class="en">The Data Link Layer makes each individual link reliable: the transmitter numbers every TLP, adds an LCRC and keeps a copy in its retry buffer; the receiver checks each one, confirms with cumulative Acks and asks for a resend with a Nak; until a TLP is acknowledged the transmitter can replay it from the retry buffer, invisibly to the layers above.</p>
+</div>
+
 <div class="box predict">
-  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
-  <p class="zh">Switch 與 Endpoint 間有短暫傳輸錯誤。哪一端能重送，原 CPU 需要重新發出 MMIO 讀取嗎？</p><p class="en">A brief error corrupts a packet between a switch and endpoint. Which side can replay it, and does the CPU need to reissue its MMIO read?</p>
+  <div class="box-title">🤔 <span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">Link 剛完成初始化（Non-Flit Mode）。傳送端連續送出序號 <b>000、001、002、003</b> 四個 TLP。其中 <b>001 在線路上被雜訊打壞</b>（LCRC 錯），其他三個都完好。<b>接收端會送出 Ack 還是 Nak？帶的序號是多少？002 和 003 抵達時會發生什麼事？傳送端最後要重送哪幾個 TLP？</b>寫下答案，到第 6 節的模擬器按「開頭的預測情境」驗證。</p>
+  <p class="en">A link has just finished initializing (Non-Flit Mode). The transmitter sends four TLPs with sequence numbers <b>000, 001, 002, 003</b>. <b>TLP 001 is corrupted by noise</b> on the wire (bad LCRC); the other three arrive intact. <b>Does the receiver send an Ack or a Nak, and with which sequence number? What happens when 002 and 003 arrive? Which TLPs does the transmitter end up resending?</b> Write your answer down, then press "Opening prediction" in the simulator in section 6.</p>
 </div>
-<h2 id="concept-1"><span class="zh">1. 傳送端保留副本</span><span class="en">1. The transmitter keeps a copy</span></h2>
-<p class="zh">在 Non-Flit Mode，Link 傳送端為 TLP 加上自己的序號和 LCRC。在取得足夠的確認前，傳送端保留可用於重送的副本。</p><p class="en">In non-Flit Mode the link transmitter adds its own sequence number and LCRC. It keeps a copy for retry until the required acknowledgment arrives.</p>
-<h2 id="concept-2"><span class="zh">2. 接收端核對序號及 LCRC</span><span class="en">2. The receiver checks sequence and LCRC</span></h2>
-<p class="zh">接收端檢查封包是否完整，以及是否為預期序號。序號也幫助判別已處理過的重複封包，避免重送時重複上交交易。</p><p class="en">The receiver checks packet integrity and the expected sequence number. The sequence check also identifies duplicates so replay does not deliver the same transaction twice.</p>
-<h2 id="concept-3"><span class="zh">3. NAK 或逾時觸發重送</span><span class="en">3. NAK or timeout can trigger replay</span></h2>
-<p class="zh">NAK 告知傳送端有錯誤需要重送。若等不到 ACK，Replay Timer 也可觸發重送。排查時先定位出錯方向和最早仍未確認的單元。</p><p class="en">A NAK tells the sender that retry is needed. A replay timer can also trigger retry when acknowledgment does not arrive. Identify the failing link direction and the earliest unacknowledged unit.</p>
-<h2 id="concept-4"><span class="zh">4. Flit Mode 改變保護粒度</span><span class="en">4. Flit Mode changes the unit of protection</span></h2>
-<p class="zh">Flit Mode 以 Flit 為保護與重送單元，搭配 FEC 和 CRC。在 trace 中先確認模式，再決定要追蹤 TLP 序號或 Flit 的確認狀態。</p><p class="en">Flit Mode protects and retries flits, using FEC and CRC. Find the mode in a trace before looking for a TLP sequence number or flit acknowledgment state.</p>
-<h3><span class="zh">用一段 Trace 區分重送與新請求</span><span class="en">Distinguish replay from a fresh request</span></h3>
-<p class="zh">比較同一條 Link、同一方向的序號與 TLP 內容。如果同一筆封包以相同序號再次出現，讀後續確認資訊，並在第 3 章查接收端處理重複封包的規則。跨過 Switch 之後要用另一段 Link 的序號重新追蹤。</p><p class="en">Compare sequence numbers and packet content in the same direction on one link. If a packet appears again with its earlier sequence number, read the subsequent acknowledgments and consult Chapter 3 for duplicate handling. Start a new sequence-number trace beyond the switch.</p>
-<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
-<div class="widget lesson-trace" data-lesson-trace>
-  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
-  <div class="w-body">
-    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
-    <div class="w-controls">
-      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
-      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
-      <span class="hint" data-trace-progress aria-live="polite"></span>
-    </div>
-    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">傳送端保留副本</span><span class="en">The transmitter keeps a copy</span></span></h3><p class="zh">在 Non-Flit Mode，Link 傳送端為 TLP 加上自己的序號和 LCRC。在取得足夠的確認前，傳送端保留可用於重送的副本。</p><p class="en">In non-Flit Mode the link transmitter adds its own sequence number and LCRC. It keeps a copy for retry until the required acknowledgment arrives.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">接收端核對序號及 LCRC</span><span class="en">The receiver checks sequence and LCRC</span></span></h3><p class="zh">接收端檢查封包是否完整，以及是否為預期序號。序號也幫助判別已處理過的重複封包，避免重送時重複上交交易。</p><p class="en">The receiver checks packet integrity and the expected sequence number. The sequence check also identifies duplicates so replay does not deliver the same transaction twice.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">NAK 或逾時觸發重送</span><span class="en">NAK or timeout can trigger replay</span></span></h3><p class="zh">NAK 告知傳送端有錯誤需要重送。若等不到 ACK，Replay Timer 也可觸發重送。排查時先定位出錯方向和最早仍未確認的單元。</p><p class="en">A NAK tells the sender that retry is needed. A replay timer can also trigger retry when acknowledgment does not arrive. Identify the failing link direction and the earliest unacknowledged unit.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">Flit Mode 改變保護粒度</span><span class="en">Flit Mode changes the unit of protection</span></span></h3><p class="zh">Flit Mode 以 Flit 為保護與重送單元，搭配 FEC 和 CRC。在 trace 中先確認模式，再決定要追蹤 TLP 序號或 Flit 的確認狀態。</p><p class="en">Flit Mode protects and retries flits, using FEC and CRC. Find the mode in a trace before looking for a TLP sequence number or flit acknowledgment state.</p></div>
-    <div data-trace-step class="lesson-step" hidden><p class="zh">在可恢復的 Non-Flit Mode 範例中，該段 Link 的傳送端保留 TLP 副本，依確認狀態從 Replay Buffer 重送。交易層原有請求仍等待 Completion。</p><p class="en">In this recoverable non-Flit Mode example, the transmitting side of that link retains the TLP and replays it from its retry buffer. The original request remains outstanding at the transaction layer.</p></div>
-  </div>
+
+<h2 id="role"><span class="zh">1. Data Link Layer 負責什麼？</span><span class="en">1. What the Data Link Layer is for</span></h2>
+<p class="zh">Transaction Layer 產生 TLP，Physical Layer 把位元送上線路；夾在中間的 Data Link Layer 只做一件事：<b>讓「這一段 Link」上的 TLP 可靠地、依序地、不重複地送達對面</b>。為此它在傳送端替每個 TLP 加上序號和 LCRC 並保留副本，在接收端檢查 LCRC 與序號、回覆 Ack 或 Nak；必要時從 <span class="g">Replay Buffer</span>（規格稱 Retry Buffer）重送。除此之外，它也負責 Link 的「生命週期」（第 2 節的狀態機）、Flow Control 初始化（第 3 章），並自行產生與接收 DLLP——一種只在相鄰兩個 Port 之間流動、不會被 Switch 轉送的小封包。</p>
+<p class="en">The Transaction Layer creates TLPs and the Physical Layer puts bits on the wire. The Data Link Layer in between has one job: <b>deliver TLPs across <i>this</i> link reliably, in order and without duplicates</b>. To do that, the transmitter adds a sequence number and an LCRC to every TLP and keeps a copy; the receiver checks the LCRC and the sequence number and answers with an Ack or a Nak; when necessary the TLP is resent from the <span class="g">Replay Buffer</span> (the spec calls it the retry buffer). It also manages the link's "life cycle" (the state machine in section 2) and flow-control initialization (Chapter 3), and it generates and consumes DLLPs: small packets that travel only between two neighbouring ports and are never forwarded by a switch.</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 330" role="img" aria-label="Non-Flit Mode TLP framing with sequence number and LCRC, and DLLP format with 16-bit CRC">
+  <text x="20" y="24" class="txt" font-size="14" font-weight="700">TLP · Non-Flit Mode (Figure 3-17)</text>
+  <rect x="20" y="40" width="150" height="54" rx="4" class="dll" stroke-width="1.4"/>
+  <text x="95" y="62" text-anchor="middle" class="txt" font-size="12" font-weight="700">4 bits + Seq #</text>
+  <text x="95" y="80" text-anchor="middle" class="txt-muted" font-size="11">reserved · 12-bit</text>
+  <rect x="170" y="40" width="420" height="54" rx="4" class="tl" stroke-width="1.4"/>
+  <text x="380" y="62" text-anchor="middle" class="txt" font-size="12" font-weight="700">TLP from the Transaction Layer</text>
+  <text x="380" y="80" text-anchor="middle" class="txt-muted" font-size="11">header · data payload · optional ECRC</text>
+  <rect x="590" y="40" width="170" height="54" rx="4" class="dll" stroke-width="1.4"/>
+  <text x="675" y="62" text-anchor="middle" class="txt" font-size="12" font-weight="700">LCRC</text>
+  <text x="675" y="80" text-anchor="middle" class="txt-muted" font-size="11">32-bit · covers Seq # + TLP</text>
+  <text x="95" y="114" text-anchor="middle" class="txt-muted" font-size="11">2 bytes</text>
+  <text x="675" y="114" text-anchor="middle" class="txt-muted" font-size="11">4 bytes</text>
+  <line x1="20" y1="124" x2="170" y2="124" class="s-dll" stroke-width="3"/>
+  <line x1="590" y1="124" x2="760" y2="124" class="s-dll" stroke-width="3"/>
+  <text x="390" y="128" text-anchor="middle" class="txt" font-size="11">added by the Data Link Layer · removed by the next receiver</text>
+
+  <text x="20" y="176" class="txt" font-size="14" font-weight="700">DLLP · Non-Flit Mode (Figure 3-4)</text>
+  <rect x="20" y="192" width="130" height="54" rx="4" class="acc" stroke-width="1.4"/>
+  <text x="85" y="214" text-anchor="middle" class="txt" font-size="12" font-weight="700">DLLP Type</text>
+  <text x="85" y="232" text-anchor="middle" class="txt-muted" font-size="11">byte 0</text>
+  <rect x="150" y="192" width="390" height="54" rx="4" class="dll" stroke-width="1.4"/>
+  <text x="345" y="214" text-anchor="middle" class="txt" font-size="12" font-weight="700">type-specific information</text>
+  <text x="345" y="232" text-anchor="middle" class="txt-muted" font-size="11">bytes 1–3 (e.g. AckNak_Seq_Num, HdrFC / DataFC)</text>
+  <rect x="540" y="192" width="150" height="54" rx="4" class="dll" stroke-width="1.4"/>
+  <text x="615" y="214" text-anchor="middle" class="txt" font-size="12" font-weight="700">16-bit CRC</text>
+  <text x="615" y="232" text-anchor="middle" class="txt-muted" font-size="11">bytes 4–5</text>
+
+  <text x="20" y="282" class="txt" font-size="12" font-weight="700">Ack / Nak (Figure 3-6):</text>
+  <rect x="180" y="266" width="110" height="28" rx="4" class="acc" stroke-width="1.2"/>
+  <text x="235" y="285" text-anchor="middle" class="txt t-mono" font-size="11">0000 0000 / 0001 0000</text>
+  <rect x="290" y="266" width="150" height="28" rx="4" class="fill-soft stroke-line" stroke-width="1.2"/>
+  <text x="365" y="285" text-anchor="middle" class="txt-muted" font-size="11">reserved (12 bits)</text>
+  <rect x="440" y="266" width="160" height="28" rx="4" class="dll" stroke-width="1.2"/>
+  <text x="520" y="285" text-anchor="middle" class="txt" font-size="11">AckNak_Seq_Num [11:0]</text>
+  <rect x="600" y="266" width="90" height="28" rx="4" class="dll" stroke-width="1.2"/>
+  <text x="645" y="285" text-anchor="middle" class="txt" font-size="11">CRC</text>
+  <text x="20" y="318" class="txt-muted" font-size="11">In Flit Mode the 4-byte DLLP rides in DLP bytes 2–5 of a flit, with no CRC of its own (section 7).</text>
+</svg>
 </div>
-<div class="box ok">
-  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
-  <p class="zh">在可恢復的 Non-Flit Mode 範例中，該段 Link 的傳送端保留 TLP 副本，依確認狀態從 Replay Buffer 重送。交易層原有請求仍等待 Completion。</p><p class="en">In this recoverable non-Flit Mode example, the transmitting side of that link retains the TLP and replays it from its retry buffer. The original request remains outstanding at the transaction layer.</p>
-</div>
-<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
-<div class="box warn"><p class="zh">ACK 可以累積確認同一段 Link 上的多筆 TLP，而且確認的範圍在該 Link。</p><p class="en">An ACK can cover several TLPs cumulatively and applies to that one link.</p></div>
-<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
-<p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
-<div class="table-wrap"><table class="specmap">
-  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
-  <tbody>
-<tr><th scope="row">第 3 章 / Ch 3</th><td><span class="zh">先讀 DLLP、Sequence Number、LCRC 與重送流程。</span><span class="en">Read the DLLP, sequence number, LCRC, and replay rules first.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
-<tr><th scope="row">§2.2</th><td><span class="zh">需要時回看資料封包格式與 ECRC。</span><span class="en">Look up TLP format and ECRC as needed.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
-  </tbody>
+<figcaption><span class="zh">圖 4-1　Non-Flit Mode 下 Data Link Layer 加在 TLP 前後的欄位，以及 DLLP 的格式。Ack 與 Nak 的差別只在 Type 欄位。</span><span class="en">Figure 4-1. The fields the Data Link Layer adds around a TLP in Non-Flit Mode, and the DLLP format. Ack and Nak differ only in the Type field.</span></figcaption>
+</figure>
+
+<p class="zh">注意兩種封包的保護方式不同：TLP 由 32-bit LCRC 保護（多項式 <code>04C11DB7h</code>，初值 <code>FFFFFFFFh</code>），而且有序號、可以重送；DLLP 只有 16-bit CRC（多項式 <code>100Bh</code>，初值 <code>FFFFh</code>），<b>沒有序號、也不會重送</b>。DLLP 壞了就直接丟掉（記一個 Bad DLLP 錯誤），靠協定本身的冗餘補救：下一個 Ack 會涵蓋前一個、UpdateFC 本來就會定期再送。</p>
+<p class="en">Notice that the two packet kinds are protected differently. A TLP is covered by a 32-bit LCRC (polynomial <code>04C11DB7h</code>, seed <code>FFFFFFFFh</code>), carries a sequence number and can be replayed. A DLLP has only a 16-bit CRC (polynomial <code>100Bh</code>, seed <code>FFFFh</code>) and <b>no sequence number, and it is never replayed</b>. A corrupted DLLP is simply discarded (logged as a Bad DLLP error); the protocol's own redundancy covers the loss: the next Ack supersedes the previous one, and UpdateFCs are resent periodically anyway.</p>
+
+<h2 id="dlcmsm"><span class="zh">2. Link 的生命週期：DL 狀態機</span><span class="en">2. The link's life cycle: the DL state machine</span></h2>
+<p class="zh">§3.2 的 Data Link Control and Management State Machine（DLCMSM）只有四個狀態，驅動它的是 Physical Layer 回報的 <b>Physical LinkUp</b>（LTSSM 是否把 Link 帶起來了）。它對 Transaction Layer 輸出一個狀態：<b>DL_Up</b>（正在和對面溝通）或 <b>DL_Down</b>（沒有）。</p>
+<p class="en">The Data Link Control and Management State Machine (DLCMSM) in §3.2 has just four states, driven by the Physical Layer's <b>Physical LinkUp</b> indication (whether the <span class="g">LTSSM</span> has brought the link up). It reports one status to the Transaction Layer: <b>DL_Up</b> (communicating with the other side) or <b>DL_Down</b> (not).</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">狀態</span><span class="en">State</span></th><th><span class="zh">在做什麼</span><span class="en">What happens</span></th><th><span class="zh">回報</span><span class="en">Reports</span></th><th><span class="zh">離開條件</span><span class="en">Exit</span></th></tr>
+<tr><td><b>DL_Inactive</b></td><td><span class="zh">Hot / Warm / Cold Reset 後的初始狀態（FLR 不影響 DL 狀態）。進入時把所有 DL 狀態重設、<b>清空 Retry Buffer</b>；不產生也不接受 DLLP。對 Downstream Port 來說等同 Hot-Remove，對 Upstream Port 等同 Hot Reset。</span><span class="en">Initial state after a Hot, Warm or Cold Reset (FLR does not affect DL state). On entry all DL state is reset and the <b>retry buffer is discarded</b>; no DLLPs are generated or accepted. For a Downstream Port this is equivalent to a hot-remove; for an Upstream Port, to a hot reset.</span></td><td>DL_Down</td><td><span class="zh">LinkUp = 1 且 Link 未被軟體停用 → 支援並啟用 Feature Exchange 則到 DL_Feature，否則到 DL_Init</span><span class="en">LinkUp = 1 and the link is not disabled by software → DL_Feature if Feature Exchange is supported and enabled, otherwise DL_Init</span></td></tr>
+<tr><td><b>DL_Feature</b></td><td><span class="zh">（選用）進行 Data Link Feature Exchange（第 3 節）；TLP 被擋住。</span><span class="en">(Optional) Performs the Data Link Feature Exchange (section 3); TLPs are blocked.</span></td><td>DL_Down</td><td><span class="zh">交換完成，或發現對方不支援 → DL_Init；LinkUp = 0 → DL_Inactive</span><span class="en">Exchange completes, or the remote side doesn't support it → DL_Init; LinkUp = 0 → DL_Inactive</span></td></tr>
+<tr><td><b>DL_Init</b></td><td><span class="zh">替 VC0 做 Flow Control 初始化（第 3 章的 FC_INIT1 → FC_INIT2）。</span><span class="en">Initializes flow control for VC0 (FC_INIT1 → FC_INIT2 from Chapter 3).</span></td><td><span class="zh">FC_INIT1：DL_Down<br>FC_INIT2：DL_Up</span><span class="en">FC_INIT1: DL_Down<br>FC_INIT2: DL_Up</span></td><td><span class="zh">FC 初始化完成 → DL_Active；LinkUp = 0 → DL_Inactive</span><span class="en">FC init complete → DL_Active; LinkUp = 0 → DL_Inactive</span></td></tr>
+<tr><td><b>DL_Active</b></td><td><span class="zh">正常運作：收送 TLP 與 DLLP。</span><span class="en">Normal operation: TLPs and DLLPs flow.</span></td><td>DL_Up</td><td><span class="zh">LinkUp = 0 → DL_Inactive（具 Surprise Down 回報能力的 Downstream Port 要把它當成 Surprise Down 錯誤，Secondary Bus Reset、Link Disable、DPC 等情形除外）</span><span class="en">LinkUp = 0 → DL_Inactive (a Downstream Port capable of Surprise Down reporting treats this as a Surprise Down error, except after a Secondary Bus Reset, Link Disable, DPC and similar cases)</span></td></tr>
 </table></div>
-<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
-<div class="quiz">
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">1. 一個 ACK 可以涵蓋什麼？</span><span class="en">1. What can one ACK cover?</span></div>
-    <label><input type="radio" value="a"><span class="zh">同一條 Link 上先前收到的多筆 TLP</span><span class="en">Several previously received TLPs on one link</span></label>
-    <label><input type="radio" value="b"><span class="zh">所有下游 Link 的 TLP</span><span class="en">TLPs on every downstream link</span></label>
-    <div class="explain"><span class="zh">答案為「同一條 Link 上先前收到的多筆 TLP」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Several previously received TLPs on one link.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">2. 在 Non-Flit Mode，誰持有供重送的副本？</span><span class="en">2. Who holds a copy for replay in non-Flit Mode?</span></div>
-    <label><input type="radio" value="a"><span class="zh">收到交易 Completion 的軟體</span><span class="en">The software that receives the transaction completion</span></label>
-    <label><input type="radio" value="b"><span class="zh">該段 Link 的傳送端</span><span class="en">The transmitting side of the affected link</span></label>
-    <div class="explain"><span class="zh">答案為「該段 Link 的傳送端」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “The transmitting side of the affected link.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
-  </div>
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？在 Non-Flit Mode，Link 傳送端為 TLP 加上自己的序號和 LCRC。在取得足夠的確認前，傳送端保留可用於重送的副本。</span><span class="en">3. Which concept explains the following? In non-Flit Mode the link transmitter adds its own sequence number and LCRC. It keeps a copy for retry until the required acknowledgment arrives.</span></div>
-    <label><input type="radio" value="a"><span class="zh">傳送端保留副本</span><span class="en">The transmitter keeps a copy</span></label>
-    <label><input type="radio" value="b"><span class="zh">NAK 或逾時觸發重送</span><span class="en">NAK or timeout can trigger replay</span></label>
-    <div class="explain"><span class="zh">在 Non-Flit Mode，Link 傳送端為 TLP 加上自己的序號和 LCRC。在取得足夠的確認前，傳送端保留可用於重送的副本。</span><span class="en">In non-Flit Mode the link transmitter adds its own sequence number and LCRC. It keeps a copy for retry until the required acknowledgment arrives.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？NAK 告知傳送端有錯誤需要重送。若等不到 ACK，Replay Timer 也可觸發重送。排查時先定位出錯方向和最早仍未確認的單元。</span><span class="en">4. Which concept explains the following? A NAK tells the sender that retry is needed. A replay timer can also trigger retry when acknowledgment does not arrive. Identify the failing link direction and the earliest unacknowledged unit.</span></div>
-    <label><input type="radio" value="a"><span class="zh">接收端核對序號及 LCRC</span><span class="en">The receiver checks sequence and LCRC</span></label>
-    <label><input type="radio" value="b"><span class="zh">NAK 或逾時觸發重送</span><span class="en">NAK or timeout can trigger replay</span></label>
-    <div class="explain"><span class="zh">NAK 告知傳送端有錯誤需要重送。若等不到 ACK，Replay Timer 也可觸發重送。排查時先定位出錯方向和最早仍未確認的單元。</span><span class="en">A NAK tells the sender that retry is needed. A replay timer can also trigger retry when acknowledgment does not arrive. Identify the failing link direction and the earliest unacknowledged unit.</span></div>
-  </div>
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. PCIe 6.4 第 3 章中，哪一節集中定義 DLLP？</span><span class="en">5. In PCIe 6.4 Chapter 3, which section is dedicated to DLLPs?</span></div>
-    <label><input type="radio" value="a">§3.5</label>
-    <label><input type="radio" value="b">§3.4</label>
-    <div class="explain"><span class="zh">答案是 §3.5。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §3.5. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+<p class="zh">兩個細節值得記住。第一，DL_Up 在 <b>FC_INIT2</b> 就已經回報了，但 TLP 要等 VC0 的 FC 初始化完成才能送。第二，在 DL_Down 期間，接收端可以丟掉收到的 TLP——前提是它<b>沒有用 Ack 確認</b>這些 TLP；沒確認，傳送端就會負責重送。下面的步進器讓你自己觸發事件，看狀態怎麼走。</p>
+<p class="en">Two details are worth remembering. First, DL_Up is already reported in <b>FC_INIT2</b>, but TLPs still have to wait until VC0's flow-control initialization completes. Second, while the status is DL_Down a receiver may discard TLPs it receives, provided it <b>has not acknowledged them with an Ack</b>; unacknowledged TLPs remain the transmitter's responsibility to resend. The stepper below lets you fire the events yourself and watch the states change.</p>
+
+<div class="widget" id="dl-sm">
+  <div class="w-head">🔁 <span class="zh">DL 狀態機步進器</span><span class="en">DL state-machine stepper</span><span class="hint" id="sm-hint"></span></div>
+  <div class="w-body">
+    <svg viewBox="0 0 760 250" role="img" aria-label="Data Link Control and Management State Machine" style="width:100%;height:auto;display:block">
+      <defs>
+        <marker id="smA" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" class="c-dll"/></marker>
+        <marker id="smB" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" class="c-phy"/></marker>
+      </defs>
+      <!-- reset entry -->
+      <line x1="10" y1="120" x2="36" y2="120" class="s-muted" stroke-width="2" marker-end="url(#smA)"/>
+      <text x="8" y="108" class="txt-muted" font-size="10">Reset</text>
+      <!-- forward arrows -->
+      <line x1="170" y1="120" x2="222" y2="120" class="s-dll" stroke-width="2" marker-end="url(#smA)"/>
+      <line x1="356" y1="120" x2="408" y2="120" class="s-dll" stroke-width="2" marker-end="url(#smA)"/>
+      <line x1="542" y1="120" x2="594" y2="120" class="s-dll" stroke-width="2" marker-end="url(#smA)"/>
+      <text x="196" y="112" text-anchor="middle" class="txt-muted" font-size="10">LinkUp</text>
+      <text x="382" y="112" text-anchor="middle" class="txt-muted" font-size="10">done</text>
+      <text x="568" y="112" text-anchor="middle" class="txt-muted" font-size="10">FC done</text>
+      <!-- bypass Inactive -> Init -->
+      <path d="M105,90 C105,30 475,30 475,86" fill="none" class="s-dll" stroke-width="2" marker-end="url(#smA)"/>
+      <text x="290" y="44" text-anchor="middle" class="txt-muted" font-size="10">LinkUp = 1 · no Feature Exchange (unsupported / disabled)</text>
+      <!-- back to inactive -->
+      <path d="M289,150 C289,196 140,196 120,154" fill="none" class="s-phy" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#smB)"/>
+      <path d="M475,150 C475,214 120,214 108,154" fill="none" class="s-phy" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#smB)"/>
+      <path d="M661,150 C661,236 100,236 94,154" fill="none" class="s-phy" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#smB)"/>
+      <text x="560" y="230" text-anchor="middle" class="txt-muted" font-size="10">LinkUp = 0</text>
+      <!-- states -->
+      <g id="sm-Inactive"><rect x="38" y="90" width="132" height="60" rx="10" class="dll" stroke-width="1.5"/>
+        <text x="104" y="116" text-anchor="middle" class="txt" font-size="13" font-weight="700">DL_Inactive</text>
+        <text x="104" y="136" text-anchor="middle" class="txt-muted" font-size="10">DL_Down</text></g>
+      <g id="sm-Feature"><rect x="224" y="90" width="132" height="60" rx="10" class="dll" stroke-width="1.5"/>
+        <text x="290" y="116" text-anchor="middle" class="txt" font-size="13" font-weight="700">DL_Feature</text>
+        <text x="290" y="136" text-anchor="middle" class="txt-muted" font-size="10">DL_Down</text></g>
+      <g id="sm-Init"><rect x="410" y="90" width="132" height="60" rx="10" class="dll" stroke-width="1.5"/>
+        <text x="476" y="116" text-anchor="middle" class="txt" font-size="13" font-weight="700">DL_Init</text>
+        <text x="476" y="136" text-anchor="middle" class="txt-muted" font-size="10" id="sm-initsub">FC_INIT1 Down · FC_INIT2 Up</text></g>
+      <g id="sm-Active"><rect x="596" y="90" width="132" height="60" rx="10" class="dll" stroke-width="1.5"/>
+        <text x="662" y="116" text-anchor="middle" class="txt" font-size="13" font-weight="700">DL_Active</text>
+        <text x="662" y="136" text-anchor="middle" class="txt-muted" font-size="10">DL_Up</text></g>
+    </svg>
+    <div class="w-controls">
+      <b><span class="zh">Port 設定：</span><span class="en">Port config:</span></b>
+      <label><input type="checkbox" id="sm-fxs" checked> <span class="zh">支援 Feature Exchange</span><span class="en">Supports Feature Exchange</span></label>
+      <label><input type="checkbox" id="sm-fxe" checked> <span class="zh">Feature Exchange is Enabled</span><span class="en">Feature Exchange is Enabled</span></label>
+      <label><input type="checkbox" id="sm-dis"> <span class="zh">Link Disable（軟體）</span><span class="en">Link Disable (software)</span></label>
+      <label style="margin-left:auto"><input type="checkbox" id="sm-pred" checked> <span class="zh">預測模式</span><span class="en">Predict mode</span></label>
+    </div>
+    <div class="w-controls" id="sm-events">
+      <b><span class="zh">事件：</span><span class="en">Events:</span></b>
+      <button class="btn" data-ev="reset">Hot / Warm / Cold Reset</button>
+      <button class="btn" data-ev="flr">FLR</button>
+      <button class="btn" data-ev="up1">Physical LinkUp = 1</button>
+      <button class="btn" data-ev="up0">Physical LinkUp = 0</button>
+      <button class="btn" data-ev="fd0"><span class="zh">收到 Feature DLLP（Ack = 0）</span><span class="en">Rx Feature DLLP (Ack = 0)</span></button>
+      <button class="btn" data-ev="fd1"><span class="zh">收到 Feature DLLP（Ack = 1）</span><span class="en">Rx Feature DLLP (Ack = 1)</span></button>
+      <button class="btn" data-ev="ifc1"><span class="zh">收到 P/NP/Cpl 三種 InitFC1</span><span class="en">Rx InitFC1 for P, NP, Cpl</span></button>
+      <button class="btn" data-ev="ifc2"><span class="zh">收到 InitFC2 / TLP / UpdateFC</span><span class="en">Rx InitFC2 / TLP / UpdateFC</span></button>
+    </div>
+    <div class="sm-grid">
+      <div class="sm-status" id="sm-status"></div>
+      <div class="sm-ask" id="sm-ask"></div>
+    </div>
+    <div class="w-log" id="sm-log" style="max-height:200px; margin-top:10px"></div>
   </div>
 </div>
-<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+
+<h2 id="feature"><span class="zh">3. Data Link Feature Exchange（簡介）</span><span class="en">3. Data Link Feature Exchange (briefly)</span></h2>
+<p class="zh">從 4.0 開始加入的 DL_Feature 讓兩端在 FC 初始化<b>之前</b>先交換「我支援哪些 Data Link 功能」。支援 Flit Mode 或 16.0 GT/s 以上速率的 Port <b>必須</b>實作，其他 Port 可選。協定很短：</p>
+<p class="en">DL_Feature, added in 4.0, lets the two ends exchange "which Data Link features I support" <b>before</b> flow-control initialization. It is <b>required</b> for ports that support Flit Mode or 16.0 GT/s and higher, optional for others. The protocol is short:</p>
+<ol class="zh">
+  <li>在 DL_Feature 中，每個 Port 至少每 34 μs 送一次 <b>Data Link Feature DLLP</b>（Type <code>0000 0010b</code>），內含 23-bit 的 Feature Supported 欄位（取自本地的 Local Data Link Feature Supported）與 1-bit 的 <b>Feature Ack</b>。</li>
+  <li>收到對方的 Feature DLLP 時，若尚未記錄，就把對方的值存進 Remote Data Link Feature Supported 並設定 <b>Valid</b> 位元。從此自己送出的 Feature Ack = 1（Feature Ack 就是 Valid 位元的值）。</li>
+  <li>收到 Feature Ack = 1 的 Feature DLLP，或收到 <b>InitFC1</b>（表示對方不做或已做完交換），就離開 DL_Feature 進入 DL_Init。</li>
+</ol>
+<ol class="en">
+  <li>In DL_Feature each port sends a <b>Data Link Feature DLLP</b> (type <code>0000 0010b</code>) at least every 34 μs, carrying a 23-bit Feature Supported field (from its Local Data Link Feature Supported register) and a 1-bit <b>Feature Ack</b>.</li>
+  <li>On receiving the partner's Feature DLLP, if nothing has been recorded yet, it stores the value in Remote Data Link Feature Supported and sets the <b>Valid</b> bit. From then on its own Feature Ack is 1 (Feature Ack simply mirrors the Valid bit).</li>
+  <li>It leaves DL_Feature for DL_Init on receiving a Feature DLLP with Feature Ack = 1, or an <b>InitFC1</b> (meaning the partner skips the exchange or has already finished it).</li>
+</ol>
+<p class="zh">一個功能要「啟用」，必須兩端的對應位元都為 1，且 Remote Valid 已設定。目前定義的欄位（Table 3-1）有：bit 0 <b>Scaled Flow Control</b>（16.0 GT/s 以上必須設；第 3 章的 Scaled FC 就是靠它協商）、bit 1 Immediate Readiness、bits 4:2 Extended VC Count、bits 7:5 L0p Exit Latency（後兩者只在 Flit Mode 有意義）。</p>
+<p class="en">A feature is activated only when the bit is set on both sides and Remote Valid is set. The fields currently defined (Table 3-1) are: bit 0 <b>Scaled Flow Control</b> (must be set for 16.0 GT/s and higher; this is how Chapter 3's Scaled FC is negotiated), bit 1 Immediate Readiness, bits 4:2 Extended VC Count, and bits 7:5 L0p Exit Latency (the last two are meaningful only in Flit Mode).</p>
+
+<h2 id="dllp"><span class="zh">4. DLLP 的種類</span><span class="en">4. DLLP types</span></h2>
+<p class="zh">DLLP 的第一個 byte 是 Type（Table 3-5）。常見的類別如下；接收端遇到 CRC 錯誤的 DLLP 會丟棄並記 Bad DLLP，遇到不支援的 Type 則<b>默默丟棄</b>（不算錯誤）。</p>
+<p class="en">A DLLP's first byte is its type (Table 3-5). The common ones are below. A receiver discards a DLLP that fails its CRC and logs a Bad DLLP error; a DLLP of an unsupported type is <b>silently discarded</b> (not an error).</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">類別</span><span class="en">Group</span></th><th><span class="zh">Type 編碼（二進位）</span><span class="en">Type encoding (binary)</span></th><th><span class="zh">用途</span><span class="en">Purpose</span></th></tr>
+<tr><td>Ack / Nak</td><td class="mono">0000 0000 / 0001 0000</td><td><span class="zh">確認／要求重送 TLP（僅 Non-Flit Mode；Flit Mode 下 <code>0000 0000</code> 變成 NOP2，Nak 編碼保留）</span><span class="en">Acknowledge / request a TLP replay (Non-Flit Mode only; in Flit Mode <code>0000 0000</code> becomes NOP2 and the Nak encoding is reserved)</span></td></tr>
+<tr><td>InitFC1 / InitFC2 / UpdateFC</td><td class="mono">0100…0110 / 1100…1110 / 1000…1010 + VC</td><td><span class="zh">Flow Control（第 3 章）</span><span class="en">Flow control (Chapter 3)</span></td></tr>
+<tr><td>PM</td><td class="mono">0010 0000, 0010 0001, 0010 0011, 0010 0100</td><td>PM_Enter_L1, PM_Enter_L23, PM_Active_State_Request_L1, PM_Request_Ack</td></tr>
+<tr><td>Data Link Feature</td><td class="mono">0000 0010</td><td><span class="zh">第 3 節的 Feature Exchange</span><span class="en">Feature Exchange (section 3)</span></td></tr>
+<tr><td>Vendor-Specific / NOP</td><td class="mono">0011 0000 / 0011 0001</td><td><span class="zh">廠商自訂／空操作</span><span class="en">Vendor-defined / no-op</span></td></tr>
+<tr><td>Link Management</td><td class="mono">0010 1000</td><td><span class="zh">僅 Flit Mode（例如 L0p 的寬度協商）</span><span class="en">Flit Mode only (e.g. L0p width negotiation)</span></td></tr>
+</table></div>
+
+<h2 id="acknak"><span class="zh">5. 序號、Ack/Nak 與重送</span><span class="en">5. Sequence numbers, Ack/Nak and replay</span></h2>
+<p class="zh">以下是 Non-Flit Mode（8.0、16.0、32.0 GT/s 等非 Flit 的運作）的規則（§3.6）。規格用幾個「概念上的」計數器來描述，實作不必一模一樣，但行為必須相同。序號都是 <b>12 bit，以 4096 為模數繞回</b>。</p>
+<p class="en">These are the Non-Flit Mode rules (§3.6). The spec describes them with a few "conceptual" counters; implementations need not have the same registers, but must behave the same. Sequence numbers are <b>12 bits and wrap modulo 4096</b>.</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">端</span><span class="en">Side</span></th><th><span class="zh">變數</span><span class="en">Variable</span></th><th><span class="zh">意義</span><span class="en">Meaning</span></th><th><span class="zh">DL_Inactive 時</span><span class="en">In DL_Inactive</span></th></tr>
+<tr><td rowspan="4"><span class="zh">傳送端</span><span class="en">Transmitter</span></td><td class="mono">NEXT_TRANSMIT_SEQ</td><td><span class="zh">下一個新 TLP 要用的序號</span><span class="en">Sequence number for the next new TLP</span></td><td class="mono">000h</td></tr>
+<tr><td class="mono">ACKD_SEQ</td><td><span class="zh">最近一次收到的 Ack/Nak 所帶的序號</span><span class="en">Sequence number in the most recently received Ack/Nak</span></td><td class="mono">FFFh</td></tr>
+<tr><td class="mono">REPLAY_NUM</td><td><span class="zh">3-bit，Retry Buffer 被重送了幾次（沒有前進的情況下）</span><span class="en">3 bits: how many times the retry buffer has been replayed (without progress)</span></td><td class="mono">000b</td></tr>
+<tr><td class="mono">REPLAY_TIMER</td><td><span class="zh">多久沒收到 Ack/Nak；逾時就重送</span><span class="en">How long since an Ack/Nak arrived; replay on expiry</span></td><td>—</td></tr>
+<tr><td rowspan="3"><span class="zh">接收端</span><span class="en">Receiver</span></td><td class="mono">NEXT_RCV_SEQ</td><td><span class="zh">預期收到的下一個序號</span><span class="en">The sequence number expected next</span></td><td class="mono">000h</td></tr>
+<tr><td class="mono">NAK_SCHEDULED</td><td><span class="zh">旗標：已經排了一個 Nak，不再重複送</span><span class="en">Flag: a Nak is already scheduled, don't send another</span></td><td><span class="zh">清除</span><span class="en">clear</span></td></tr>
+<tr><td class="mono">AckNak_LATENCY_TIMER</td><td><span class="zh">已收到但未確認的 TLP 等了多久；到 Ack Latency Limit 前必須排出 Ack</span><span class="en">How long received TLPs have waited unacknowledged; an Ack must be scheduled by the Ack Latency Limit</span></td><td>0</td></tr>
+</table></div>
+
+<h3><span class="zh">傳送端</span><span class="en">Transmitter</span></h3>
+<ul class="zh">
+  <li>每個新 TLP 拿 NEXT_TRANSMIT_SEQ 當序號，算好 LCRC，<b>副本存進 Retry Buffer</b>，然後 NEXT_TRANSMIT_SEQ + 1。若 <code>(NEXT_TRANSMIT_SEQ − ACKD_SEQ) mod 4096 ≥ 2048</code> 就必須停止接受新 TLP——未確認的 TLP 最多 2047 個，這樣兩端對「新/舊」的判斷才不會混淆。</li>
+  <li>收到 Ack 或 Nak（序號 = AckNak_Seq_Num）：若它確認了新的 TLP，就把 Retry Buffer 中<b>從最舊到該序號為止的所有 TLP</b> 清掉，ACKD_SEQ 改為該序號，<b>REPLAY_NUM 與 REPLAY_TIMER 歸零</b>。若是 Nak，接著發動重送。收到 Nak 本身不是錯誤。序號不合理的 Ack/Nak 會被丟棄，記 Data Link Protocol Error。</li>
+  <li><b>重送（Replay）</b>：停止接受新 TLP，送完正在送的那一個，然後<b>從最舊的未確認 TLP 開始，依原順序全部重送</b>。這不需要再過 Flow Control 閘門，因為這些 TLP 早就扣過 Credit 了。</li>
+  <li><b>REPLAY_TIMER</b>：送出 TLP 時若沒在跑就啟動；收到確認了新 TLP 的 Ack 時重新計時；沒有未確認 TLP 時停住；Link 在 Recovery / Configuration 時暫停。逾時（Simplified 限制為 24,000–31,000 Symbol Times，Extended Synch 時為 80,000–100,000）就發動重送，並記 Replay Timer Timeout 錯誤。</li>
+  <li><b>REPLAY_NUM</b>：Non-Flit Mode 每次重送加 2（3-bit）。若從 <code>110b/111b</code> 繞回 <code>000b/001b</code>——也就是連續 4 次重送都沒有進展——傳送端請 Physical Layer <b>重新訓練 Link</b>（經過 Recovery），等訓練完成再繼續重送，並記 REPLAY_NUM Rollover 錯誤。<b>Retry Buffer 的內容不會因此清除</b>，除非 Link 真的掉了（LinkUp = 0）。</li>
+</ul>
+<ul class="en">
+  <li>Each new TLP gets NEXT_TRANSMIT_SEQ as its sequence number and an LCRC, <b>a copy is stored in the retry buffer</b>, and NEXT_TRANSMIT_SEQ increments. If <code>(NEXT_TRANSMIT_SEQ − ACKD_SEQ) mod 4096 ≥ 2048</code> the transmitter must stop accepting new TLPs: at most 2047 TLPs may be unacknowledged, so that both ends always agree on what is "new" and what is "old".</li>
+  <li>On an Ack or Nak (carrying AckNak_Seq_Num): if it acknowledges new TLPs, the transmitter purges <b>every TLP from the oldest up to that sequence number</b>, loads ACKD_SEQ with it, and <b>resets REPLAY_NUM and REPLAY_TIMER</b>. If it is a Nak, a replay follows. Receiving a Nak is not itself an error. An Ack/Nak with an impossible sequence number is discarded as a Data Link Protocol Error.</li>
+  <li><b>Replay</b>: block new TLPs, finish the TLP currently being sent, then <b>retransmit all unacknowledged TLPs, oldest first, in their original order</b>. No flow-control check is needed, because these TLPs were charged credits the first time.</li>
+  <li><b>REPLAY_TIMER</b>: starts when a TLP is sent if it isn't already running; restarts when an Ack acknowledges something new; holds when nothing is outstanding; freezes while the LTSSM is in Recovery or Configuration. On expiry (Simplified limits: 24,000–31,000 symbol times, or 80,000–100,000 with Extended Synch) the transmitter replays and logs a Replay Timer Timeout error.</li>
+  <li><b>REPLAY_NUM</b>: in Non-Flit Mode it increases by 2 per replay (3 bits). If it rolls over from <code>110b/111b</code> to <code>000b/001b</code> (four replays in a row with no progress), the transmitter asks the Physical Layer to <b>retrain the link</b> (through Recovery), waits for that to finish, then continues the replay, and logs a REPLAY_NUM Rollover error. <b>The retry buffer is not cleared</b> unless the link actually goes down (LinkUp = 0).</li>
+</ul>
+
+<h3><span class="zh">接收端</span><span class="en">Receiver</span></h3>
+<ul class="zh">
+  <li><b>LCRC 錯（或 Physical Layer 回報 Receiver Error）</b>：丟掉；若 NAK_SCHEDULED 是清的，<b>立刻排一個 Nak</b> 並設定旗標。這是 Bad TLP 錯誤。</li>
+  <li><b>序號 ≠ NEXT_RCV_SEQ</b>：丟掉。若 <code>(NEXT_RCV_SEQ − 序號) mod 4096 ≤ 2048</code>，它是<b>重複的</b>（之前收過），排一個 Ack 即可，不算錯誤；否則它是<b>亂序的</b>（中間有 TLP 遺失），旗標清的話就送 Nak（Bad TLP）。</li>
+  <li><b>序號正確且 LCRC 正確</b>：拿掉序號與 LCRC，交給 Transaction Layer，NEXT_RCV_SEQ + 1，<b>清除 NAK_SCHEDULED</b>。</li>
+  <li>Ack 與 Nak 都帶 <code>NEXT_RCV_SEQ − 1</code>，也就是「到這裡為止我都收好了」。Ack 是<b>累計式</b>的，所以可以合併（coalesce）：收好幾個 TLP 才回一個 Ack 完全合法，只要在 AckNak_LATENCY_TIMER 到達 Ack Latency Limit（Table 3-10 ~ 3-12，例如 8.0 GT/s、x16、Max Payload 256 B 時是 168 Symbol Times）之前排出即可。</li>
+</ul>
+<ul class="en">
+  <li><b>Bad LCRC (or a Receiver Error from the Physical Layer)</b>: discard; if NAK_SCHEDULED is clear, <b>schedule a Nak immediately</b> and set the flag. This is a Bad TLP error.</li>
+  <li><b>Sequence number ≠ NEXT_RCV_SEQ</b>: discard. If <code>(NEXT_RCV_SEQ − seq) mod 4096 ≤ 2048</code> it is a <b>duplicate</b> (already received): just schedule an Ack; not an error. Otherwise it is <b>out of sequence</b> (TLPs were lost): send a Nak if the flag is clear (Bad TLP).</li>
+  <li><b>Correct sequence number and good LCRC</b>: strip the sequence number and LCRC, forward to the Transaction Layer, increment NEXT_RCV_SEQ and <b>clear NAK_SCHEDULED</b>.</li>
+  <li>Both Ack and Nak carry <code>NEXT_RCV_SEQ − 1</code>, meaning "everything up to here arrived intact". Acks are <b>cumulative</b>, so they can be coalesced: answering several TLPs with one Ack is perfectly legal, as long as it is scheduled before AckNak_LATENCY_TIMER reaches the Ack Latency Limit (Tables 3-10 to 3-12; e.g. 168 symbol times at 8.0 GT/s, x16, Max Payload 256 B).</li>
+</ul>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 380" role="img" aria-label="Ack/Nak replay example ladder diagram">
+  <defs>
+    <marker id="f43a" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" class="c-tl"/></marker>
+    <marker id="f43b" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" class="c-dll"/></marker>
+    <marker id="f43c" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" class="c-phy"/></marker>
+  </defs>
+  <text x="210" y="22" text-anchor="middle" class="txt" font-weight="700" font-size="14">Transmitter</text>
+  <text x="570" y="22" text-anchor="middle" class="txt" font-weight="700" font-size="14">Receiver</text>
+  <line x1="210" y1="32" x2="210" y2="370" class="s-muted" stroke-width="2"/>
+  <line x1="570" y1="32" x2="570" y2="370" class="s-muted" stroke-width="2"/>
+  <g font-size="11">
+    <line x1="210" y1="44" x2="570" y2="62" class="s-tl" stroke-width="2" marker-end="url(#f43a)"/>
+    <text x="300" y="44" class="txt t-mono">TLP 000</text>
+    <text x="580" y="66" class="txt">✓ forward · NEXT_RCV_SEQ = 001</text>
+    <line x1="210" y1="72" x2="560" y2="90" class="s-phy" stroke-width="2" stroke-dasharray="4 3"/>
+    <text x="300" y="72" class="txt t-mono">TLP 001</text>
+    <text x="548" y="94" class="txt" font-size="15">✗</text>
+    <text x="580" y="94" class="txt">bad LCRC → Nak scheduled (NAK_SCHEDULED)</text>
+    <line x1="210" y1="100" x2="570" y2="118" class="s-tl" stroke-width="2" marker-end="url(#f43a)"/>
+    <text x="300" y="100" class="txt t-mono">TLP 002</text>
+    <text x="580" y="122" class="txt-muted">out of sequence → discard (Nak already scheduled)</text>
+    <line x1="570" y1="128" x2="210" y2="160" class="s-phy" stroke-width="2.5" marker-end="url(#f43c)"/>
+    <text x="440" y="134" class="txt t-mono" font-weight="700">Nak 000</text>
+    <line x1="210" y1="128" x2="570" y2="146" class="s-tl" stroke-width="2" marker-end="url(#f43a)"/>
+    <text x="250" y="126" class="txt t-mono">TLP 003</text>
+    <text x="580" y="150" class="txt-muted">out of sequence → discard</text>
+    <text x="20" y="166" class="txt">purge 000 · ACKD_SEQ = 000</text>
+    <text x="20" y="182" class="txt">replay 001, 002, 003</text>
+    <line x1="210" y1="192" x2="570" y2="210" class="s-tl" stroke-width="2" marker-end="url(#f43a)"/>
+    <text x="300" y="192" class="txt t-mono">TLP 001 (replay)</text>
+    <text x="580" y="214" class="txt">✓ forward · clear NAK_SCHEDULED</text>
+    <line x1="210" y1="220" x2="570" y2="238" class="s-tl" stroke-width="2" marker-end="url(#f43a)"/>
+    <text x="300" y="220" class="txt t-mono">TLP 002 (replay)</text>
+    <text x="580" y="242" class="txt">✓ forward</text>
+    <line x1="210" y1="248" x2="570" y2="266" class="s-tl" stroke-width="2" marker-end="url(#f43a)"/>
+    <text x="300" y="248" class="txt t-mono">TLP 003 (replay)</text>
+    <text x="580" y="270" class="txt">✓ forward · NEXT_RCV_SEQ = 004</text>
+    <line x1="570" y1="296" x2="210" y2="328" class="s-dll" stroke-width="2.5" marker-end="url(#f43b)"/>
+    <text x="440" y="300" class="txt t-mono" font-weight="700">Ack 003</text>
+    <text x="580" y="300" class="txt-muted">(one Ack covers 001–003)</text>
+    <text x="20" y="340" class="txt">purge 001–003 · ACKD_SEQ = 003</text>
+    <text x="20" y="356" class="txt">REPLAY_NUM, REPLAY_TIMER reset</text>
+  </g>
+</svg>
+</div>
+<figcaption><span class="zh">圖 4-2　Non-Flit Mode 的一次 Nak 重送。Nak 帶的是「最後一個收好的序號」000，因此 000 同時被確認並清出 Retry Buffer；001 起全部重送。</span><span class="en">Figure 4-2. One Nak-driven replay in Non-Flit Mode. The Nak carries the last good sequence number, 000, so 000 is acknowledged and purged at the same time; everything from 001 on is replayed.</span></figcaption>
+</figure>
+
+<h2 id="sim"><span class="zh">6. 互動：Ack/Nak 重送模擬器</span><span class="en">6. Interactive: Ack/Nak replay simulator</span></h2>
+<p class="zh">這是一條 Non-Flit Mode 的 Link。每按一次「前進」，時間走 1 格；TLP 和 DLLP 都要 4 格才跑完線路。你可以把下一個 TLP 打壞（LCRC 錯）、讓它整個遺失、打壞下一個 Ack/Nak DLLP，或直接讓 REPLAY_TIMER 逾時。模擬器中的計時以「格」計，只是示意：真正的 REPLAY_TIMER 上限是 24,000–31,000 Symbol Times。勾選「預測模式」時，每個 TLP 抵達接收端前會先問你：接收端會怎麼處理它？</p>
+<p class="en">This is a Non-Flit Mode link. Each "Step" advances time by one tick; TLPs and DLLPs take 4 ticks to cross the wire. You can corrupt the next TLP (bad LCRC), lose it entirely, corrupt the next Ack/Nak DLLP, or make REPLAY_TIMER expire right now. Time here is counted in ticks for illustration only; the real REPLAY_TIMER limit is 24,000–31,000 symbol times. With "Predict mode" ticked you are asked, before each TLP reaches the receiver, what the receiver will do with it.</p>
+
+<div class="widget" id="rp-sim">
+  <div class="w-head">📮 <span class="zh">Ack/Nak 重送模擬器</span><span class="en">Ack/Nak replay simulator</span><span class="hint" id="rp-hint"></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <button class="btn" id="rp-send1"><span class="zh">TL 交下 1 個 TLP</span><span class="en">TL submits 1 TLP</span></button>
+      <button class="btn" id="rp-send4"><span class="zh">交下 4 個</span><span class="en">Submit 4</span></button>
+      <button class="btn primary" id="rp-step">▶ <span class="zh">前進 1 格</span><span class="en">Step 1 tick</span></button>
+      <button class="btn" id="rp-run"></button>
+      <button class="btn" id="rp-reset">↺ <span class="zh">重設</span><span class="en">Reset</span></button>
+      <button class="btn" id="rp-scn"><span class="zh">開頭的預測情境</span><span class="en">Opening prediction</span></button>
+      <button class="btn" id="rp-wrap"><span class="zh">從序號 FFEh 開始</span><span class="en">Start at seq FFEh</span></button>
+    </div>
+    <div class="w-controls">
+      <b><span class="zh">注入故障：</span><span class="en">Inject a fault:</span></b>
+      <button class="btn" id="rp-f-corrupt">⚡ <span class="zh">打壞下一個 TLP</span><span class="en">Corrupt next TLP</span></button>
+      <button class="btn" id="rp-f-lose">🕳 <span class="zh">下一個 TLP 遺失</span><span class="en">Lose next TLP</span></button>
+      <button class="btn" id="rp-f-dllp">⚡ <span class="zh">打壞下一個 Ack/Nak</span><span class="en">Corrupt next Ack/Nak</span></button>
+      <button class="btn" id="rp-f-timer">⏰ <span class="zh">REPLAY_TIMER 立即逾時</span><span class="en">Expire REPLAY_TIMER now</span></button>
+      <label><input type="checkbox" id="rp-noisy"> <span class="zh">雜訊 Link（每個 TLP 都壞）</span><span class="en">Noisy link (every TLP bad)</span></label>
+    </div>
+    <div class="w-controls">
+      <label><span class="zh">接收端 Ack 策略</span><span class="en">Receiver Ack policy</span>
+        <select id="rp-ackpol">
+          <option value="each">每個 TLP 都 Ack / Ack every TLP</option>
+          <option value="coal" selected>合併（延遲 3 格）/ Coalesce (3-tick latency)</option>
+        </select></label>
+      <label style="margin-left:auto"><input type="checkbox" id="rp-pred"> <span class="zh">預測模式</span><span class="en">Predict mode</span></label>
+    </div>
+    <div id="rp-ask" class="box predict" style="display:none; margin:6px 0 10px"></div>
+    <div class="rp-grid">
+      <div class="rp-side" id="rp-tx"></div>
+      <div class="rp-wire">
+        <div class="rp-lbl">TLP →</div>
+        <div class="rp-lane" id="rp-down"></div>
+        <div class="rp-lane" id="rp-up"></div>
+        <div class="rp-lbl" style="text-align:right">← DLLP</div>
+      </div>
+      <div class="rp-side" id="rp-rx"></div>
+    </div>
+    <div class="w-log" id="rp-log" style="max-height:260px; margin-top:10px"></div>
+  </div>
+</div>
+
+<div class="box ok">
+  <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
+  <p class="zh">000 正常抵達，NEXT_RCV_SEQ 變成 001。001 的 LCRC 錯：丟掉，<b>立刻排一個 Nak</b>，帶的序號是 NEXT_RCV_SEQ − 1 = <b>000</b>，並設定 NAK_SCHEDULED。002、003 抵達時序號不是預期的 001，而且不算重複，所以是「亂序」——<b>直接丟棄，不會再送第二個 Nak</b>（旗標已設）。傳送端收到 Nak 000：先把 000 從 Retry Buffer 清掉（Nak 同時也確認了 000），再<b>從 001 開始重送 001、002、003</b>。三個都收好之後，接收端可以只回一個 Ack 003。</p>
+  <p class="en">000 arrives fine and NEXT_RCV_SEQ becomes 001. 001 fails its LCRC: it is discarded and a <b>Nak is scheduled immediately</b>, carrying NEXT_RCV_SEQ − 1 = <b>000</b>, and NAK_SCHEDULED is set. When 002 and 003 arrive their numbers aren't the expected 001 and they aren't duplicates, so they are out of sequence: <b>discarded, with no second Nak</b> (the flag is already set). The transmitter receives Nak 000: it first purges 000 from the retry buffer (the Nak also acknowledges 000), then <b>replays 001, 002 and 003</b>. Once all three arrive, a single Ack 003 can confirm them.</p>
+</div>
+
+<h2 id="flit"><span class="zh">7. Flit Mode：以 Flit 為單位的重送</span><span class="en">7. Flit Mode: replay per flit</span></h2>
+<p class="zh">在 <span class="g">Flit Mode</span>（64.0 GT/s 必用，其他速率可協商啟用），Data Link Layer 不再替每個 TLP 加序號和 LCRC，而是改以 256-byte 的 <span class="g">Flit</span> 為單位（§4.2.3.4.2.1）。每個 Flit 有 236 bytes 放 TLP、6 bytes 的 <b>DLP</b>（Data Link Layer Payload）、8 bytes CRC 與 6 bytes ECC（FEC）。DLLP 改放在 DLP 2–5，不再有自己的 CRC；Ack 和 Nak 也不再是 DLLP，而是寫在每個 Flit 的 DLP 0–1 裡。</p>
+<p class="en">In <span class="g">Flit Mode</span> (mandatory at 64.0 GT/s, negotiable at other rates) the Data Link Layer no longer adds a sequence number and LCRC to each TLP. It works on 256-byte <span class="g">Flit</span>s instead (§4.2.3.4.2.1). Each flit has 236 bytes for TLPs, 6 bytes of <b>DLP</b> (Data Link Layer Payload), 8 bytes of CRC and 6 bytes of ECC (FEC). DLLPs move into DLP bytes 2–5 with no CRC of their own, and Ack and Nak stop being DLLPs: they are written into DLP bytes 0–1 of every flit.</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 300" role="img" aria-label="Flit layout and DLP byte 0-1 fields">
+  <text x="20" y="22" class="txt" font-size="14" font-weight="700">256-byte flit</text>
+  <rect x="20" y="34" width="472" height="50" rx="4" class="tl" stroke-width="1.4"/>
+  <text x="256" y="56" text-anchor="middle" class="txt" font-size="13" font-weight="700">TLP bytes</text>
+  <text x="256" y="74" text-anchor="middle" class="txt-muted" font-size="11">236 bytes · TLPs packed back to back</text>
+  <rect x="492" y="34" width="84" height="50" rx="4" class="dll" stroke-width="1.4"/>
+  <text x="534" y="56" text-anchor="middle" class="txt" font-size="12" font-weight="700">DLP</text>
+  <text x="534" y="74" text-anchor="middle" class="txt-muted" font-size="11">6 B</text>
+  <rect x="576" y="34" width="104" height="50" rx="4" class="phy" stroke-width="1.4"/>
+  <text x="628" y="56" text-anchor="middle" class="txt" font-size="12" font-weight="700">CRC</text>
+  <text x="628" y="74" text-anchor="middle" class="txt-muted" font-size="11">8 B</text>
+  <rect x="680" y="34" width="80" height="50" rx="4" class="phy" stroke-width="1.4"/>
+  <text x="720" y="56" text-anchor="middle" class="txt" font-size="12" font-weight="700">ECC</text>
+  <text x="720" y="74" text-anchor="middle" class="txt-muted" font-size="11">6 B</text>
+  <path d="M492,84 L60,126" class="s-dll" stroke-width="1" fill="none" stroke-dasharray="4 3"/>
+  <path d="M576,84 L760,126" class="s-dll" stroke-width="1" fill="none" stroke-dasharray="4 3"/>
+  <text x="20" y="118" class="txt-muted" font-size="11">DLP bytes 0–1 (Table 4-17)</text>
+  <g font-size="11">
+    <rect x="60" y="130" width="110" height="46" rx="4" class="fill-soft stroke-line" stroke-width="1.2"/>
+    <text x="115" y="150" text-anchor="middle" class="txt" font-weight="700">Flit Usage</text>
+    <text x="115" y="166" text-anchor="middle" class="txt-muted">2 b · NOP/IDLE or Payload</text>
+    <rect x="170" y="130" width="110" height="46" rx="4" class="fill-soft stroke-line" stroke-width="1.2"/>
+    <text x="225" y="150" text-anchor="middle" class="txt" font-weight="700">Prior Flit was</text>
+    <text x="225" y="166" text-anchor="middle" class="txt-muted">Payload · 1 b</text>
+    <rect x="280" y="130" width="110" height="46" rx="4" class="fill-soft stroke-line" stroke-width="1.2"/>
+    <text x="335" y="150" text-anchor="middle" class="txt" font-weight="700">Type of DLLP</text>
+    <text x="335" y="166" text-anchor="middle" class="txt-muted">Payload · 1 b</text>
+    <rect x="390" y="130" width="140" height="46" rx="4" class="acc" stroke-width="1.6"/>
+    <text x="460" y="150" text-anchor="middle" class="txt" font-weight="700">Replay Command</text>
+    <text x="460" y="166" text-anchor="middle" class="txt-muted">2 b</text>
+    <rect x="530" y="130" width="230" height="46" rx="4" class="dll" stroke-width="1.6"/>
+    <text x="645" y="150" text-anchor="middle" class="txt" font-weight="700">Flit Sequence Number</text>
+    <text x="645" y="166" text-anchor="middle" class="txt-muted">10 b · 1–1023 (0 = IDLE only)</text>
+  </g>
+  <g font-size="12">
+    <text x="20" y="208" class="txt t-mono">00b</text><text x="60" y="208" class="txt">Explicit Sequence Number: the field holds this flit's own number</text>
+    <text x="20" y="230" class="txt t-mono">01b</text><text x="60" y="230" class="txt">Ack: the field holds the last good flit received (this flit's number is implicit)</text>
+    <text x="20" y="252" class="txt t-mono">10b</text><text x="60" y="252" class="txt">Standard Nak N: replay every unacknowledged flit after N</text>
+    <text x="20" y="274" class="txt t-mono">11b</text><text x="60" y="274" class="txt">Selective Nak N: replay only flit N + 1; later good flits wait in the RX retry buffer</text>
+  </g>
+</svg>
+</div>
+<figcaption><span class="zh">圖 4-3　Flit 的組成，以及 DLP 0–1 中與重送有關的欄位。同一個 10-bit 欄位要嘛放「自己的序號」，要嘛放「Ack/Nak 的序號」，由 Replay Command 決定。</span><span class="en">Figure 4-3. Flit layout and the replay-related fields in DLP bytes 0–1. The same 10-bit field carries either the flit's own number or an Ack/Nak number, as selected by the Replay Command.</span></figcaption>
+</figure>
+
+<ul class="zh">
+  <li><b>Flit 序號</b>：10 bit，Payload Flit 使用 1–1023，<b>0 只給 IDLE Flit</b>；從 1023 繞回 1。NOP Flit 不消耗序號。傳送端以 NEXT_TX_FLIT_SEQ_NUM（DL_Inactive 時設為 1）計數。</li>
+  <li><b>Explicit 與 Implicit</b>：一個 Flit 若帶著 Ack 或 Nak，那個欄位就被 Ack/Nak 的序號佔用了，接收端只能用 IMPLICIT_RX_FLIT_SEQ_NUM「推算」它的序號（前一個 + 1）。所以規則要求在特定時機（例如交握階段、Replay 逾時之後）連續送出幾個 Explicit Sequence Number Flit，讓接收端重新對齊。</li>
+  <li><b>Standard Nak 與 Selective Nak</b>：Standard Nak 的效果和 Non-Flit Mode 的 Nak 一樣——重送 N 之後所有未確認的 Flit。Selective Nak 只要求重送<b>一個</b> Flit（N + 1）；接收端在這段期間把後面收好的 Flit 先存進 <b>RX Retry Buffer</b>，等補回 N + 1 後再依序處理。高速下這能大幅降低一次錯誤造成的頻寬損失。</li>
+  <li><b>計數器的差別</b>：重送逾時不再以時間計，而是 REPLAY_TIMEOUT_FLIT_COUNT：上次確認後送了 <b>1500 個以上</b>的 Payload/NOP Flit 仍沒有進展，就重送。FLIT_REPLAY_NUM 在 64.0 GT/s 每次加 1、32.0 GT/s 以下每次加 2；繞回時記 REPLAY_NUM Rollover 錯誤，Port <b>必須進入 Recovery</b>。最多 MAX_UNACKNOWLEDGED_FLITS（≤ 511）個未確認 Flit。</li>
+  <li><b>重送以 Flit 為單位</b>：TX Retry Buffer 存的是 Flit 的內容；DLLP 不會被重送。Flit Mode 下被 Nullify 的 TLP 仍然消耗 Credit（第 3 章）。6.4 新增了 Table 4-20，依速率定義 Nak Ignore Window 的長度，避免同一個錯誤觸發重複的重送。</li>
+</ul>
+<ul class="en">
+  <li><b>Flit sequence numbers</b>: 10 bits; payload flits use 1–1023 and <b>0 is reserved for IDLE flits</b>; the counter wraps from 1023 to 1. NOP flits don't consume a number. The transmitter counts with NEXT_TX_FLIT_SEQ_NUM (set to 1 in DL_Inactive).</li>
+  <li><b>Explicit vs implicit</b>: when a flit carries an Ack or Nak, the field is taken by the Ack/Nak number, so the receiver has to infer the flit's own number with IMPLICIT_RX_FLIT_SEQ_NUM (previous + 1). The rules therefore require several consecutive Explicit Sequence Number flits at specific times (during the handshake phases, after a replay timeout, and so on) so the receiver can resynchronize.</li>
+  <li><b>Standard vs Selective Nak</b>: a Standard Nak works like the Non-Flit Mode Nak and replays every unacknowledged flit after N. A Selective Nak asks for <b>one</b> flit, N + 1; meanwhile the receiver stores later good flits in its <b>RX retry buffer</b> and processes them in order once N + 1 has been filled in. At high data rates this greatly reduces the bandwidth lost to a single error.</li>
+  <li><b>Different counters</b>: the replay timeout is counted in flits, not time: REPLAY_TIMEOUT_FLIT_COUNT triggers a replay after <b>1500 or more</b> payload/NOP flits without an acknowledgement. FLIT_REPLAY_NUM increments by 1 per replay at 64.0 GT/s and by 2 at 32.0 GT/s and below; on rollover a REPLAY_NUM Rollover error is logged and the port <b>must enter Recovery</b>. At most MAX_UNACKNOWLEDGED_FLITS (≤ 511) flits may be outstanding.</li>
+  <li><b>Replay works on flits</b>: the TX retry buffer holds flit contents, and DLLPs are never replayed. In Flit Mode a nullified TLP still consumes credits (Chapter 3). Revision 6.4 added Table 4-20, which sizes the Nak Ignore Window per data rate so one error doesn't trigger duplicate replays.</li>
+</ul>
+
+<h2 id="pitfalls"><span class="zh">8. 常見誤解</span><span class="en">8. Common misconceptions</span></h2>
+<div class="box warn">
+<ul class="zh">
+  <li><b>「Ack 代表交易完成了」</b>：Ack 只代表<b>這一段 Link</b> 的對面收好了。TLP 過了 Switch 會在下一段 Link 重新編號、重新 Ack；交易是否完成要看 Completion。</li>
+  <li><b>「每個 TLP 都要一個 Ack」</b>：Ack 是累計式的，一個 Ack N 就確認了 N 以前的所有 TLP；合併 Ack 完全合法。</li>
+  <li><b>「Nak 只會重送那一個壞掉的 TLP」</b>：在 Non-Flit Mode，重送是從最舊的未確認 TLP 開始<b>全部</b>重送。只有 Flit Mode 的 Selective Nak 能只要一個 Flit。</li>
+  <li><b>「收到重複的 TLP 是錯誤」</b>：重複的 TLP 是正常重送（例如 Ack 遺失後逾時重送）的結果，接收端丟掉並回 Ack 即可，不算錯誤。</li>
+  <li><b>「REPLAY_NUM 繞回就會清空 Retry Buffer、TLP 會掉」</b>：它只讓 Link 重新訓練；Retry Buffer 保留，訓練完繼續重送。只有 LinkUp = 0（進入 DL_Inactive）才會清掉。</li>
+  <li><b>「DLLP 也會被重送」</b>：DLLP 沒有序號，壞了就丟。FC 資訊靠定期 UpdateFC 補，Ack 遺失靠下一個 Ack 或 REPLAY_TIMER 補。</li>
+  <li><b>「一進 DL_Init 就是 DL_Up」</b>：FC_INIT1 時還是 DL_Down，要到 FC_INIT2 才回報 DL_Up；而 TLP 還要等 FC 初始化完成才能送。</li>
+</ul>
+<ul class="en">
+  <li><b>"An Ack means the transaction is complete."</b> An Ack only means the other end of <b>this link</b> received the TLP. After a switch the TLP gets a new sequence number and a new Ack on the next link; only a completion tells you a transaction is done.</li>
+  <li><b>"Every TLP needs its own Ack."</b> Acks are cumulative: Ack N confirms every TLP up to N, and coalescing Acks is perfectly legal.</li>
+  <li><b>"A Nak resends only the bad TLP."</b> In Non-Flit Mode a replay resends <b>every</b> unacknowledged TLP from the oldest one. Only a Flit Mode Selective Nak asks for a single flit.</li>
+  <li><b>"Receiving a duplicate TLP is an error."</b> Duplicates are the normal result of a replay (for example a timeout after a lost Ack); the receiver discards them and sends an Ack. No error.</li>
+  <li><b>"A REPLAY_NUM rollover clears the retry buffer and drops TLPs."</b> It only retrains the link; the retry buffer is kept and the replay continues afterwards. It is cleared only if LinkUp = 0 (DL_Inactive).</li>
+  <li><b>"DLLPs get replayed too."</b> DLLPs have no sequence number and are just dropped when corrupted. Lost flow-control information is covered by periodic UpdateFCs; a lost Ack by the next Ack or by REPLAY_TIMER.</li>
+  <li><b>"DL_Init means DL_Up."</b> FC_INIT1 still reports DL_Down; DL_Up starts in FC_INIT2, and TLPs wait until flow-control initialization completes.</li>
+</ul>
+</div>
+
+<h2 id="spec"><span class="zh">9. 規格導讀</span><span class="en">9. Reading the spec</span></h2>
+<p class="zh">對應 <i>PCI Express Base Specification Rev 6.4</i>。<span class="read-1">必讀</span>＝第一次就讀；<span class="read-2">略讀</span>／<span class="read-2">查閱</span>＝知道有這回事、需要時再查；<span class="read-3">先跳過</span>＝之後再說。</p>
+<p class="en">Refers to <i>PCI Express Base Specification Rev 6.4</i>. <span class="read-1">Read</span> = first pass; <span class="read-2">Skim</span> / <span class="read-2">Look up</span> = know it exists, consult when needed; <span class="read-3">Skip</span> = later.</p>
+<div class="table-wrap"><table class="specmap">
+<tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr>
+<tr><td>§3.1</td><td><span class="zh">Data Link Layer 的職責總覽。</span><span class="en">Overview of the Data Link Layer's duties.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§3.2–3.2.1</td><td><span class="zh">DLCMSM、<b>Figure 3-2</b> 與各狀態規則（含 Surprise Down 的例外）。</span><span class="en">The DLCMSM, <b>Figure 3-2</b> and the per-state rules (including the Surprise Down exceptions).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§3.3</td><td><span class="zh">Data Link Feature Exchange 與 <b>Table 3-1</b>。</span><span class="en">Data Link Feature Exchange and <b>Table 3-1</b>.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§3.5–3.5.2</td><td><span class="zh">DLLP 規則、<b>Table 3-5</b> 類型編碼、Figure 3-6 Ack/Nak 格式、Figure 3-16 CRC 計算。</span><span class="en">DLLP rules, <b>Table 3-5</b> type encodings, Figure 3-6 Ack/Nak format, Figure 3-16 CRC calculation.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§3.6.1–3.6.2</td><td><span class="zh">傳送端計數器、LCRC（Figure 3-17）、Retry Buffer、重送程序、REPLAY_TIMER、<b>Figure 3-21</b> Ack/Nak 處理流程。</span><span class="en">Transmitter counters, LCRC (Figure 3-17), retry buffer, the replay procedure, REPLAY_TIMER, and the <b>Figure 3-21</b> Ack/Nak flowchart.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§3.6.3</td><td><span class="zh">接收端規則、<b>Figure 3-22</b>、Ack 排程條件；Table 3-10 ~ 3-12 Ack Latency Limit。</span><span class="en">Receiver rules, <b>Figure 3-22</b>, Ack scheduling; Tables 3-10 to 3-12 (Ack Latency Limits).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§4.2.3.4.2.1</td><td><span class="zh">Flit 序號與重送：名詞定義、計數器、Replay Command、Standard / Selective Nak。先讀定義與 General Rules。</span><span class="en">Flit sequence numbers and retry: definitions, counters, Replay Command, Standard / Selective Nak. Read the definitions and General Rules first.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§4.2.3.4.2.1.5–.7</td><td><span class="zh">Ack/Nak/Discard 規則的虛擬碼與 Figure 4-33 流程圖、Replay 排程規則。</span><span class="en">The Ack/Nak/Discard pseudocode and the Figure 4-33 flowchart, and the replay scheduling rules.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+<tr><td>§6.2</td><td><span class="zh">Bad TLP、Bad DLLP、Replay Timer Timeout、REPLAY_NUM Rollover、Data Link Protocol Error、Surprise Down 的分類與回報。</span><span class="en">Classification and reporting of Bad TLP, Bad DLLP, Replay Timer Timeout, REPLAY_NUM Rollover, Data Link Protocol Error and Surprise Down.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+</table></div>
+
+<h2 id="quiz"><span class="zh">10. 自我檢測</span><span class="en">10. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">1. 接收端的 NEXT_RCV_SEQ = 015h。它送出的 Ack 帶什麼序號？</span><span class="en">1. The receiver's NEXT_RCV_SEQ is 015h. Which sequence number does its Ack carry?</span></div>
+    <label><input type="radio" value="a">015h</label>
+    <label><input type="radio" value="b">014h</label>
+    <label><input type="radio" value="c">016h</label>
+    <div class="explain"><span class="zh">Ack 和 Nak 都帶 NEXT_RCV_SEQ − 1，也就是「最後一個收好的序號」：014h。</span><span class="en">Ack and Nak both carry NEXT_RCV_SEQ − 1, the last sequence number received intact: 014h.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">2. NEXT_RCV_SEQ = 020h，收到一個 LCRC 正確、序號 01Eh 的 TLP。接收端怎麼做？</span><span class="en">2. NEXT_RCV_SEQ is 020h and a TLP with a good LCRC and sequence number 01Eh arrives. What does the receiver do?</span></div>
+    <label><input type="radio" value="a"><span class="zh">交給 Transaction Layer</span><span class="en">Forward it to the Transaction Layer</span></label>
+    <label><input type="radio" value="b"><span class="zh">丟掉並送 Nak（Bad TLP）</span><span class="en">Discard it and send a Nak (Bad TLP)</span></label>
+    <label><input type="radio" value="c"><span class="zh">丟掉，它是重複的，排一個 Ack</span><span class="en">Discard it as a duplicate and schedule an Ack</span></label>
+    <div class="explain"><span class="zh">(020h − 01Eh) mod 4096 = 2 ≤ 2048，所以是重複的 TLP（多半是傳送端沒收到 Ack 而重送）。丟掉並回 Ack，讓傳送端清掉 Retry Buffer；這不是錯誤。</span><span class="en">(020h − 01Eh) mod 4096 = 2 ≤ 2048, so it is a duplicate (most likely a replay after a lost Ack). Discard it and Ack so the transmitter can purge its retry buffer; this is not an error.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span><span class="zh">3. 查 §3.6.3.1 的 Table 3-12：8.0 GT/s 以上、Link 寬度 x16、Rx_MPS_Limit = 256 bytes 時，Ack Latency Limit 是多少 Symbol Times？</span><span class="en">3. Look up Table 3-12 in §3.6.3.1: at 8.0 GT/s and higher, link width x16, Rx_MPS_Limit = 256 bytes, what is the Ack Latency Limit in symbol times?</span></div>
+    <label><input type="radio" value="a">144</label>
+    <label><input type="radio" value="b">168</label>
+    <label><input type="radio" value="c">203</label>
+    <label><input type="radio" value="d">512</label>
+    <div class="explain"><span class="zh">Table 3-12 中 256 bytes 那一列依 x1/x2/x4/x8/x16 分別是 512、313、214、203、168。144 是 128 bytes、x16 的值。</span><span class="en">The 256-byte row of Table 3-12 reads 512, 313, 214, 203, 168 for x1/x2/x4/x8/x16. 144 is the 128-byte, x16 value.</span></div>
+  </div>
+  <div class="q" data-answer="d">
+    <div class="stem"><span class="zh">4. Non-Flit Mode，REPLAY_NUM 從 000b 開始，每次重送都沒有任何進展。第幾次重送會讓 REPLAY_NUM 繞回，並觸發 Link 重新訓練？</span><span class="en">4. Non-Flit Mode, REPLAY_NUM starts at 000b and no replay makes any progress. Which replay makes REPLAY_NUM roll over and triggers link retraining?</span></div>
+    <label><input type="radio" value="a"><span class="zh">第 1 次</span><span class="en">The 1st</span></label>
+    <label><input type="radio" value="b"><span class="zh">第 2 次</span><span class="en">The 2nd</span></label>
+    <label><input type="radio" value="c"><span class="zh">第 3 次</span><span class="en">The 3rd</span></label>
+    <label><input type="radio" value="d"><span class="zh">第 4 次</span><span class="en">The 4th</span></label>
+    <div class="explain"><span class="zh">每次加 2：000 → 010 → 100 → 110，第 4 次從 110b 繞回 000b，傳送端請 Physical Layer 重新訓練 Link，Retry Buffer 保留。</span><span class="en">It adds 2 each time: 000 → 010 → 100 → 110; the 4th replay rolls 110b over to 000b, and the transmitter asks the Physical Layer to retrain the link, keeping the retry buffer.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">5. Link 處於 DL_Active 時，某個 Function 收到 FLR。DL 狀態會怎樣？</span><span class="en">5. The link is in DL_Active when one function receives an FLR. What happens to the DL state?</span></div>
+    <label><input type="radio" value="a"><span class="zh">不變，FLR 不影響 DL 狀態</span><span class="en">Nothing: FLR does not affect DL state</span></label>
+    <label><input type="radio" value="b"><span class="zh">回到 DL_Inactive，清空 Retry Buffer</span><span class="en">It returns to DL_Inactive and clears the retry buffer</span></label>
+    <label><input type="radio" value="c"><span class="zh">回到 DL_Init，重新做 FC 初始化</span><span class="en">It returns to DL_Init and redoes FC initialization</span></label>
+    <div class="explain"><span class="zh">§3.2.1：DL_Inactive 是 Hot、Warm、Cold Reset 後的初始狀態，「DL states are unaffected by an FLR」。FLR 只重設 Function，不影響 Link。</span><span class="en">§3.2.1: DL_Inactive is the initial state after a Hot, Warm or Cold Reset, and "DL states are unaffected by an FLR". An FLR resets a function, not the link.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">6. Flit Mode 中，接收端送出序號為 N 的 Selective Nak。傳送端要重送什麼？</span><span class="en">6. In Flit Mode the receiver sends a Selective Nak with sequence number N. What does the transmitter replay?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Flit N</span><span class="en">Flit N</span></label>
+    <label><input type="radio" value="b"><span class="zh">N + 1 之後所有未確認的 Flit</span><span class="en">Every unacknowledged flit from N + 1 on</span></label>
+    <label><input type="radio" value="c"><span class="zh">只有 Flit N + 1</span><span class="en">Only flit N + 1</span></label>
+    <label><input type="radio" value="d"><span class="zh">不重送，只記錄錯誤</span><span class="en">Nothing; it only logs an error</span></label>
+    <div class="explain"><span class="zh">Nak 帶的是最後一個收好的 Flit 序號 N；Selective Nak 要求重送「特定一個」Flit，即 N + 1，後面已收好的 Flit 暫存在 RX Retry Buffer。選項 b 是 Standard Nak 的行為。</span><span class="en">The Nak carries N, the last good flit; a Selective Nak requests one specific flit, N + 1, while later good flits wait in the RX retry buffer. Option b is what a Standard Nak does.</span></div>
+  </div>
+</div>
+
+<h2 id="media"><span class="zh">11. 投影片與教學影片</span><span class="en">11. Slides &amp; video</span></h2>
 <div class="media" data-slug="04-data-link-layer"></div>
+
 </main>
 <nav class="toc"></nav>
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/glossary.js"></script>
 <script src="../assets/site.js"></script>
+<script>
+/* ---------- DL state-machine stepper ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const NAMES = { Inactive: 'DL_Inactive', Feature: 'DL_Feature', Init: 'DL_Init', Active: 'DL_Active' };
+  let S, pend = null, score = { ok: 0, n: 0 }, logs = [];
+  const fresh = () => ({ dl: 'Inactive', fc: null, up: false, rv: false });
+  const cfg = () => ({ fxs: $('sm-fxs').checked, fxe: $('sm-fxe').checked, dis: $('sm-dis').checked });
+
+  // returns {s: newState, zh, en, err}
+  function trans(s0, ev) {
+    const s = Object.assign({}, s0), c = cfg();
+    const R = (zh, en, err) => ({ s, zh, en, err });
+    const toInit = () => { s.dl = 'Init'; s.fc = 'FC_INIT1'; };
+    switch (ev) {
+      case 'reset':
+        Object.assign(s, fresh());
+        return R('Hot / Warm / Cold Reset 後一律回到 DL_Inactive：重設所有 DL 狀態、清空 Retry Buffer，回報 DL_Down。Physical Layer 也要重新訓練，所以 LinkUp = 0。',
+          'After a Hot, Warm or Cold Reset the DLCMSM is in DL_Inactive: all DL state is reset, the retry buffer is discarded and DL_Down is reported. The Physical Layer must retrain too, so LinkUp = 0.');
+      case 'flr':
+        return R('FLR 只重設一個 Function，「DL states are unaffected by an FLR」：狀態不變。', 'An FLR resets one function; "DL states are unaffected by an FLR", so nothing changes.');
+      case 'up1':
+        if (s.up) return R('LinkUp 已經是 1，沒有變化。', 'LinkUp is already 1; nothing changes.');
+        s.up = true;
+        if (s.dl !== 'Inactive') return R('LinkUp = 1，但目前不在 DL_Inactive，狀態不變。', 'LinkUp = 1, but we are not in DL_Inactive, so the state does not change.');
+        if (c.dis) return R('Link 被軟體停用（Link Disable），離開 DL_Inactive 的條件「Link 未被停用」不成立，留在 DL_Inactive。', 'The link is disabled by software, so the exit condition "link not disabled" fails: stay in DL_Inactive.');
+        if (c.fxs && c.fxe) { s.dl = 'Feature'; s.rv = false; return R('LinkUp = 1、Link 未停用、Port 支援且啟用 Feature Exchange → 進入 DL_Feature，開始至少每 34 μs 送 Data Link Feature DLLP（Feature Ack = 0）。仍回報 DL_Down。', 'LinkUp = 1, link not disabled, Feature Exchange supported and enabled → DL_Feature. The port sends a Data Link Feature DLLP (Feature Ack = 0) at least every 34 μs and still reports DL_Down.'); }
+        toInit();
+        return R(c.fxs ? 'Port 支援 Feature Exchange 但 Enabled 位元被清掉 → 直接進 DL_Init（FC_INIT1），開始送 InitFC1。' : 'Port 不支援 Feature Exchange → 直接進 DL_Init（FC_INIT1），開始送 InitFC1。',
+          c.fxs ? 'The port supports Feature Exchange but its Enabled bit is clear → straight to DL_Init (FC_INIT1); InitFC1s start.' : 'The port does not support Feature Exchange → straight to DL_Init (FC_INIT1); InitFC1s start.');
+      case 'up0': {
+        if (!s.up && s.dl === 'Inactive') return R('已經在 DL_Inactive，LinkUp 已經是 0。', 'Already in DL_Inactive with LinkUp = 0.');
+        const was = s.dl; s.up = false;
+        if (was === 'Inactive') return R('LinkUp 變回 0，仍在 DL_Inactive。', 'LinkUp drops to 0; still DL_Inactive.');
+        Object.assign(s, fresh());
+        if (was === 'Active') return R('DL_Active 中 LinkUp = 0 → DL_Inactive，清空 Retry Buffer，回報 DL_Down（Transaction Layer 會丟掉未完成的交易）。若這是具 Surprise Down 回報能力的 Downstream Port，而且不是 Secondary Bus Reset、Link Disable、DPC 等例外，就是一個 Surprise Down 錯誤。',
+          'LinkUp = 0 in DL_Active → DL_Inactive: the retry buffer is discarded and DL_Down is reported (the Transaction Layer drops outstanding transactions). For a Downstream Port capable of Surprise Down reporting, outside exceptions such as Secondary Bus Reset, Link Disable or DPC, this is a Surprise Down error.', true);
+        return R(`${NAMES[was]} 中 LinkUp = 0 → 中止目前的程序，回到 DL_Inactive。`, `LinkUp = 0 in ${NAMES[was]} → the procedure is abandoned and the state returns to DL_Inactive.`);
+      }
+      case 'fd0':
+        if (s.dl === 'Inactive') return R('DL_Inactive 不接受任何 DLLP，丟棄。', 'DL_Inactive does not accept DLLPs; discarded.');
+        if (s.dl !== 'Feature') return R('不在 DL_Feature，Feature DLLP 不會改變狀態。', 'Not in DL_Feature; a Feature DLLP does not change the state.');
+        if (s.rv) return R('Remote Valid 已設定，不再覆寫；對方還沒看到我們的 Ack，繼續等。', 'Remote Valid is already set, so nothing is overwritten; the partner has not seen our Ack yet, keep waiting.');
+        s.rv = true;
+        return R('記錄對方的 Feature Supported，設定 Remote Valid。從現在起我們送出的 Feature DLLP 帶 Feature Ack = 1。但要等「收到 Ack = 1」或 InitFC1 才能離開，所以仍在 DL_Feature。',
+          "Record the partner's Feature Supported value and set Remote Valid. From now on our Feature DLLPs carry Feature Ack = 1. We may leave only on receiving Ack = 1 or an InitFC1, so we stay in DL_Feature.");
+      case 'fd1':
+        if (s.dl === 'Inactive') return R('DL_Inactive 不接受任何 DLLP，丟棄。', 'DL_Inactive does not accept DLLPs; discarded.');
+        if (s.dl !== 'Feature') return R('不在 DL_Feature，Feature DLLP 不會改變狀態。', 'Not in DL_Feature; a Feature DLLP does not change the state.');
+        { const first = !s.rv; s.rv = true; toInit();
+          return R((first ? '先記錄對方的值並設定 Remote Valid；' : '') + '收到 Feature Ack = 1 → 交換完成，進入 DL_Init（FC_INIT1）。兩端都設了的位元（例如 Scaled FC）從此啟用。',
+            (first ? "First record the partner's value and set Remote Valid; " : '') + 'Feature Ack = 1 received → exchange complete, enter DL_Init (FC_INIT1). Bits set on both sides (e.g. Scaled FC) are now active.'); }
+      case 'ifc1':
+        if (s.dl === 'Inactive') return R('DL_Inactive 不接受任何 DLLP，丟棄。', 'DL_Inactive does not accept DLLPs; discarded.');
+        if (s.dl === 'Feature') { const rv = s.rv; toInit(); s.fc = 'FC_INIT2';
+          return R('在 DL_Feature 收到 InitFC1 → 離開 DL_Feature（對方不做或已做完交換）進入 DL_Init。' + (rv ? '' : 'Remote Valid 沒設，所以沒有任何 Feature 被啟用。') + '這三個 InitFC1 的值會被記錄，FI1 成立，於是直接走到 FC_INIT2，開始回報 DL_Up。',
+            'An InitFC1 in DL_Feature → leave DL_Feature (the partner skipped or finished the exchange) for DL_Init. ' + (rv ? '' : 'Remote Valid is clear, so no feature is activated. ') + 'The three InitFC1 values are recorded, FI1 is set, so we go straight on to FC_INIT2 and start reporting DL_Up.'); }
+        if (s.dl === 'Init' && s.fc === 'FC_INIT1') { s.fc = 'FC_INIT2';
+          return R('P、NP、Cpl 三種 FC 值都記錄了 → FI1 設定 → FC_INIT2。狀態仍是 DL_Init，但從這裡起回報 <b>DL_Up</b>；TLP 仍被擋住。', 'FC values recorded for P, NP and Cpl → FI1 set → FC_INIT2. Still DL_Init, but <b>DL_Up</b> is reported from here; TLPs are still blocked.'); }
+        if (s.dl === 'Init') return R('FC_INIT2 中收到的 InitFC1 不會讓初始化完成；狀態不變。', 'An InitFC1 received in FC_INIT2 does not complete initialization; no change.');
+        return R('DL_Active 中，InitFC1 不改變狀態。', 'In DL_Active an InitFC1 does not change the state.');
+      case 'ifc2':
+        if (s.dl === 'Inactive') return R('DL_Inactive 不接受 DLLP 或 TLP，丟棄。', 'DL_Inactive accepts no DLLPs or TLPs; discarded.');
+        if (s.dl === 'Feature') return R('DL_Feature 中只有 Feature DLLP（Ack = 1）或 InitFC1 能讓它離開；狀態不變。', 'In DL_Feature only a Feature DLLP with Ack = 1 or an InitFC1 causes an exit; no change.');
+        if (s.dl === 'Init' && s.fc === 'FC_INIT1') return R('FC_INIT1 中收到 InitFC2 的值也會被記錄；但要 P、NP、Cpl 三種都有了才設 FI1。這一步只是其中之一，狀態不變（按「收到三種 InitFC1」來湊齊）。', 'In FC_INIT1, InitFC2 values are recorded too, but FI1 needs all three of P, NP and Cpl. This alone does not change the state (use "Rx InitFC1 for P, NP, Cpl" to complete the set).');
+        if (s.dl === 'Init') { s.dl = 'Active'; s.fc = null;
+          return R('FC_INIT2 中收到任何 InitFC2、或這個 VC 的 TLP / UpdateFC → FI2 → VC0 的 FC 初始化完成 → <b>DL_Active</b>。TLP 開始流動。', 'Any InitFC2, or a TLP / UpdateFC for this VC, in FC_INIT2 → FI2 → VC0 flow-control initialization complete → <b>DL_Active</b>. TLPs can flow.'); }
+        return R('DL_Active 中正常收送，狀態不變。', 'Normal traffic in DL_Active; no change.');
+    }
+  }
+  function doEvent(ev, guess) {
+    const r = trans(S, ev);
+    const L = Site.lang;
+    let pre = '';
+    if (guess) { score.n++; const ok = guess === r.s.dl; if (ok) score.ok++; pre = ok ? '✅ ' : (L === 'zh' ? `❌（你猜 ${NAMES[guess]}）` : `❌ (you guessed ${NAMES[guess]}) `); }
+    S = r.s;
+    const evLbl = document.querySelector(`#sm-events [data-ev="${ev}"]`);
+    logs.unshift({ ev: ev, zh: pre + r.zh, en: pre + r.en, err: r.err, to: NAMES[S.dl] + (S.fc ? ' / ' + S.fc : '') });
+    if (logs.length > 30) logs.pop();
+    render();
+  }
+  function status() {
+    const L = Site.lang, s = S;
+    const up = (s.dl === 'Active' || (s.dl === 'Init' && s.fc === 'FC_INIT2'));
+    const tx = { Inactive: { zh: '不產生 DLLP；丟棄 TLP', en: 'No DLLPs; TLPs discarded' },
+      Feature: { zh: `Data Link Feature DLLP（Feature Ack = ${s.rv ? 1 : 0}），≤ 34 μs 一次`, en: `Data Link Feature DLLP (Feature Ack = ${s.rv ? 1 : 0}) every ≤ 34 μs` },
+      Init: s.fc === 'FC_INIT1' ? { zh: 'InitFC1-P、-NP、-Cpl，≤ 34 μs 一輪', en: 'InitFC1-P, -NP, -Cpl every ≤ 34 μs' } : { zh: 'InitFC2-P、-NP、-Cpl，≤ 34 μs 一輪', en: 'InitFC2-P, -NP, -Cpl every ≤ 34 μs' },
+      Active: { zh: 'TLP、Ack/Nak、UpdateFC、PM 等', en: 'TLPs, Ack/Nak, UpdateFC, PM, …' } }[s.dl][L];
+    const row = (k, v) => `<div class="sm-row"><span>${k}</span><b>${v}</b></div>`;
+    return row(L === 'zh' ? 'DL 狀態' : 'DL state', NAMES[s.dl] + (s.fc ? ' · ' + s.fc : ''))
+      + row(L === 'zh' ? '回報給 TL' : 'Reported to TL', `<span class="${up ? 'sm-up' : 'sm-down'}">${up ? 'DL_Up' : 'DL_Down'}</span>`)
+      + row('Physical LinkUp', s.up ? '1' : '0')
+      + row(L === 'zh' ? 'TLP 可以送？' : 'TLPs allowed?', s.dl === 'Active' ? (L === 'zh' ? '可以' : 'yes') : (L === 'zh' ? '不行' : 'no'))
+      + row(L === 'zh' ? '正在送' : 'Transmitting', tx)
+      + row('Remote Feature Valid', s.rv ? '1' : '0');
+  }
+  function render() {
+    const L = Site.lang;
+    ['Inactive', 'Feature', 'Init', 'Active'].forEach(k => {
+      const r = $('sm-' + k).querySelector('rect');
+      r.setAttribute('class', k === S.dl ? 'acc' : 'dll');
+      r.setAttribute('stroke-width', k === S.dl ? '3.5' : '1.5');
+    });
+    $('sm-initsub').textContent = S.dl === 'Init' ? (S.fc === 'FC_INIT1' ? 'FC_INIT1 · DL_Down' : 'FC_INIT2 · DL_Up') : 'FC_INIT1 Down · FC_INIT2 Up';
+    $('sm-status').innerHTML = status();
+    $('sm-hint').textContent = score.n ? (L === 'zh' ? `預測 ${score.ok} / ${score.n}` : `predictions ${score.ok} / ${score.n}`) : '';
+    const ask = $('sm-ask');
+    if (pend) {
+      const lbl = document.querySelector(`#sm-events [data-ev="${pend}"]`).textContent.trim();
+      ask.innerHTML = (L === 'zh' ? `<b>預測：</b>發生「${lbl}」之後，DLCMSM 會在哪個狀態？` : `<b>Predict:</b> after "${lbl}", which state will the DLCMSM be in?`)
+        + `<div class="w-controls" style="margin-top:8px">${Object.keys(NAMES).map(k => `<button class="btn" data-g="${k}">${NAMES[k]}</button>`).join('')}</div>`;
+      ask.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { const e = pend; pend = null; doEvent(e, b.dataset.g); });
+    } else {
+      ask.innerHTML = L === 'zh' ? '從「Physical LinkUp = 1」開始，一路把 Link 帶到 DL_Active；再試試 LinkUp = 0、FLR、關掉 Feature Exchange 或打開 Link Disable 會怎樣。'
+        : 'Start with "Physical LinkUp = 1" and bring the link all the way to DL_Active; then try LinkUp = 0, FLR, turning Feature Exchange off, or setting Link Disable.';
+    }
+    document.querySelectorAll('#sm-events button').forEach(b => b.disabled = !!pend);
+    $('sm-log').innerHTML = logs.map(x => `<div class="fc-l ${x.err ? 'e' : ''}"><b>→ ${x.to}</b> · ${x[L]}</div>`).join('');
+  }
+  document.querySelectorAll('#sm-events [data-ev]').forEach(b => b.onclick = () => {
+    if ($('sm-pred').checked) { pend = b.dataset.ev; render(); } else doEvent(b.dataset.ev);
+  });
+  $('sm-dis').onchange = () => {
+    if ($('sm-dis').checked && S.dl !== 'Inactive') {
+      const was = S.dl; S = fresh();
+      logs.unshift({ zh: `軟體設定 Link Disable → Physical Layer 讓 Link 下線（LinkUp = 0）→ 從 ${NAMES[was]} 回到 DL_Inactive。因為是 Link Disable 造成的，<b>不算</b> Surprise Down 錯誤。`,
+        en: `Software sets Link Disable → the Physical Layer takes the link down (LinkUp = 0) → ${NAMES[was]} returns to DL_Inactive. Because Link Disable caused it, this is <b>not</b> a Surprise Down error.`, to: 'DL_Inactive' });
+    }
+    render();
+  };
+  S = fresh();
+  Site.onLang(render);
+})();
+
+/* ---------- Ack/Nak replay simulator (Non-Flit Mode) ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const LAT = 4, RT_LIMIT = 16, ACK_LIMIT = 3, RETRAIN = 5, M = 4096;
+  const md = (v) => ((v % M) + M) % M;
+  const hx = (v) => md(v).toString(16).toUpperCase().padStart(3, '0');
+  let S, timer = null;
+
+  function reset(start) {
+    S = { t: 0, tl: 0, nextId: 1, nts: start, ackd: md(start - 1), rnum: 0, rt: null, rq: [], replaying: false, firstReplay: false, retrain: 0,
+      buf: [], down: [], up: [], nrs: start, nak: false, nakOwe: false, ackOwe: false, dupAck: false, lat: null,
+      got: [], f: { corrupt: false, lose: false, dllp: false }, corruptSeq: null, log: [], ask: null, score: { ok: 0, n: 0 } };
+    log('重設：NEXT_TRANSMIT_SEQ = NEXT_RCV_SEQ = ' + hx(start) + 'h，ACKD_SEQ = ' + hx(start - 1) + 'h。',
+      'Reset: NEXT_TRANSMIT_SEQ = NEXT_RCV_SEQ = ' + hx(start) + 'h, ACKD_SEQ = ' + hx(start - 1) + 'h.', 'u');
+  }
+  const log = (zh, en, cls) => { S.log.push({ t: S.t, zh, en, cls: cls || '' }); if (S.log.length > 200) S.log.shift(); };
+
+  function classify(p) {
+    if (p.bad) return S.nak ? 'silent' : 'nak';
+    if (p.seq !== S.nrs) return md(S.nrs - p.seq) <= 2048 ? 'dup' : (S.nak ? 'silent' : 'nak');
+    return 'fwd';
+  }
+  function rxTLP(p) {
+    const c = classify(p);
+    if (p.bad) {
+      log(`接收端：TLP ${hx(p.seq)} 的 LCRC 錯 → 丟棄（Bad TLP）。` + (c === 'nak' ? '排一個 Nak，設定 NAK_SCHEDULED。' : 'NAK_SCHEDULED 已設定，不再送第二個 Nak。'),
+        `Receiver: TLP ${hx(p.seq)} fails its LCRC → discarded (Bad TLP). ` + (c === 'nak' ? 'Nak scheduled, NAK_SCHEDULED set.' : 'NAK_SCHEDULED already set: no second Nak.'), 'e');
+    } else if (c === 'dup') {
+      log(`接收端：TLP ${hx(p.seq)} 是重複的（(${hx(S.nrs)} − ${hx(p.seq)}) mod 4096 ≤ 2048）→ 丟棄，排一個 Ack。不是錯誤。`,
+        `Receiver: TLP ${hx(p.seq)} is a duplicate ((${hx(S.nrs)} − ${hx(p.seq)}) mod 4096 ≤ 2048) → discarded, Ack scheduled. Not an error.`, 'w');
+      S.ackOwe = true; S.dupAck = true;
+    } else if (c !== 'fwd') {
+      log(`接收端：TLP ${hx(p.seq)} 亂序（預期 ${hx(S.nrs)}）→ 丟棄。` + (c === 'nak' ? '排一個 Nak（Bad TLP），設定 NAK_SCHEDULED。' : 'NAK_SCHEDULED 已設定，不再送 Nak。'),
+        `Receiver: TLP ${hx(p.seq)} is out of sequence (expected ${hx(S.nrs)}) → discarded. ` + (c === 'nak' ? 'Nak scheduled (Bad TLP), NAK_SCHEDULED set.' : 'NAK_SCHEDULED already set: no Nak.'), 'e');
+    } else {
+      S.got.push({ seq: p.seq, id: p.id });
+      if (S.got.length > 14) S.got.shift();
+      S.nrs = md(S.nrs + 1);
+      const cl = S.nak; S.nak = false;
+      S.ackOwe = true; if (S.lat === null) S.lat = 0;
+      log(`接收端：TLP ${hx(p.seq)}（#${p.id}）正確 → 交給 Transaction Layer，NEXT_RCV_SEQ = ${hx(S.nrs)}` + (cl ? '，清除 NAK_SCHEDULED。' : '。'),
+        `Receiver: TLP ${hx(p.seq)} (#${p.id}) good → forwarded to the Transaction Layer, NEXT_RCV_SEQ = ${hx(S.nrs)}` + (cl ? ', NAK_SCHEDULED cleared.' : '.'), 's');
+    }
+    if (c === 'nak') { S.nak = true; S.nakOwe = true; }
+  }
+  function startReplay(why) {
+    if (!S.buf.length) { log('Retry Buffer 是空的，不需要重送。', 'The retry buffer is empty; no replay needed.', 'u'); S.rt = null; return; }
+    if (why === 'nakp') {
+      log('這個 Nak 確認了部分 TLP，所以 REPLAY_NUM 已歸零（規格允許但不要求再加；本模擬器維持 0）。', 'This Nak acknowledged some TLPs, so REPLAY_NUM was reset (incrementing it now is permitted but not required; the simulator leaves it at 0).', 'u');
+    } else {
+      const old = S.rnum; S.rnum = (S.rnum + 2) % 8;
+      log(`REPLAY_NUM：${old.toString(2).padStart(3, '0')}b → ${S.rnum.toString(2).padStart(3, '0')}b。`, `REPLAY_NUM: ${old.toString(2).padStart(3, '0')}b → ${S.rnum.toString(2).padStart(3, '0')}b.`, 'u');
+      if (old >= 6 && S.rnum <= 1) {
+        S.retrain = RETRAIN; S.down = []; S.up = [];
+        log('REPLAY_NUM 繞回！傳送端請 Physical Layer 重新訓練 Link（Recovery），記 REPLAY_NUM Rollover 錯誤。線上的封包都丟失，但 Retry Buffer 保留，訓練完成後繼續重送。',
+          'REPLAY_NUM rolled over! The transmitter asks the Physical Layer to retrain the link (Recovery) and logs a REPLAY_NUM Rollover error. Packets on the wire are lost, but the retry buffer is kept and the replay continues after retraining.', 'e');
+      }
+    }
+    S.rq = S.buf.map(e => e.seq); S.replaying = true; S.firstReplay = true; S.rt = null;
+    log(`開始重送：擋住新 TLP，從最舊的未確認 TLP 依序重送 ${S.rq.map(hx).join('、')}。`, `Replay starts: new TLPs blocked; resend from the oldest unacknowledged TLP in order: ${S.rq.map(hx).join(', ')}.`, 'w');
+  }
+  function txDLLP(d) {
+    const nm = d.nak ? 'Nak' : 'Ack';
+    if (d.bad) { log(`傳送端：${nm} ${hx(d.seq)} 的 16-bit CRC 錯 → 丟棄（Bad DLLP）。DLLP 不會重送。`, `Transmitter: ${nm} ${hx(d.seq)} fails its 16-bit CRC → discarded (Bad DLLP). DLLPs are never replayed.`, 'e'); return; }
+    const n = d.seq;
+    let progress = false;
+    if (n === S.ackd) {
+      if (!d.nak) { log(`傳送端：Ack ${hx(n)} 沒有確認任何新的 TLP。`, `Transmitter: Ack ${hx(n)} acknowledges nothing new.`, 'u'); return; }
+    } else if (md(n - S.ackd) < 2048 && md(md(S.nts - 1) - n) <= 2048) {
+      const k = md(n - S.ackd);
+      const purged = S.buf.filter(e => md(e.seq - S.ackd) <= k).map(e => e.seq);
+      S.buf = S.buf.filter(e => md(e.seq - S.ackd) > k);
+      S.ackd = n; S.rnum = 0; progress = true;
+      S.rq = S.rq.filter(q => S.buf.some(e => e.seq === q));
+      S.rt = S.buf.length ? 0 : null;
+      log(`傳送端：${nm} ${hx(n)} → 從 Retry Buffer 清掉 ${purged.map(hx).join('、') || '—'}，ACKD_SEQ = ${hx(n)}，REPLAY_NUM 與 REPLAY_TIMER 歸零` + (S.buf.length ? '（還有未確認的 TLP，計時器重新開始）。' : '（全部確認，計時器停住）。'),
+        `Transmitter: ${nm} ${hx(n)} → purge ${purged.map(hx).join(', ') || '—'} from the retry buffer, ACKD_SEQ = ${hx(n)}, REPLAY_NUM and REPLAY_TIMER reset` + (S.buf.length ? ' (TLPs still outstanding: timer restarts).' : ' (all acknowledged: timer holds).'), 's');
+    } else {
+      log(`傳送端：${nm} ${hx(n)} 的序號不對應任何未確認的 TLP → 丟棄（Data Link Protocol Error）。`, `Transmitter: ${nm} ${hx(n)} matches no unacknowledged TLP → discarded (Data Link Protocol Error).`, 'e');
+      return;
+    }
+    if (d.nak) {
+      if (S.replaying && !S.firstReplay) {
+        log('重送進行中收到 Nak：規格允許傳送端不理會它、把這輪重送做完。', 'Nak received during a replay: the transmitter is permitted to finish the current replay without regard to it.', 'u');
+        return;
+      }
+      log(`傳送端：收到 Nak（收到 Nak 本身不是錯誤）→ 發動重送。`, 'Transmitter: Nak received (receiving a Nak is not itself an error) → replay.', 'w');
+      startReplay(progress ? 'nakp' : 'nak');
+    }
+  }
+  function sendTLP(p, replay) {
+    const bad = $('rp-noisy').checked || S.f.corrupt || (S.corruptSeq !== null && p.seq === S.corruptSeq && !replay);
+    if (S.f.corrupt) S.f.corrupt = false;
+    if (S.f.lose) {
+      S.f.lose = false;
+      log(`TLP ${hx(p.seq)} 在線路上完全遺失（接收端根本沒看到它）。`, `TLP ${hx(p.seq)} vanishes on the wire (the receiver never sees it).`, 'e');
+      return;
+    }
+    S.down.push({ seq: p.seq, id: p.id, bad, pos: LAT, rep: replay, asked: false });
+  }
+  function rxSend() {
+    if (S.nakOwe) {
+      S.nakOwe = false; S.lat = null; S.ackOwe = false;
+      emitDLLP(true, md(S.nrs - 1));
+      return;
+    }
+    if (S.ackOwe) {
+      const pol = $('rp-ackpol').value;
+      if (pol === 'each' || S.dupAck || (S.lat !== null && S.lat >= ACK_LIMIT)) {
+        S.ackOwe = false; S.dupAck = false; S.lat = null;
+        emitDLLP(false, md(S.nrs - 1));
+      }
+    }
+  }
+  function emitDLLP(nak, seq) {
+    const bad = S.f.dllp; S.f.dllp = false;
+    S.up.push({ nak, seq, bad, pos: LAT });
+    log(`接收端送出 ${nak ? 'Nak' : 'Ack'} ${hx(seq)}（= NEXT_RCV_SEQ − 1）` + (bad ? '……但它在線路上被打壞了。' : '。'),
+      `Receiver sends ${nak ? 'Nak' : 'Ack'} ${hx(seq)} (= NEXT_RCV_SEQ − 1)` + (bad ? '… but it gets corrupted on the wire.' : '.'), nak ? 'e' : 's');
+  }
+  function step() {
+    if (S.ask) return;
+    // prediction: a TLP about to arrive?
+    const arriving = S.down.find(p => p.pos === 1);
+    if ($('rp-pred').checked && arriving && !arriving.asked && !S.retrain) {
+      arriving.asked = true; S.ask = { p: arriving, ans: classify(arriving) }; stop(); render(); return;
+    }
+    S.t++;
+    if (S.retrain) {
+      S.retrain--;
+      if (!S.retrain) log('Link 重新訓練完成，繼續重送。', 'Link retraining complete; the replay continues.', 'u');
+      else log('Link 重新訓練中（Recovery）：REPLAY_TIMER 暫停，沒有封包。', 'Link retraining (Recovery): REPLAY_TIMER frozen, no packets.', 'u');
+      render(); return;
+    }
+    // move packets
+    S.down.forEach(p => p.pos--); S.up.forEach(d => d.pos--);
+    const dArr = S.down.filter(p => p.pos <= 0), uArr = S.up.filter(d => d.pos <= 0);
+    S.down = S.down.filter(p => p.pos > 0); S.up = S.up.filter(d => d.pos > 0);
+    uArr.forEach(txDLLP);
+    dArr.forEach(rxTLP);
+    // receiver ack latency timer
+    if (S.ackOwe && S.lat !== null) S.lat++;
+    // REPLAY_TIMER
+    if (S.rt !== null && S.buf.length && !S.replaying) {
+      S.rt++;
+      if (S.rt >= RT_LIMIT) {
+        log('REPLAY_TIMER 逾時：有未確認的 TLP，卻太久沒收到 Ack/Nak → 重送（Replay Timer Timeout 錯誤）。', 'REPLAY_TIMER expired: TLPs are outstanding but no Ack/Nak arrived for too long → replay (Replay Timer Timeout error).', 'e');
+        startReplay('timeout');
+      }
+    }
+    // transmitter: one TLP per tick
+    if (!S.retrain) {
+      if (S.rq.length) {
+        const q = S.rq.shift();
+        const e = S.buf.find(x => x.seq === q);
+        if (e) {
+          sendTLP(e, true);
+          if (S.firstReplay) { S.firstReplay = false; S.rt = 0; }
+        }
+        if (!S.rq.length) { S.replaying = false; log('重送完成，重新接受新的 TLP。', 'Replay complete; new TLPs are accepted again.', 'u'); }
+      } else if (!S.replaying && S.tl > 0) {
+        if (md(S.nts - S.ackd) >= 2048) {
+          log('未確認的 TLP 已達 2047 個：停止接受新 TLP。', '2047 TLPs unacknowledged: new TLPs blocked.', 'w');
+        } else {
+          S.tl--;
+          const p = { seq: S.nts, id: S.nextId++ };
+          S.buf.push(p); S.nts = md(S.nts + 1);
+          if (S.rt === null) S.rt = 0;
+          sendTLP(p, false);
+        }
+      }
+    }
+    rxSend();
+    render();
+  }
+  function stop() { if (timer) { clearInterval(timer); timer = null; } }
+  function render() {
+    const L = Site.lang;
+    $('rp-run').innerHTML = timer ? (L === 'zh' ? '⏸ 暫停' : '⏸ Pause') : (L === 'zh' ? '⏵ 自動執行' : '⏵ Auto-run');
+    const v = (k, val, cls) => `<div class="rp-v ${cls || ''}"><span>${k}</span><b>${val}</b></div>`;
+    const bar = (x, lim) => `<span class="rp-bar"><i style="width:${Math.min(100, (x / lim) * 100)}%"></i></span>`;
+    const chip = (e, cls) => `<span class="rp-chip ${cls || ''}">${hx(e.seq)}</span>`;
+    let tx = `<div class="rp-title">${L === 'zh' ? '傳送端' : 'Transmitter'}</div>`;
+    tx += v('NEXT_TRANSMIT_SEQ', hx(S.nts) + 'h') + v('ACKD_SEQ', hx(S.ackd) + 'h')
+      + v('REPLAY_NUM', S.rnum.toString(2).padStart(3, '0') + 'b', S.rnum >= 6 ? 'hot' : '')
+      + v('REPLAY_TIMER', S.rt === null ? (L === 'zh' ? '停止' : 'held') : `${S.rt} / ${RT_LIMIT} ${bar(S.rt, RT_LIMIT)}`);
+    const st = S.retrain ? (L === 'zh' ? '重新訓練 Link' : 'retraining link') : (S.replaying ? (L === 'zh' ? '重送中' : 'replaying') : (L === 'zh' ? '正常' : 'normal'));
+    tx += v(L === 'zh' ? '狀態' : 'State', st, S.retrain || S.replaying ? 'hot' : '');
+    tx += v(L === 'zh' ? 'TL 等待中的 TLP' : 'TLPs waiting in TL', S.tl);
+    tx += `<div class="rp-sub">${L === 'zh' ? 'Retry Buffer（未確認）' : 'Retry buffer (unacknowledged)'}</div><div class="rp-chips">${S.buf.length ? S.buf.map(e => chip(e, S.rq.includes(e.seq) ? 'rq' : '')).join('') : '<span class="rp-empty">—</span>'}</div>`;
+    $('rp-tx').innerHTML = tx;
+    let rx = `<div class="rp-title">${L === 'zh' ? '接收端' : 'Receiver'}</div>`;
+    rx += v('NEXT_RCV_SEQ', hx(S.nrs) + 'h') + v('NAK_SCHEDULED', S.nak ? '1' : '0', S.nak ? 'hot' : '')
+      + v('AckNak_LATENCY_TIMER', S.lat === null ? '—' : `${S.lat} / ${ACK_LIMIT}`)
+      + v(L === 'zh' ? '待送 Ack' : 'Ack owed', S.ackOwe ? (L === 'zh' ? '是' : 'yes') : (L === 'zh' ? '否' : 'no'));
+    rx += `<div class="rp-sub">${L === 'zh' ? '已交給 Transaction Layer（序號 · TLP 編號）' : 'Forwarded to the Transaction Layer (seq · TLP #)'}</div><div class="rp-chips">${S.got.length ? S.got.map(g => `<span class="rp-chip ok">${hx(g.seq)} · #${g.id}</span>`).join('') : '<span class="rp-empty">—</span>'}</div>`;
+    $('rp-rx').innerHTML = rx;
+    const cells = (items, dir) => {
+      const c = Array.from({ length: LAT }, () => '');
+      items.forEach(it => {
+        const idx = dir === 'down' ? LAT - it.pos : it.pos - 1;
+        if (idx >= 0 && idx < LAT) c[idx] += dir === 'down'
+          ? `<span class="rp-pkt t ${it.bad ? 'bad' : ''}">${it.bad ? '✗ ' : ''}TLP ${hx(it.seq)}${it.rep ? ' ↺' : ''}</span>`
+          : `<span class="rp-pkt ${it.nak ? 'n' : 'a'} ${it.bad ? 'bad' : ''}">${it.bad ? '✗ ' : ''}${it.nak ? 'Nak' : 'Ack'} ${hx(it.seq)}</span>`;
+      });
+      return c.map(x => `<div class="rp-cell">${x}</div>`).join('');
+    };
+    $('rp-down').innerHTML = cells(S.down, 'down');
+    $('rp-up').innerHTML = cells(S.up, 'up');
+    const fl = [];
+    if (S.f.corrupt) fl.push(L === 'zh' ? '下一個 TLP 會壞' : 'next TLP corrupt');
+    if (S.f.lose) fl.push(L === 'zh' ? '下一個 TLP 會遺失' : 'next TLP lost');
+    if (S.f.dllp) fl.push(L === 'zh' ? '下一個 Ack/Nak 會壞' : 'next Ack/Nak corrupt');
+    if (S.corruptSeq !== null) fl.push(L === 'zh' ? `TLP ${hx(S.corruptSeq)} 首次傳送會壞` : `TLP ${hx(S.corruptSeq)} corrupt on first send`);
+    const sc = S.score.n ? (L === 'zh' ? ` · 預測 ${S.score.ok}/${S.score.n}` : ` · predictions ${S.score.ok}/${S.score.n}`) : '';
+    $('rp-hint').textContent = `t = ${S.t}${fl.length ? ' · ⚠ ' + fl.join(', ') : ''}${sc}`;
+    const OPT = { fwd: { zh: '交給 TL（之後 Ack）', en: 'Forward to TL (Ack later)' }, nak: { zh: '丟棄並送 Nak', en: 'Discard and send a Nak' },
+      silent: { zh: '丟棄，不再送 Nak', en: 'Discard, no further Nak' }, dup: { zh: '當作重複丟棄，回 Ack', en: 'Discard as duplicate, send an Ack' } };
+    const ask = $('rp-ask');
+    if (S.ask) {
+      const p = S.ask.p;
+      ask.style.display = '';
+      if (!S.ask.pick) {
+        ask.innerHTML = (L === 'zh' ? `<b>預測：</b>${p.bad ? '一個<b>壞掉的</b>' : ''} TLP ${hx(p.seq)} 即將抵達接收端（NEXT_RCV_SEQ = ${hx(S.nrs)}h，NAK_SCHEDULED = ${S.nak ? 1 : 0}）。接收端會怎麼做？`
+          : `<b>Predict:</b> ${p.bad ? 'a <b>corrupted</b> ' : ''}TLP ${hx(p.seq)} is about to reach the receiver (NEXT_RCV_SEQ = ${hx(S.nrs)}h, NAK_SCHEDULED = ${S.nak ? 1 : 0}). What will the receiver do?`)
+          + `<div class="w-controls" style="margin-top:8px">${Object.keys(OPT).map(k => `<button class="btn" data-o="${k}">${OPT[k][L]}</button>`).join('')}</div>`;
+        ask.querySelectorAll('[data-o]').forEach(b => b.onclick = () => { S.ask.pick = b.dataset.o; S.score.n++; if (b.dataset.o === S.ask.ans) S.score.ok++; render(); });
+      } else {
+        const ok = S.ask.pick === S.ask.ans;
+        ask.innerHTML = (ok ? '✅ ' : '❌ ') + (L === 'zh' ? `答案：<b>${OPT[S.ask.ans].zh}</b>。按「前進」看它發生。` : `Answer: <b>${OPT[S.ask.ans].en}</b>. Press Step to watch it happen.`);
+      }
+    } else { ask.style.display = 'none'; }
+    $('rp-log').innerHTML = S.log.slice().reverse().map(x => `<div class="fc-l ${x.cls}"><span class="rp-t">t${x.t}</span> ${x[L]}</div>`).join('');
+  }
+  const stepBtn = () => { if (S.ask) { if (!S.ask.pick) return; S.ask = null; } step(); };
+  $('rp-step').onclick = stepBtn;
+  $('rp-run').onclick = () => { if (timer) stop(); else timer = setInterval(() => { if (S.ask) { stop(); render(); return; } step(); }, 550); render(); };
+  $('rp-reset').onclick = () => { stop(); reset(0); render(); };
+  $('rp-wrap').onclick = () => { stop(); reset(0xFFE); S.tl = 4; log('TL 交下 4 個 TLP：觀察序號從 FFFh 繞回 000h。', 'TL submits 4 TLPs: watch the sequence numbers wrap from FFFh to 000h.', 'u'); render(); };
+  $('rp-send1').onclick = () => { S.tl++; render(); };
+  $('rp-send4').onclick = () => { S.tl += 4; render(); };
+  $('rp-scn').onclick = () => { stop(); reset(0); S.tl = 4; S.corruptSeq = 1; $('rp-ackpol').value = 'coal';
+    log('開頭的預測情境：TL 交下 4 個 TLP（000–003），001 第一次傳送時會被打壞。', 'Opening prediction: TL submits 4 TLPs (000–003); 001 will be corrupted on its first transmission.', 'u'); render(); };
+  $('rp-f-corrupt').onclick = () => { S.f.corrupt = true; render(); };
+  $('rp-f-lose').onclick = () => { S.f.lose = true; render(); };
+  $('rp-f-dllp').onclick = () => { S.f.dllp = true; render(); };
+  $('rp-f-timer').onclick = () => {
+    if (S.rt === null || !S.buf.length) { log('REPLAY_TIMER 沒在跑（沒有未確認的 TLP，或正在重送），不會逾時。', 'REPLAY_TIMER is not running (nothing unacknowledged, or a replay is in progress), so it cannot expire.', 'u'); }
+    else { S.rt = RT_LIMIT; log('⏩ 快轉：REPLAY_TIMER 達到上限。', '⏩ Fast-forward: REPLAY_TIMER reaches its limit.', 'u'); S.rt = RT_LIMIT - 1; }
+    render();
+  };
+  $('rp-noisy').onchange = render;
+  reset(0);
+  Site.onLang(render);
+})();
+</script>
+<style>
+.sm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+@media (max-width: 860px) { .sm-grid { grid-template-columns: 1fr; } }
+.sm-status { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--panel); font-size: 0.9rem; }
+.sm-row { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; border-bottom: 1px dotted var(--line); }
+.sm-row:last-child { border-bottom: 0; }
+.sm-row b { text-align: right; }
+.sm-up { color: var(--ok); } .sm-down { color: var(--warn); }
+.sm-ask { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--bg-soft); font-size: 0.92rem; }
+.fc-l { padding: 2px 0; border-bottom: 1px dotted var(--line); }
+.fc-l.s { color: var(--ok); } .fc-l.w { color: var(--l-phy); } .fc-l.e { color: var(--warn); } .fc-l.u { color: var(--l-dll); }
+.rp-grid { display: grid; grid-template-columns: 1fr 1.25fr 1fr; gap: 10px; align-items: start; }
+@media (max-width: 900px) { .rp-grid { grid-template-columns: 1fr; } }
+.rp-side { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel); font-size: 0.84rem; }
+.rp-title { font-weight: 700; margin-bottom: 4px; }
+.rp-v { display: flex; justify-content: space-between; gap: 6px; padding: 2px 0; border-bottom: 1px dotted var(--line); }
+.rp-v span { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); }
+.rp-v.hot b { color: var(--warn); }
+.rp-bar { display: inline-block; width: 46px; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; vertical-align: middle; margin-left: 4px; }
+.rp-bar i { display: block; height: 100%; background: var(--l-phy); }
+.rp-sub { margin-top: 8px; font-size: 0.8rem; color: var(--muted); }
+.rp-chips { display: flex; flex-wrap: wrap; gap: 4px; min-height: 26px; padding: 4px; border: 1px dashed var(--line); border-radius: 6px; margin-top: 3px; }
+.rp-chip { font-family: var(--mono); font-size: 0.74rem; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--l-tl); color: var(--l-tl); background: var(--l-tl-soft); }
+.rp-chip.rq { border-color: var(--l-phy); color: var(--l-phy); background: var(--l-phy-soft); }
+.rp-chip.ok { border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
+.rp-empty { color: var(--muted); font-size: 0.8rem; }
+.rp-wire { display: flex; flex-direction: column; gap: 6px; padding-top: 18px; }
+.rp-lbl { font-size: 0.78rem; color: var(--muted); font-family: var(--mono); }
+.rp-lane { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.rp-cell { min-height: 40px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-soft); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 2px; }
+.rp-pkt { font-family: var(--mono); font-size: 0.72rem; padding: 2px 5px; border-radius: 5px; border: 1px solid; white-space: nowrap; }
+.rp-pkt.t { color: var(--l-tl); background: var(--l-tl-soft); }
+.rp-pkt.a { color: var(--l-dll); background: var(--l-dll-soft); }
+.rp-pkt.n { color: var(--l-phy); background: var(--l-phy-soft); }
+.rp-pkt.bad { color: var(--warn); background: var(--warn-soft); text-decoration: line-through; }
+.rp-t { font-family: var(--mono); font-size: 0.75rem; color: var(--muted); margin-right: 4px; }
+</style>
 </body>
 </html>

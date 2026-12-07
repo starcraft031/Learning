@@ -1,79 +1,461 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:03.479
-This chapter looks at why CXL exists.
+1
+00:00:00.000 --> 00:00:03.234
+Welcome to chapter zero of the CXL spec guide.
 
-00:00:03.562 --> 00:00:08.831
-The memory wall, cache coherency, accelerators and memory expansion;
+2
+00:00:03.234 --> 00:00:09.701
+CXL reuses PCIe's slot, electricals and I/O protocol, and adds two new protocols: CXL.cache,
 
-00:00:08.914 --> 00:00:14.028
-how CXL rides on the PCIe PHY (Flex Bus).
+3
+00:00:09.701 --> 00:00:14.059
+which lets a device coherently cache host memory, and CXL.mem,
 
-00:00:14.600 --> 00:00:19.858
-A host wants to add external capacity to its system physical address space.
+4
+00:00:14.059 --> 00:00:18.136
+which lets the host load and store device memory directly.
 
-00:00:19.942 --> 00:00:25.205
-Should its CPU treat that capacity as device registers or map it as memory?
+5
+00:00:18.136 --> 00:00:24.181
+This chapter answers three questions: why CXL is needed, why plain PCIe is not enough,
 
-00:00:25.800 --> 00:00:33.248
-Once the host maps available CXL memory capacity into system address space, the CPU can use
+6
+00:00:24.181 --> 00:00:27.696
+and how a card in a PCIe slot ends up running CXL.
 
-00:00:33.332 --> 00:00:35.751
-ordinary loads and stores.
+7
+00:00:28.400 --> 00:00:30.354
+Let's start with a prediction.
 
-00:00:35.834 --> 00:00:40.313
-The platform must steer those addresses to the correct link and device.
+8
+00:00:30.354 --> 00:00:36.802
+A CXL memory-expansion card is plugged into a perfectly ordinary-looking PCIe x16 slot on a server.
 
-00:00:40.800 --> 00:00:44.649
-CXL.io handles configuration and I/O.
+9
+00:00:36.802 --> 00:00:40.905
+Who decides that this link runs CXL rather than PCIe, and when?
 
-00:00:44.732 --> 00:00:50.246
-CXL.cache lets an accelerator keep coherent copies of host memory.
+10
+00:00:40.905 --> 00:00:45.009
+Is it the BIOS, the operating system driver, or something else?
 
-00:00:50.329 --> 00:00:55.218
-CXL.mem lets the host access device-attached memory.
+11
+00:00:45.009 --> 00:00:46.507
+Write your answer down.
 
-00:00:55.800 --> 00:01:00.438
-Mark where the data lives and who issues the request or manages coherence.
+12
+00:00:46.507 --> 00:00:49.112
+We will check it when we reach Flex Bus.
 
-00:01:00.522 --> 00:01:06.345
-This separates the common directions of CXL.cache and CXL.mem.
+13
+00:00:49.812 --> 00:00:51.685
+CXL answers three pressures.
 
-00:01:06.800 --> 00:01:12.553
-PCIe-style enumeration locates CXL devices and control registers.
+14
+00:00:51.685 --> 00:00:55.165
+The first is the memory wall: core counts grow fast,
 
-00:01:12.637 --> 00:01:19.270
-Using device capacity also requires topology and capacity checks and configuration of address
+15
+00:00:55.165 --> 00:01:00.718
+but the number of DDR channels a CPU can carry is limited by pins and grows slowly,
 
-00:01:19.353 --> 00:01:20.898
-decoders.
+16
+00:01:00.718 --> 00:01:02.726
+so each core gets less memory.
 
-00:01:21.400 --> 00:01:26.953
-The host discovers a typical CXL Type 3 device through CXL.io.
+17
+00:01:02.726 --> 00:01:05.469
+CXL answers with Type 3 memory expanders.
 
-00:01:27.037 --> 00:01:32.910
-Once configured, its memory capacity is accessed with CXL.mem.
+18
+00:01:05.469 --> 00:01:10.822
+The second is stranded memory: idle DRAM in server A cannot be lent to server B.
 
-00:01:32.994 --> 00:01:37.807
-Configuration accesses and the memory decode path serve different roles.
+19
+00:01:10.822 --> 00:01:13.766
+From CXL 2.0, switches allow memory pooling.
 
-00:01:38.400 --> 00:01:43.963
-Which protocol lets an accelerator maintain coherent cached copies of host memory?
+20
+00:01:13.766 --> 00:01:21.126
+The third is that accelerators need to share data coherently with the CPU instead of copying it back and forth
 
-00:01:44.047 --> 00:01:48.795
-Coherence governs copies of data at the same address and their visibility.
+21
+00:01:21.126 --> 00:01:23.334
+, which is what CXL.cache is for.
 
-00:01:48.878 --> 00:01:54.187
-Performance also depends on latency, bandwidth, topology, and workload.
+22
+00:01:23.334 --> 00:01:25.676
+The first two are industry framing;
 
-00:01:54.270 --> 00:01:57.204
-The answer is CXL.cache.
+23
+00:01:25.676 --> 00:01:30.828
+the spec states the third itself in sections two point one and two point two.
 
-00:01:57.800 --> 00:02:03.049
-Read the motivation, Flex Bus link features, and layering first.
+24
+00:01:31.528 --> 00:01:37.751
+Recall PCIe chapter zero: one CPU read of a device BAR is a memory read that waits for a completion.
 
-00:02:03.132 --> 00:02:06.981
-Follow device types into the transaction protocols.
+25
+00:01:37.751 --> 00:01:41.174
+PCIe gives us reads and writes but not cache coherency.
 
-00:02:07.064 --> 00:02:09.378
-Continue with Chapter 1.
+26
+00:01:41.174 --> 00:01:47.833
+A device can read and write host memory with DMA, but it cannot keep a cached copy that is kept up to date.
+
+27
+00:01:47.833 --> 00:01:53.372
+The host can reach device memory only through a BAR and cannot cache it as system memory.
+
+28
+00:01:53.372 --> 00:01:59.222
+Note that most servers do snoop CPU caches for DMA, so a single DMA read returns current data.
+
+29
+00:01:59.222 --> 00:02:03.952
+What PCIe really lacks is a way for the device to join the coherency domain.
+
+30
+00:02:04.652 --> 00:02:06.870
+Compare the same job done two ways.
+
+31
+00:02:06.870 --> 00:02:13.778
+The CPU prepares data, an accelerator processes it and updates a result record, and the CPU reads the result.
+
+32
+00:02:13.778 --> 00:02:19.545
+A classic PCIe offload relies on producer-consumer ordering: the device DMA-reads the data,
+
+33
+00:02:19.545 --> 00:02:24.298
+writes back the result, then writes a flag, and finally interrupts the CPU.
+
+34
+00:02:24.298 --> 00:02:30.002
+With CXL.cache, the device caches host memory in cache lines, updates the result in place,
+
+35
+00:02:30.002 --> 00:02:31.650
+and then sets a done flag.
+
+36
+00:02:31.650 --> 00:02:37.987
+When the CPU sees the flag and reads the result, the host snoops the device to get the latest value.
+
+37
+00:02:37.987 --> 00:02:40.332
+Coherency only guarantees fresh data;
+
+38
+00:02:40.332 --> 00:02:45.085
+knowing when the work is done still needs synchronization such as the flag.
+
+39
+00:02:45.085 --> 00:02:49.268
+The gain is no full-buffer copies and no manual cache maintenance.
+
+40
+00:02:49.968 --> 00:02:52.613
+CXL runs three protocols over one link.
+
+41
+00:02:52.613 --> 00:02:56.818
+CXL.io is an I/O protocol based on the PCIe transaction layer.
+
+42
+00:02:56.818 --> 00:03:03.328
+It handles enumeration, configuration and error reporting, and every CXL device must support it.
+
+43
+00:03:03.328 --> 00:03:08.618
+CXL.cache is initiated by the device and lets it coherently cache host memory.
+
+44
+00:03:08.618 --> 00:03:15.197
+CXL.mem is initiated by the host and lets it access device memory with ordinary loads and stores;
+
+45
+00:03:15.197 --> 00:03:16.960
+that memory is called HDM.
+
+46
+00:03:16.960 --> 00:03:21.504
+Follow the arrow direction to remember who initiates each protocol.
+
+47
+00:03:22.204 --> 00:03:26.044
+The three protocols combine into three typical uses.
+
+48
+00:03:26.044 --> 00:03:32.837
+Type 1 is an accelerator with a cache but no memory exposed to the host, such as a SmartNIC;
+
+49
+00:03:32.837 --> 00:03:34.978
+it uses CXL.io and CXL.cache.
+
+50
+00:03:34.978 --> 00:03:42.879
+Type 2 is an accelerator with both a cache and memory, such as a GPU or FPGA, and uses all three protocols.
+
+51
+00:03:42.879 --> 00:03:50.188
+Type 3 is a memory expander that uses CXL.io and CXL.mem to add capacity and bandwidth to the host.
+
+52
+00:03:50.188 --> 00:03:54.028
+The next chapter covers these three types in detail.
+
+53
+00:03:54.728 --> 00:03:56.834
+Now the answer to the prediction.
+
+54
+00:03:56.834 --> 00:04:01.047
+CXL needs no new slot: a Flex Bus port can run native PCIe or CXL,
+
+55
+00:04:01.047 --> 00:04:03.856
+and the choice is made during link training.
+
+56
+00:04:03.856 --> 00:04:08.324
+In the Configuration state at two point five gigatransfers per second,
+
+57
+00:04:08.324 --> 00:04:13.685
+the downstream port advertises its supported protocols in modified TS1 ordered sets,
+
+58
+00:04:13.685 --> 00:04:17.451
+and the upstream port replies with what it wants to enable.
+
+59
+00:04:17.451 --> 00:04:23.962
+Then the downstream port sends its final decision in TS2s, and the upstream port echoes the same bits.
+
+60
+00:04:23.962 --> 00:04:28.239
+So the hardware at both ends decides, without the operating system.
+
+61
+00:04:28.239 --> 00:04:33.600
+Firmware can preset what is advertised, disable the negotiation or retrain the link,
+
+62
+00:04:33.600 --> 00:04:37.175
+but the TS1 and TS2 exchange itself is done by hardware.
+
+63
+00:04:37.175 --> 00:04:42.728
+CXL traffic starts only after the link reaches at least eight gigatransfers per second.
+
+64
+00:04:43.428 --> 00:04:47.806
+CXL splits both the transaction layer and the link layer in two.
+
+65
+00:04:47.806 --> 00:04:55.330
+One half handles CXL.io, which is essentially the PCIe transaction and data link layers plus CXL enhancements.
+
+66
+00:04:55.330 --> 00:04:58.408
+The other half handles CXL.cache and CXL.mem,
+
+67
+00:04:58.408 --> 00:05:04.154
+which are combined in the transaction and link layers and often called CXL.cachemem.
+
+68
+00:05:04.154 --> 00:05:10.378
+The two paths meet at the ARB/MUX, which interleaves them onto one Flex Bus physical layer.
+
+69
+00:05:10.378 --> 00:05:15.987
+The figure doubles as a table of contents: chapter three is the transaction layer,
+
+70
+00:05:15.987 --> 00:05:22.212
+chapter four the link layers, chapter five the ARB/MUX, and chapter six the physical layer.
+
+71
+00:05:22.928 --> 00:05:24.295
+What does the OS see?
+
+72
+00:05:24.295 --> 00:05:31.457
+In its RCD enumeration flow, the spec says each HDM range is exposed through ACPI SRAT as a memory-only NUMA n
+
+73
+00:05:31.457 --> 00:05:35.298
+ode, and Linux presents CXL memory as a CPU-less NUMA node.
+
+74
+00:05:35.298 --> 00:05:42.329
+CXL memory is slower than local DRAM, because the link, serialization and the device controller add latency.
+
+75
+00:05:42.329 --> 00:05:44.933
+The spec only gives recommended targets,
+
+76
+00:05:44.933 --> 00:05:50.533
+such as about eighty nanoseconds from read to data at the pins of a DDR Type 3 device,
+
+77
+00:05:50.533 --> 00:05:55.611
+in an idle system at x16 and sixty-four gigatransfers per second with IDE off,
+
+78
+00:05:55.611 --> 00:05:58.150
+and even that is only a recommendation.
+
+79
+00:05:58.150 --> 00:06:05.311
+For bandwidth, an x16 link at thirty-two gigatransfers per second has a raw rate of sixty-four gigabytes per s
+
+80
+00:06:05.311 --> 00:06:10.064
+econd in each direction, with roughly sixty to ninety percent efficiency.
+
+81
+00:06:10.764 --> 00:06:12.150
+Let's work an example.
+
+82
+00:06:12.150 --> 00:06:15.551
+A CPU with eight DDR5 4800 channels, eight bytes each,
+
+83
+00:06:15.551 --> 00:06:20.149
+has a theoretical peak of about three hundred seven gigabytes per second.
+
+84
+00:06:20.149 --> 00:06:27.014
+Add four x16 Type 3 cards at thirty-two gigatransfers per second: four times sixteen times thirty-two divided
+
+85
+00:06:27.014 --> 00:06:30.730
+by eight is two hundred fifty-six gigabytes per second raw.
+
+86
+00:06:30.730 --> 00:06:36.965
+With sixty to ninety percent efficiency that is about one hundred fifty-four to two hundred thirty.
+
+87
+00:06:36.965 --> 00:06:42.130
+Less than the eight DDR channels, but a large increment, and capacity grows a lot.
+
+88
+00:06:42.130 --> 00:06:45.972
+Try your own numbers with the calculator on the chapter page.
+
+89
+00:06:46.672 --> 00:06:48.888
+A quick look at the revisions.
+
+90
+00:06:48.888 --> 00:06:53.762
+1.0 came out in 2019, and 1.1 added errata and compliance testing;
+
+91
+00:06:53.762 --> 00:06:57.159
+today's RCD mode was formerly called 1.1 mode.
+
+92
+00:06:57.159 --> 00:07:04.323
+2.0 added single-level switching, pooling across hosts, multi-logical devices and IDE encryption.
+
+93
+00:07:04.323 --> 00:07:11.560
+3.0 doubled the rate to sixty-four gigatransfers per second with two hundred fifty-six byte flits,
+
+94
+00:07:11.560 --> 00:07:18.871
+and added back-invalidate, multi-level fabrics with the first port-based routing, or PBR, switches,
+
+95
+00:07:18.871 --> 00:07:20.644
+and peer-to-peer access.
+
+96
+00:07:20.644 --> 00:07:27.660
+3.1 defined PBR fabric decoding, routing and manager APIs, plus TSP for confidential computing,
+
+97
+00:07:27.660 --> 00:07:31.722
+and 3.2 is errata plus RAS and monitoring enhancements.
+
+98
+00:07:31.722 --> 00:07:34.528
+Every revision is backward compatible.
+
+99
+00:07:35.272 --> 00:07:37.090
+Four common misconceptions.
+
+100
+00:07:37.090 --> 00:07:39.515
+First, CXL does not need a new slot;
+
+101
+00:07:39.515 --> 00:07:42.748
+Flex Bus uses PCIe electricals and form factors.
+
+102
+00:07:42.748 --> 00:07:47.395
+Second, it is not the BIOS or a driver that switches the link to CXL;
+
+103
+00:07:47.395 --> 00:07:51.301
+the hardware at both ends negotiates during link training.
+
+104
+00:07:51.301 --> 00:07:54.399
+Third, CXL will not replace every PCIe device;
+
+105
+00:07:54.399 --> 00:08:00.057
+section two point zero itself says traditional streaming devices are fine with PCIe.
+
+106
+00:08:00.057 --> 00:08:07.465
+Fourth, one hundred twenty-eight gigabytes per second for x16 at sixty-four gigatransfers is the raw one-way r
+
+107
+00:08:07.465 --> 00:08:09.688
+ate, not usable memory bandwidth.
+
+108
+00:08:10.388 --> 00:08:11.995
+Finally, back to the spec.
+
+109
+00:08:11.995 --> 00:08:18.732
+On a first pass, read sections one point four point one and one point four point two for what CXL is and Flex
+
+110
+00:08:18.732 --> 00:08:18.979
+Bus.
+
+111
+00:08:18.979 --> 00:08:24.727
+Then read section one point five for rates and widths, one point six for the layering figure,
+
+112
+00:08:24.727 --> 00:08:29.486
+one point seven for the chapter summaries, which are a map of the whole spec,
+
+113
+00:08:29.486 --> 00:08:32.453
+and two point zero for the device type overview.
+
+114
+00:08:32.453 --> 00:08:38.819
+Skim the mode negotiation in six point four point one and the performance tables in thirteen point one.
+
+115
+00:08:38.819 --> 00:08:44.876
+Next chapter looks closely at Type 1, 2 and 3 devices and how the three protocols divide the work.

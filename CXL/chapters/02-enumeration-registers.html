@@ -3,114 +3,670 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CXL.io、列舉與暫存器</title>
+<title>02 CXL.io、列舉與暫存器</title>
 <link rel="stylesheet" href="../assets/site.css">
 </head>
 <body data-root="../" data-page="chapter" data-ch="02">
-
 <div class="layout">
 <aside class="sidebar"></aside>
 <main class="content">
+
 <header class="ch-head">
-  <div class="kicker">CXL · CHAPTER 02</div>
+  <span class="kicker">CHAPTER 02</span>
   <h1><span class="zh">CXL.io、列舉與暫存器</span><span class="en">CXL.io, enumeration &amp; registers</span></h1>
-  <div class="ch-meta"><span class="pill">Rev 3.2</span><span class="pill spec">§3.1, 8.1–8.2, 9.10–9.12</span></div>
+  <div class="ch-meta">
+    <span class="pill spec">CXL Spec Rev 3.2 · §3.1, §8.1–8.2, §9.10–9.12</span>
+    <span class="pill">⏱ 45 min</span>
+    <span class="pill"><span class="zh">先備：PCIe Configuration Space、BAR、Extended Capability（<a href="../../PCIe/chapters/01-topology-enumeration.html">PCIe 第 01 章</a>）</span><span class="en">Prereq: PCIe config space, BARs, extended capabilities (<a href="../../PCIe/chapters/01-topology-enumeration.html">PCIe Ch 01</a>)</span></span>
+  </div>
 </header>
+
 <div class="box goals">
-  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
-  <ul>
-    <li><span class="zh">解釋「先找到 PCIe 功能」與「Register Locator 指到 MMIO」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
-    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
-    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  <div class="box-title">🎯 <span class="zh">學完本章，你能夠…</span><span class="en">After this chapter you can…</span></div>
+  <ul class="zh">
+    <li>說明為什麼 <span class="g">CXL.io</span> 就是 PCIe Transaction Layer，並列出 §3.1 規定的幾個 CXL 特有差異（INTx 限制、必備的 PCIe 選配功能、1E98h VDM）。</li>
+    <li>沿著 Extended Capability 鏈從 <code>100h</code> 走下去，認出 Vendor ID = <code>1E98h</code> 的 <span class="g">DVSEC</span>，並說出 DVSEC ID 0、2、3、4、5、7、8、9 各是什麼。</li>
+    <li>由 Register Locator 的一個項目（BIR、Register Block Identifier、Offset）<b>算出</b>暫存器區塊的 MMIO 位址。</li>
+    <li>在 Component Register 區塊中找到 CXL.cachemem Primary Range（<code>+1000h</code>）並解讀 Capability 陣列。</li>
+    <li>比較 RCD（RCH/RCRB）與 VH 兩種列舉模型，並正確使用 3.2 版的 RCD / eRCD 術語。</li>
+  </ul>
+  <ul class="en">
+    <li>Explain why <span class="g">CXL.io</span> is the PCIe transaction layer, and list the CXL-specific differences in §3.1 (INTx restriction, required optional PCIe features, 1E98h VDMs).</li>
+    <li>Walk the extended capability list from <code>100h</code>, recognise <span class="g">DVSEC</span>s with Vendor ID <code>1E98h</code>, and name DVSEC IDs 0, 2, 3, 4, 5, 7, 8 and 9.</li>
+    <li><b>Compute</b> the MMIO address of a register block from a Register Locator entry (BIR, Register Block Identifier, offset).</li>
+    <li>Find the CXL.cachemem Primary Range (<code>+1000h</code>) inside a component register block and decode its capability array.</li>
+    <li>Compare the RCD (RCH/RCRB) and VH enumeration models, using the Rev 3.2 RCD / eRCD terms correctly.</li>
   </ul>
 </div>
-<div class="box tldr"><p class="zh">CXL.io 就是 PCIe；DVSEC、Register Locator、Component Registers；RCD 與 VH 兩種列舉模型。</p><p class="en">CXL.io is PCIe; DVSECs, the Register Locator, component registers; RCD vs VH enumeration models.</p></div>
+
+<div class="box tldr">
+  <div class="box-title">💡 <span class="zh">一句話總結</span><span class="en">In one sentence</span></div>
+  <p class="zh">CXL 裝置先以「普通的 PCIe Function」被列舉；軟體靠 Vendor ID 1E98h 的 DVSEC 認出它是 CXL，再用 Register Locator DVSEC 找到 BAR 裡的 Component Registers 與 Device Registers，真正的 CXL 設定（HDM Decoder、RAS、Mailbox…）都在那裡。</p>
+  <p class="en">A CXL device is first enumerated as an ordinary PCIe function; software recognises it as CXL by its DVSECs with Vendor ID 1E98h, then follows the Register Locator DVSEC into a BAR to find the component and device registers, where the real CXL controls (HDM decoders, RAS, mailbox…) live.</p>
+</div>
+
 <div class="box predict">
-  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
-  <p class="zh">Linux 已透過 PCIe 列舉看到 Type 3 裝置，但還沒有可用的 CXL memory region。先找哪一層？</p><p class="en">Linux enumerates a Type 3 device over PCIe, but no CXL memory region is available. What should you check next?</p>
+  <div class="box-title">🤔 <span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">你把一張 CXL <span class="g">Type 3</span> 記憶體擴充卡插進一台 CXL 2.0 以上平台的 CXL Root Port，然後開機進入一個<b>完全不認識 CXL</b>的舊作業系統。<b>這個舊 OS 用 PCI 列舉時，看得到這張卡嗎？會把它當成什麼？能用到卡上的記憶體嗎？</b>先寫下答案，讀完第 2 節與第 6 節再對照。</p>
+  <p class="en">You plug a CXL <span class="g">Type 3</span> memory expander into a CXL root port on a CXL 2.0+ platform and boot an old operating system that knows <b>nothing</b> about CXL. <b>When that OS does PCI enumeration, does it see the card? As what? Can it use the card's memory?</b> Write your answer down and check it after sections 2 and 6.</p>
 </div>
-<h2 id="concept-1"><span class="zh">1. 先找到 PCIe 功能</span><span class="en">1. Find the PCIe function first</span></h2>
-<p class="zh">主機用 PCIe 列舉識別 BDF、BAR 及 Extended Capability。CXL 裝置的 DVSEC 提供能力與暫存器位置相關資訊。</p><p class="en">PCIe enumeration finds the BDF, BARs, and extended capabilities. CXL DVSECs describe capabilities and help locate register blocks.</p>
-<h2 id="concept-2"><span class="zh">2. Register Locator 指到 MMIO</span><span class="en">2. The register locator points to MMIO</span></h2>
-<p class="zh">依 Register Locator 和相關 BAR 找出 CXL 元件與裝置暫存器。軟體從這些區域讀取能力與狀態，並依規格設定控制欄位。</p><p class="en">Use the register locator and BARs to find component and device register blocks. Read capabilities and status, then program control fields according to the specification.</p>
-<h2 id="concept-3"><span class="zh">3. Mailbox 處理裝置命令</span><span class="en">3. Mailboxes carry device commands</span></h2>
-<p class="zh">支援的 memory device 可用 Mailbox 處理 Identify 等命令。驅動程式要檢查可用指令、資料長度、完成狀態和裝置的回傳碼。</p><p class="en">A supporting memory device uses its mailbox for commands such as Identify. The driver checks available commands, payload length, completion status, and the device&#x27;s return code.</p>
-<h2 id="concept-4"><span class="zh">4. 組合 PCIe 與平台拓樸</span><span class="en">4. Combine PCIe and platform topology</span></h2>
-<p class="zh">作業系統還要使用平台描述建立 CXL root、port 與 endpoint 的關係。只有所有路徑條件齊備，才能完成可用的記憶體區域。</p><p class="en">The OS also uses platform descriptions to connect CXL roots, ports, and endpoints. A memory region becomes usable only after the required topology and decode path are in place.</p>
-<h3><span class="zh">分辨 RCD 與 VH 的列舉章節</span><span class="en">Distinguish RCD and VH enumeration</span></h3>
-<p class="zh">規格將 RCD（Restricted CXL Device）與 VH（Virtual Hierarchy）的列舉放在 §9.11 與 §9.12。閱讀時對照主機上看到的 Port、DVSEC 與暫存器路徑。需要平台描述時再看 §9.18 的 CEDT。</p><p class="en">The specification covers restricted CXL device and virtual hierarchy enumeration in §§9.11 and 9.12. Compare the ports, DVSECs, and register paths visible to the host. See the CEDT in §9.18 when you need platform information.</p>
-<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
-<div class="widget lesson-trace" data-lesson-trace>
-  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
-  <div class="w-body">
-    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
-    <div class="w-controls">
-      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
-      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
-      <span class="hint" data-trace-progress aria-live="polite"></span>
-    </div>
-    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">先找到 PCIe 功能</span><span class="en">Find the PCIe function first</span></span></h3><p class="zh">主機用 PCIe 列舉識別 BDF、BAR 及 Extended Capability。CXL 裝置的 DVSEC 提供能力與暫存器位置相關資訊。</p><p class="en">PCIe enumeration finds the BDF, BARs, and extended capabilities. CXL DVSECs describe capabilities and help locate register blocks.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">Register Locator 指到 MMIO</span><span class="en">The register locator points to MMIO</span></span></h3><p class="zh">依 Register Locator 和相關 BAR 找出 CXL 元件與裝置暫存器。軟體從這些區域讀取能力與狀態，並依規格設定控制欄位。</p><p class="en">Use the register locator and BARs to find component and device register blocks. Read capabilities and status, then program control fields according to the specification.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">Mailbox 處理裝置命令</span><span class="en">Mailboxes carry device commands</span></span></h3><p class="zh">支援的 memory device 可用 Mailbox 處理 Identify 等命令。驅動程式要檢查可用指令、資料長度、完成狀態和裝置的回傳碼。</p><p class="en">A supporting memory device uses its mailbox for commands such as Identify. The driver checks available commands, payload length, completion status, and the device&#x27;s return code.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">組合 PCIe 與平台拓樸</span><span class="en">Combine PCIe and platform topology</span></span></h3><p class="zh">作業系統還要使用平台描述建立 CXL root、port 與 endpoint 的關係。只有所有路徑條件齊備，才能完成可用的記憶體區域。</p><p class="en">The OS also uses platform descriptions to connect CXL roots, ports, and endpoints. A memory region becomes usable only after the required topology and decode path are in place.</p></div>
-    <div data-trace-step class="lesson-step" hidden><p class="zh">先確認 CXL 能力與控制暫存器路徑，再檢查韌體描述、主機到端點的解碼器、區域範圍及是否已建立 region。能讀取 PCIe 設定空間只是起點。</p><p class="en">Confirm CXL capabilities and register access, then inspect firmware topology, host-to-endpoint decoders, the aperture, and region creation. Reading PCIe configuration space is the first step.</p></div>
-  </div>
+
+<h2 id="cxlio"><span class="zh">1. CXL.io 就是 PCIe（加上幾條規則）</span><span class="en">1. CXL.io is PCIe (plus a few rules)</span></h2>
+<p class="zh">CXL 沒有發明新的 I/O 協定。§3.1 開宗明義：CXL.io 提供非一致性的 load/store 介面，它的<b>交易類型、TLP 格式、Credit 流量控制、Virtual Channel 與排序規則都直接沿用 PCIe</b>，請讀者去看 PCIe Base Specification 的 Transaction Layer 章節。換句話說，你在 PCIe 課程學到的 MRd/MWr/CfgRd/Completion、BAR、MSI-X、AER，在 CXL.io 上全部原樣適用。</p>
+<p class="en">CXL did not invent a new I/O protocol. §3.1 opens by saying CXL.io provides a non-coherent load/store interface whose <b>transaction types, packet formats, credit-based flow control, virtual channels and ordering rules all follow PCIe</b>, and it sends the reader to the Transaction Layer chapter of the PCIe Base Specification. Everything from the PCIe course (MRd/MWr/CfgRd/completions, BARs, MSI-X, AER) applies unchanged on CXL.io.</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 300" role="img" aria-label="PCIe stack versus CXL Flex Bus stack">
+  <text x="150" y="22" text-anchor="middle" class="txt" font-weight="700" font-size="15">PCIe port</text>
+  <rect x="50" y="40" width="200" height="54" rx="8" class="tl" stroke-width="2"/><text x="150" y="72" text-anchor="middle" class="txt" font-size="13">Transaction Layer</text>
+  <rect x="50" y="104" width="200" height="54" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/><text x="150" y="136" text-anchor="middle" class="txt" font-size="13">Data Link Layer</text>
+  <rect x="50" y="168" width="200" height="54" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/><text x="150" y="200" text-anchor="middle" class="txt" font-size="13">Physical Layer</text>
+
+  <text x="555" y="22" text-anchor="middle" class="txt" font-weight="700" font-size="15">CXL (Flex Bus) port</text>
+  <rect x="380" y="40" width="170" height="54" rx="8" class="tl" stroke-width="2"/><text x="465" y="63" text-anchor="middle" class="txt" font-size="13">CXL.io TL</text><text x="465" y="81" text-anchor="middle" class="txt-muted" font-size="11">= PCIe TL (§3.1)</text>
+  <rect x="560" y="40" width="85" height="54" rx="8" class="dll" stroke-width="2"/><text x="602" y="72" text-anchor="middle" class="txt" font-size="12">.cache</text>
+  <rect x="650" y="40" width="85" height="54" rx="8" class="phy" stroke-width="2"/><text x="692" y="72" text-anchor="middle" class="txt" font-size="12">.mem</text>
+  <rect x="380" y="104" width="170" height="44" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/><text x="465" y="131" text-anchor="middle" class="txt" font-size="12">CXL.io link layer</text>
+  <rect x="560" y="104" width="175" height="44" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/><text x="647" y="131" text-anchor="middle" class="txt" font-size="12">CXL.cachemem link layer</text>
+  <rect x="380" y="156" width="355" height="30" rx="8" class="sw" stroke-width="1.5"/><text x="557" y="176" text-anchor="middle" class="txt" font-size="12">ARB/MUX</text>
+  <rect x="380" y="194" width="355" height="32" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/><text x="557" y="215" text-anchor="middle" class="txt" font-size="12">Flex Bus physical layer (PCIe electricals)</text>
+  <line x1="255" y1="67" x2="375" y2="67" class="s-tl" stroke-width="2.5" stroke-dasharray="6 4"/>
+  <text x="315" y="58" text-anchor="middle" class="txt" font-size="11">same TLPs</text>
+  <text x="390" y="258" text-anchor="middle" class="txt-muted" font-size="12">Config cycles, BAR MMIO, MSI/MSI-X, AER, DOE … all travel on CXL.io as ordinary PCIe TLPs</text>
+  <text x="390" y="280" text-anchor="middle" class="txt-muted" font-size="12">CXL.io is mandatory for every CXL device (IO_Capable "Must be 1", §8.1.3.1)</text>
+</svg>
 </div>
-<div class="box ok">
-  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
-  <p class="zh">先確認 CXL 能力與控制暫存器路徑，再檢查韌體描述、主機到端點的解碼器、區域範圍及是否已建立 region。能讀取 PCIe 設定空間只是起點。</p><p class="en">Confirm CXL capabilities and register access, then inspect firmware topology, host-to-endpoint decoders, the aperture, and region creation. Reading PCIe configuration space is the first step.</p>
-</div>
-<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
-<div class="box warn"><p class="zh">DVSEC、MMIO 暫存器與 Mailbox 提供不同層的線索。排錯時先確認現在可讀的是哪一種介面。</p><p class="en">DVSECs, MMIO registers, and mailboxes give different evidence. Identify which interface is working before deciding what to inspect.</p></div>
-<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
-<p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
-<div class="table-wrap"><table class="specmap">
-  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
-  <tbody>
-<tr><th scope="row">§3.1、§8.1–8.2</th><td><span class="zh">查 CXL.io、DVSEC 與記憶體映射暫存器。</span><span class="en">Locate CXL.io, DVSECs, and memory-mapped registers.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
-<tr><th scope="row">§9.10–9.13</th><td><span class="zh">讀列舉順序與軟體看到的 HDM。</span><span class="en">Read enumeration and the software view of HDM.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
-  </tbody>
+<figcaption><span class="zh">圖 2-1　CXL.io 的 Transaction Layer 與 PCIe 相同；CXL.cache 與 CXL.mem 是另外加上的兩個協定，三者在 ARB/MUX 匯流到同一條 Flex Bus 實體層（Link Layer 細節見第 06 章）。</span><span class="en">Figure 2-1. CXL.io's transaction layer is the PCIe one; CXL.cache and CXL.mem are added protocols, and all three meet at the ARB/MUX above one Flex Bus physical layer (link-layer details in Chapter 06).</span></figcaption>
+</figure>
+
+<p class="zh">「完全相同」之外，§3.1 只列出少數 CXL 特有的規則與擴充。初學者先記住這幾條：</p>
+<p class="en">Beyond "identical to PCIe", §3.1 lists only a handful of CXL-specific rules and extensions. Remember these first:</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">項目</span><span class="en">Item</span></th><th><span class="zh">規則</span><span class="en">Rule</span></th><th><span class="zh">出處</span><span class="en">Where</span></th></tr>
+<tr><td>INTx</td><td><span class="zh">參與 CXL.cache 或 CXL.mem 的 Function <b>不得</b>發 INTx；Non-CXL Function Map DVSEC 列出的「非 CXL Function」雖不建議但允許。MLD 中屬於 LD 的 Function 一律不得發 INTx。</span><span class="en">A function that participates in CXL.cache or CXL.mem <b>must not</b> generate INTx. Non-CXL functions (listed in the Non-CXL Function Map DVSEC) are permitted, though not recommended. Functions of an LD inside an MLD may never use INTx.</span></td><td>§3.1.1</td></tr>
+<tr><td><span class="zh">必備的 PCIe 選配功能</span><span class="en">Required optional PCIe features</span></td><td><span class="zh">Table 3-3：發送端 Data Poisoning、AER，以及 ATS（<b>只有</b>具 CXL.cache 的裝置才必須，也就是 Type 1/2，Type 3 不需要）。</span><span class="en">Table 3-3: data poisoning by the transmitter, AER, and ATS (required <b>only</b> if CXL.cache is present, i.e. Type 1/2 but not Type 3).</span></td><td>§3.1.4</td></tr>
+<tr><td><span class="zh">CXL 專用 VDM</span><span class="en">CXL VDMs</span></td><td><span class="zh">電源管理（PMREQ、GPF…，VDM Code 68h）與錯誤通知 EFN（VDM Code 00h）都是 PCIe Vendor Defined Type 0 Message，Vendor ID 欄位 = <code>1E98h</code>。</span><span class="en">Power management (PMREQ, GPF…, VDM code 68h) and Event Firmware Notification (VDM code 00h) are PCIe Vendor Defined Type 0 messages with Vendor ID <code>1E98h</code>.</span></td><td>§3.1.2, §3.1.3</td></tr>
+<tr><td><span class="zh">錯誤回報路徑</span><span class="en">Error reporting path</span></td><td><span class="zh">裝置偵測到的 CXL.cache/CXL.mem 錯誤，經由 CXL.io 往上回報，記錄在 PCIe AER 的 Correctable/Uncorrectable <b>Internal Error</b>。</span><span class="en">CXL.cache/CXL.mem errors detected by the device are propagated upstream over CXL.io and logged as correctable/uncorrectable <b>internal errors</b> in PCIe AER.</span></td><td>§3.1.5</td></tr>
+<tr><td><span class="zh">ATS 的記憶體類型提示</span><span class="en">Memory-type hint on ATS</span></td><td><span class="zh">CXL Function 發 ATS 請求時要設 <i>CXL Src</i> 位元；主機在 Translation Completion 的 <i>CXL.io</i> 位元 = 1 表示該頁<b>只能</b>經 CXL.io 存取，不可用 CXL.cache。</span><span class="en">CXL functions set the <i>CXL Src</i> bit in ATS requests; if the host returns <i>CXL.io</i> = 1 in the translation completion, the page may be accessed <b>only</b> over CXL.io, never with CXL.cache.</span></td><td>§3.1.6</td></tr>
+<tr><td>PTH</td><td><span class="zh">在 Port Based Routing Fabric 的 PBR Link 上，CXL.io TLP 多帶 1 DWORD 的 PBR TLP Header（第 07 章）。</span><span class="en">On PBR links of a port-based-routing fabric, CXL.io TLPs carry an extra 1-DWORD PBR TLP Header (Chapter 07).</span></td><td>§3.1.8</td></tr>
 </table></div>
-<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
-<div class="quiz">
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">1. 哪類 Capability 提供 CXL 專屬的列舉資訊？</span><span class="en">1. Which capability class carries CXL-specific enumeration information?</span></div>
-    <label><input type="radio" value="a"><span class="zh">DVSEC</span><span class="en">DVSEC</span></label>
-    <label><input type="radio" value="b"><span class="zh">MSI Pending Bit</span><span class="en">MSI Pending Bit</span></label>
-    <div class="explain"><span class="zh">答案為「DVSEC」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “DVSEC.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">2. 辨識 Memory Device 的裝置命令常經由什麼介面？</span><span class="en">2. Which interface commonly carries memory-device discovery commands?</span></div>
-    <label><input type="radio" value="a"><span class="zh">CXL.cache Snoop</span><span class="en">A CXL.cache snoop</span></label>
-    <label><input type="radio" value="b"><span class="zh">Mailbox</span><span class="en">Mailbox</span></label>
-    <div class="explain"><span class="zh">答案為「Mailbox」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Mailbox.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
-  </div>
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？主機用 PCIe 列舉識別 BDF、BAR 及 Extended Capability。CXL 裝置的 DVSEC 提供能力與暫存器位置相關資訊。</span><span class="en">3. Which concept explains the following? PCIe enumeration finds the BDF, BARs, and extended capabilities. CXL DVSECs describe capabilities and help locate register blocks.</span></div>
-    <label><input type="radio" value="a"><span class="zh">先找到 PCIe 功能</span><span class="en">Find the PCIe function first</span></label>
-    <label><input type="radio" value="b"><span class="zh">Mailbox 處理裝置命令</span><span class="en">Mailboxes carry device commands</span></label>
-    <div class="explain"><span class="zh">主機用 PCIe 列舉識別 BDF、BAR 及 Extended Capability。CXL 裝置的 DVSEC 提供能力與暫存器位置相關資訊。</span><span class="en">PCIe enumeration finds the BDF, BARs, and extended capabilities. CXL DVSECs describe capabilities and help locate register blocks.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？支援的 memory device 可用 Mailbox 處理 Identify 等命令。驅動程式要檢查可用指令、資料長度、完成狀態和裝置的回傳碼。</span><span class="en">4. Which concept explains the following? A supporting memory device uses its mailbox for commands such as Identify. The driver checks available commands, payload length, completion status, and the device&#x27;s return code.</span></div>
-    <label><input type="radio" value="a"><span class="zh">Register Locator 指到 MMIO</span><span class="en">The register locator points to MMIO</span></label>
-    <label><input type="radio" value="b"><span class="zh">Mailbox 處理裝置命令</span><span class="en">Mailboxes carry device commands</span></label>
-    <div class="explain"><span class="zh">支援的 memory device 可用 Mailbox 處理 Identify 等命令。驅動程式要檢查可用指令、資料長度、完成狀態和裝置的回傳碼。</span><span class="en">A supporting memory device uses its mailbox for commands such as Identify. The driver checks available commands, payload length, completion status, and the device&#x27;s return code.</span></div>
-  </div>
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. CXL 3.2 §9.18 中，哪一節說明開機列舉使用的 CEDT？</span><span class="en">5. Which CXL 3.2 §9.18 subsection describes the CEDT used at boot?</span></div>
-    <label><input type="radio" value="a">§9.18.1</label>
-    <label><input type="radio" value="b">§9.18.2</label>
-    <div class="explain"><span class="zh">答案是 §9.18.1。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §9.18.1. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+<p class="zh">注意 <code>1E98h</code> 這個數字：它是 CXL 聯盟的 Vendor ID，§3.1.2 的註腳說明它只用於 VDM 欄位、DVSEC 與 Alternate Protocol Negotiation。本章接下來會一直看到它。</p>
+<p class="en">Note the number <code>1E98h</code>: it is the CXL Consortium's Vendor ID. A footnote in §3.1.2 restricts its use to VDM fields, DVSECs and alternate protocol negotiation. You will see it throughout this chapter.</p>
+
+<h2 id="pcie-function"><span class="zh">2. CXL 裝置先是一個 PCIe Function</span><span class="en">2. A CXL device is a PCIe function first</span></h2>
+<p class="zh">在 CXL 2.0 以後的正常模式（VH，第 6 節），一個不是 RCD 的 CXL 裝置「就像標準 PCIe Endpoint 一樣被列舉」（§8.1.3）：它位於上游 Port 的 Secondary Bus 上，有一個 Device Number、一或多個 Function，<b>Type 0 Header</b>，PCI Express Capabilities 的 Device/Port Type = <i>PCI Express Endpoint</i>。所以列舉軟體用的是你在 <a href="../../PCIe/chapters/01-topology-enumeration.html">PCIe 第 01 章</a>學過的同一套 CfgRd/CfgWr 與 BAR sizing。</p>
+<p class="en">In the normal CXL 2.0+ mode (VH, section 6), a CXL device that is not an RCD "is enumerated like a standard PCIe Endpoint" (§8.1.3): it sits on the upstream port's secondary bus with one device number and one or more functions, a <b>Type 0 header</b>, and Device/Port Type = <i>PCI Express Endpoint</i>. Enumeration software uses exactly the CfgRd/CfgWr and BAR sizing you learned in <a href="../../PCIe/chapters/01-topology-enumeration.html">PCIe Chapter 01</a>.</p>
+<ul class="zh">
+  <li><b>怎麼知道它是 CXL？</b>Function 0 的 Configuration Space 裡有 <i>PCIe DVSEC for CXL Devices</i>（DVSEC ID 0）。§8.1.3 明說軟體可以用這個 DVSEC 的存在來區分 CXL 裝置與 PCIe 裝置，因此一般 PCIe 裝置<b>不得</b>提供它。Function 0 這個 DVSEC 的控制欄位管的是<b>整個裝置</b>的 CXL 功能。</li>
+  <li><b>記憶體裝置的 Class Code</b>：符合 CXL 2.0 以後規格的 CXL Memory Device，Class Code 為 Base Class <code>05h</code>（memory controller）、Sub Class <code>02h</code>（CXL memory device）、Programming Interface <code>10h</code>，並且必須提供 Register Block Identifier = 03h 的 Register Locator 項目（§8.1.12.1）。作業系統的驅動程式常用這個 Class Code 來綁定。</li>
+  <li><b>不能要 I/O 空間</b>：CXL 裝置不是 Legacy Endpoint，因此不能宣告 I/O resource（§9.10）。</li>
+</ul>
+<ul class="en">
+  <li><b>How do you know it is CXL?</b> Function 0's configuration space contains the <i>PCIe DVSEC for CXL Devices</i> (DVSEC ID 0). §8.1.3 says software may use the presence of this DVSEC to tell a CXL device from a PCIe device, so a plain PCIe device <b>must not</b> expose it. The control fields of this DVSEC in Function 0 govern the CXL functionality of the <b>whole device</b>.</li>
+  <li><b>Class code of a memory device</b>: a CXL memory device following CXL 2.0 or later reports Base Class <code>05h</code> (memory controller), Sub Class <code>02h</code> (CXL memory device), Programming Interface <code>10h</code>, and must advertise a Register Locator entry with Register Block Identifier 03h (§8.1.12.1). OS drivers commonly bind on this class code.</li>
+  <li><b>No I/O space</b>: a CXL device is not a Legacy Endpoint, so it cannot claim I/O resources (§9.10).</li>
+</ul>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 330" role="img" aria-label="Configuration space with extended capability chain and CXL DVSECs">
+  <text x="130" y="20" text-anchor="middle" class="txt" font-weight="700" font-size="14">4 KB config space (Function 0)</text>
+  <rect x="40" y="32" width="180" height="40" class="fill-soft stroke-line" stroke-width="1.5"/><text x="130" y="57" text-anchor="middle" class="txt" font-size="12">000h Type 0 header (BARs)</text>
+  <rect x="40" y="72" width="180" height="48" class="fill-soft stroke-line" stroke-width="1.5"/><text x="130" y="100" text-anchor="middle" class="txt" font-size="12">040h–0FFh capabilities</text>
+  <rect x="40" y="120" width="180" height="190" class="fill-panel stroke-line" stroke-width="1.5"/><text x="130" y="140" text-anchor="middle" class="txt" font-size="12">100h–FFFh extended caps</text>
+  <g font-size="11" text-anchor="middle">
+    <rect x="300" y="36" width="140" height="34" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="370" y="57" class="txt">100h AER (0001h)</text>
+    <rect x="300" y="86" width="140" height="34" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="370" y="107" class="txt">148h DSN (0003h)</text>
+    <rect x="300" y="136" width="140" height="34" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="370" y="157" class="txt">158h DOE (002Eh)</text>
+    <rect x="300" y="186" width="140" height="44" rx="6" class="tl" stroke-width="2"/><text x="370" y="204" class="txt">180h DVSEC 0023h</text><text x="370" y="220" class="txt t-mono" font-size="10">1E98h · ID 0000h</text>
+    <rect x="300" y="246" width="140" height="44" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="370" y="264" class="txt">1C0h DVSEC 0023h</text><text x="370" y="280" class="txt-muted t-mono" font-size="10">other vendor</text>
+    <rect x="510" y="246" width="140" height="44" rx="6" class="tl" stroke-width="2"/><text x="580" y="264" class="txt">1D0h DVSEC 0023h</text><text x="580" y="280" class="txt t-mono" font-size="10">1E98h · ID 0007h</text>
+    <rect x="510" y="186" width="140" height="44" rx="6" class="tl" stroke-width="2"/><text x="580" y="204" class="txt">1F0h DVSEC 0023h</text><text x="580" y="220" class="txt t-mono" font-size="10">1E98h · ID 0005h</text>
+    <rect x="510" y="116" width="140" height="54" rx="6" class="tl" stroke-width="2.5"/><text x="580" y="134" class="txt" font-weight="700">200h DVSEC 0023h</text><text x="580" y="150" class="txt t-mono" font-size="10">1E98h · ID 0008h</text><text x="580" y="164" class="txt" font-size="10">Register Locator</text>
+  </g>
+  <g class="s-muted" stroke-width="1.5" fill="none">
+    <path d="M370 70 V86"/><path d="M370 120 V136"/><path d="M370 170 V186"/><path d="M370 230 V246"/>
+    <path d="M440 268 H510"/><path d="M580 246 V230"/><path d="M580 186 V170"/>
+    <path d="M220 140 H300" stroke-dasharray="4 3"/>
+  </g>
+  <text x="690" y="148" class="txt-muted" font-size="11">Next = 000h</text>
+  <text x="690" y="162" class="txt-muted" font-size="11">(end)</text>
+  <text x="540" y="40" class="txt" font-size="11.5">DVSEC layout (PCIe §7.9.6):</text>
+  <g class="t-mono" font-size="10.5">
+    <text x="540" y="58" class="txt">+00h ID 0023h | Ver | Next</text>
+    <text x="540" y="74" class="txt">+04h Vendor | Rev | Length</text>
+    <text x="540" y="90" class="txt">+08h DVSEC ID</text>
+  </g>
+</svg>
+</div>
+<figcaption><span class="zh">圖 2-2　Extended Capability 是一條以 Next 指標串起的鏈。DVSEC 的 Capability ID 是 PCI-SIG 定的 0023h，「是誰的 DVSEC」要看 +04h 的 Vendor ID，「是哪一種」要看 +08h 的 DVSEC ID（範例數值，與下方互動模型相同）。</span><span class="en">Figure 2-2. Extended capabilities form a list linked by Next pointers. A DVSEC's capability ID is the PCI-SIG value 0023h; <i>whose</i> DVSEC it is comes from the Vendor ID at +04h and <i>which kind</i> from the DVSEC ID at +08h (example values, same as the interactive model below).</span></figcaption>
+</figure>
+
+<h2 id="dvsec"><span class="zh">3. CXL DVSEC 一覽</span><span class="en">3. The CXL DVSEC family</span></h2>
+<p class="zh">CXL 把所有放在 Configuration Space 的暫存器分成幾個區塊，每個區塊都是一個 <span class="g">DVSEC</span> 結構，DVSEC Vendor ID 一律為 <code>1E98h</code>（§8.1.1）。DVSEC Revision 會隨功能擴充而增加，且必須向後相容：新版只能使用舊版的保留欄位或在尾端追加暫存器（因此 DVSEC Length 變大），不能改變既有欄位的意義。下表整理 Table 8-2（Rev 3.2；「必備於」一欄用規格的縮寫：D1 = RCD、D2 = 非 RCD 的 SLD、LD、FMLD = FM 擁有的 LD、R = CXL Root Port、USP/DSP = Switch Port、UP1/DP1 = RCD 上游 Port／RCH 下游 Port）：</p>
+<p class="en">CXL groups all its configuration-space registers into blocks, and each block is a <span class="g">DVSEC</span> structure with DVSEC Vendor ID <code>1E98h</code> (§8.1.1). The DVSEC Revision grows as features are added and must stay backward compatible: a newer revision may only use previously reserved fields or append registers (growing DVSEC Length), never redefine existing ones. The table summarises Table 8-2 (Rev 3.2; the "mandatory for" column uses the spec's shorthand: D1 = RCD, D2 = SLD that is not an RCD, LD, FMLD = FM-owned LD, R = CXL root port, USP/DSP = switch ports, UP1/DP1 = RCD upstream port / RCH downstream port):</p>
+<div class="table-wrap"><table>
+<tr><th>DVSEC ID</th><th><span class="zh">名稱</span><span class="en">Name</span></th><th><span class="zh">用途</span><span class="en">Purpose</span></th><th><span class="zh">必備於</span><span class="en">Mandatory for</span></th></tr>
+<tr><td><code>0000h</code></td><td>PCIe DVSEC for CXL Devices (§8.1.3)</td><td><span class="zh">裝置的 CXL 身分證：Cache/IO/Mem_Capable、Cache/Mem_Enable、HDM_Count、DVSEC Range 1/2（舊式 HDM 範圍）、Reset 能力等。CXL 1.1 叫「PCIe DVSEC for Flex Bus Device」。</span><span class="en">The device's CXL identity: Cache/IO/Mem_Capable, Cache/Mem_Enable, HDM_Count, DVSEC Range 1/2 (legacy HDM ranges), reset capabilities, etc. Called "PCIe DVSEC for Flex Bus Device" in CXL 1.1.</span></td><td>D1, D2, LD, FMLD</td></tr>
+<tr><td><code>0002h</code></td><td>Non-CXL Function Map DVSEC (§8.1.4)</td><td><span class="zh">列出哪些 Device/Function <b>不</b>參與 CXL.cache/CXL.mem。沒有這個 DVSEC 時，由 Function 0 的 DVSEC ID 0 決定所有 Function。</span><span class="en">Lists which device/function numbers do <b>not</b> take part in CXL.cache/CXL.mem. Without it, Function 0's DVSEC ID 0 governs all functions.</span></td><td><span class="zh">選配（含 Switch Mailbox CCI 的 USP 必備）</span><span class="en">Optional (mandatory for a USP with a Switch Mailbox CCI)</span></td></tr>
+<tr><td><code>0003h</code></td><td>CXL Extensions DVSEC for Ports (§8.1.5)</td><td><span class="zh">Port 專用：Alternate Bus/Memory Base/Limit 解碼器、CXL RCRB Base（把 Port 切到 RCD 定址，見第 6 節）。舊名「CXL 2.0 Extensions DVSEC for Ports」。</span><span class="en">Ports only: Alternate Bus/Memory Base/Limit decoders and CXL RCRB Base (switches a port to RCD addressing; section 6). Formerly "CXL 2.0 Extensions DVSEC for Ports".</span></td><td>R, USP, DSP</td></tr>
+<tr><td><code>0004h</code></td><td>GPF DVSEC for CXL Ports (§8.1.6)</td><td><span class="zh"><span class="g">GPF</span> 兩個階段的逾時設定（第 09 章）。</span><span class="en"><span class="g">GPF</span> phase 1/2 timeouts (Chapter 09).</span></td><td>R, DSP</td></tr>
+<tr><td><code>0005h</code></td><td>GPF DVSEC for CXL Devices (§8.1.7)</td><td><span class="zh">裝置 GPF Phase 2 所需時間與功耗。</span><span class="en">Device GPF phase-2 duration and power.</span></td><td><span class="zh">D2、LD（D1 選配）</span><span class="en">D2, LD (optional for D1)</span></td></tr>
+<tr><td><code>0007h</code></td><td>PCIe DVSEC for Flex Bus Port (§8.1.8, layout §8.2.1.3)</td><td><span class="zh">每個 CXL Port 都有：協商前要宣告哪些協定（Control）、協商結果（Status：Cache/IO/Mem_Enabled、<i>CXL 68B Flit and VH Enabled</i>…）。</span><span class="en">Every CXL port has one: what to offer before negotiation (Control) and the outcome (Status: Cache/IO/Mem_Enabled, <i>CXL 68B Flit and VH Enabled</i>…).</span></td><td><span class="zh">所有 CXL Port 與裝置（D1、D2、LD、FMLD、UP1、DP1、R、USP、DSP）</span><span class="en">All CXL ports and devices (D1, D2, LD, FMLD, UP1, DP1, R, USP, DSP)</span></td></tr>
+<tr><td><code>0008h</code></td><td>Register Locator DVSEC (§8.1.9)</td><td><span class="zh">告訴軟體「各種 MMIO 暫存器區塊在哪個 BAR 的哪個 offset」。第 4 節的主角。</span><span class="en">Tells software which BAR and offset hold each MMIO register block. The star of section 4.</span></td><td>D2, LD, FMLD, R, USP, DSP</td></tr>
+<tr><td><code>0009h</code></td><td>MLD DVSEC (§8.1.10)</td><td><span class="zh">只在 FM 擁有的 LD：支援幾個 LD、LD-ID Hot Reset Vector（第 07 章）。</span><span class="en">FM-owned LD only: number of LDs supported and the LD-ID Hot Reset Vector (Chapter 07).</span></td><td>FMLD</td></tr>
+<tr><td><code>000Ah</code></td><td>PCIe DVSEC for Test Capability (§14.16.1)</td><td><span class="zh">相容性測試用。</span><span class="en">Compliance testing.</span></td><td><span class="zh">D1（D2 選配）</span><span class="en">D1 (optional for D2)</span></td></tr>
+</table></div>
+<p class="zh">另外 §8.1.2 定義了兩個 CXL <span class="g">DOE</span> Type（同樣用 Vendor ID 1E98h）：Type 0 = Compliance，Type 2 = Table Access（用來讀 <span class="g">CDAT</span>）。注意 Table 8-2 的 ID 並不連續（沒有 0001h、0006h），讀規格時不要自己「補號」。</p>
+<p class="en">§8.1.2 also defines two CXL <span class="g">DOE</span> types (again with Vendor ID 1E98h): type 0 = Compliance and type 2 = Table Access (for reading the <span class="g">CDAT</span>). Note that Table 8-2's IDs are not contiguous (there is no 0001h or 0006h), so don't "fill in" numbers when reading.</p>
+
+<h3><span class="zh">DVSEC ID 0 裡最常用的幾個欄位</span><span class="en">The most-used fields of DVSEC ID 0</span></h3>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">暫存器（DVSEC 內 offset）</span><span class="en">Register (offset in DVSEC)</span></th><th><span class="zh">欄位</span><span class="en">Fields</span></th></tr>
+<tr><td>DVSEC CXL Capability (0Ah)</td><td><span class="zh">bit 0 Cache_Capable、bit 1 IO_Capable（必為 1）、bit 2 Mem_Capable、bit 3 Mem_HwInit_Mode、bits 5:4 HDM_Count（01b = 1 個、10b = 2 個 HDM Range）、bit 14 Viral_Capable（所有裝置必為 1）。</span><span class="en">bit 0 Cache_Capable, bit 1 IO_Capable (must be 1), bit 2 Mem_Capable, bit 3 Mem_HwInit_Mode, bits 5:4 HDM_Count (01b = one, 10b = two HDM ranges), bit 14 Viral_Capable (must be 1 for all devices).</span></td></tr>
+<tr><td>DVSEC CXL Control (0Ch)</td><td><span class="zh">bit 0 Cache_Enable、bit 1 IO_Enable（恆為 1）、bit 2 Mem_Enable。Cache/Mem_Enable 預設 0，被 CONFIG_LOCK 鎖住；為 0 時元件可以默默丟掉該協定的交易。</span><span class="en">bit 0 Cache_Enable, bit 1 IO_Enable (always 1), bit 2 Mem_Enable. Cache/Mem_Enable default to 0 and are locked by CONFIG_LOCK; while 0 the component may silently drop that protocol's transactions.</span></td></tr>
+<tr><td>DVSEC CXL Range 1/2 Size/Base (18h–34h)</td><td><span class="zh">舊式（RCD 模式下由韌體使用）的 HDM 範圍大小與基底；VH 裝置主要改用 Component Registers 裡的 <span class="g">HDM Decoder</span>（第 05 章）。</span><span class="en">Legacy HDM range size/base (used by firmware in RCD mode); VH devices mainly use the <span class="g">HDM Decoder</span> in the component registers (Chapter 05).</span></td></tr>
+</table></div>
+
+<h2 id="locator"><span class="zh">4. Register Locator：從 Configuration Space 跳到 MMIO</span><span class="en">4. Register Locator: jumping from config space to MMIO</span></h2>
+<p class="zh">CXL 的大部分暫存器太多、也太常被存取，放不進 4 KB 的 Configuration Space，所以它們住在某個 BAR 映射出來的 MMIO 裡。Register Locator DVSEC（ID 0008h）從 DVSEC 內 offset <code>0Ch</code> 開始，每個 Register Block 佔 8 bytes（Offset Low + Offset High），因此 DVSEC Length = <code>0Ch + n × 8</code>（§8.1.9）。</p>
+<p class="en">Most CXL registers are too numerous and too frequently accessed for the 4 KB configuration space, so they live in MMIO behind a BAR. The Register Locator DVSEC (ID 0008h) starts its entries at offset <code>0Ch</code> within the DVSEC; each register block takes 8 bytes (Offset Low + Offset High), so DVSEC Length = <code>0Ch + n × 8</code> (§8.1.9).</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 250" role="img" aria-label="Register Offset Low layout">
+  <text x="390" y="22" text-anchor="middle" class="txt" font-weight="700" font-size="14">Register Offset Low (32 bits) · §8.1.9.1</text>
+  <g font-size="12" text-anchor="middle">
+    <rect x="60" y="40" width="340" height="46" class="tl" stroke-width="2"/><text x="230" y="60" class="txt" font-weight="700">31:16 Register Block Offset Low</text><text x="230" y="77" class="txt-muted" font-size="11">= address bits A[31:16] (64 KB aligned)</text>
+    <rect x="400" y="40" width="170" height="46" class="sw" stroke-width="2"/><text x="485" y="60" class="txt" font-weight="700">15:8 Block Identifier</text><text x="485" y="77" class="txt-muted" font-size="11">what kind of registers</text>
+    <rect x="570" y="40" width="80" height="46" class="fill-soft stroke-line" stroke-width="1.5"/><text x="610" y="67" class="txt-muted">7:3 Rsvd</text>
+    <rect x="650" y="40" width="70" height="46" class="phy" stroke-width="2"/><text x="685" y="60" class="txt" font-weight="700">2:0 BIR</text><text x="685" y="77" class="txt-muted" font-size="11">which BAR</text>
+  </g>
+  <text x="60" y="114" class="txt" font-size="12.5" font-weight="700">Block Identifier</text>
+  <g class="t-mono" font-size="11.5">
+    <text x="60" y="134" class="txt">00h empty entry</text>
+    <text x="60" y="152" class="txt">01h Component Registers (§8.2.3)</text>
+    <text x="60" y="170" class="txt">02h BAR Virtualization ACL (§8.2.6)</text>
+    <text x="60" y="188" class="txt">03h CXL Device Registers (§8.2.9)</text>
+    <text x="60" y="206" class="txt">04h CPMU · 05h CHMU (may repeat)</text>
+    <text x="60" y="224" class="txt">FFh Designated Vendor Specific</text>
+  </g>
+  <text x="440" y="114" class="txt" font-size="12.5" font-weight="700">BIR → BAR</text>
+  <g class="t-mono" font-size="11.5">
+    <text x="440" y="134" class="txt">000b → BAR 10h</text><text x="600" y="134" class="txt">001b → BAR 14h</text>
+    <text x="440" y="152" class="txt">010b → BAR 18h</text><text x="600" y="152" class="txt">011b → BAR 1Ch</text>
+    <text x="440" y="170" class="txt">100b → BAR 20h</text><text x="600" y="170" class="txt">101b → BAR 24h</text>
+  </g>
+  <rect x="430" y="186" width="320" height="46" rx="8" class="acc" stroke-width="1.5"/>
+  <text x="590" y="205" text-anchor="middle" class="txt t-mono" font-size="12">MMIO = BAR[BIR] base +</text>
+  <text x="590" y="223" text-anchor="middle" class="txt t-mono" font-size="12">(OffsetHigh « 32) + (Low[31:16] « 16)</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 2-3　Register Offset Low 的欄位。Offset High（下一個 DWORD）提供 offset 的 A[63:32]。64-bit BAR 時 BIR 指向低位那個 DWORD。</span><span class="en">Figure 2-3. Fields of Register Offset Low. Offset High (the next DWORD) supplies offset bits A[63:32]. For a 64-bit BAR the BIR names the lower DWORD.</span></figcaption>
+</figure>
+<p class="zh">每個 Block Identifier 在一個 Register Locator 中只能出現一次，例外是 Designated Vendor Specific（FFh）與 CPMU（04h），而 CHMU（05h）的定義也允許多個實例；區塊必須完整落在所指的 BAR 範圍內。</p>
+<p class="en">Each Block Identifier may appear only once per Register Locator, except Designated Vendor Specific (FFh) and CPMU (04h), and the CHMU (05h) definition also permits multiple instances; each block must fit entirely inside the BAR it names.</p>
+
+<h3><span class="zh">4a. Component Registers（ID 01h）</span><span class="en">4a. Component registers (ID 01h)</span></h3>
+<p class="zh">每個 CXL 元件（Root Port、Switch Port、裝置；以及 Host Bridge 的 CHBCR）都有一塊格式相同的 Component Register 區塊（§8.2.3，Table 8-21），用來設定 CXL 協定、Link、實體層與 ARB/MUX：</p>
+<p class="en">Every CXL component (root port, switch ports, device; and the host bridge's CHBCR) has a component register block with the same layout (§8.2.3, Table 8-21), used to configure the CXL protocol, link, physical layer and ARB/MUX:</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">區塊內 offset</span><span class="en">Offset in block</span></th><th><span class="zh">大小</span><span class="en">Size</span></th><th><span class="zh">內容</span><span class="en">Contents</span></th></tr>
+<tr><td><code>0000h–0FFFh</code></td><td>4 KB</td><td><span class="zh">保留給 CXL.io（規格未定義任何暫存器）</span><span class="en">Reserved for CXL.io (no registers defined)</span></td></tr>
+<tr><td><code>1000h–1FFFh</code></td><td>4 KB</td><td><span class="zh"><b>CXL.cachemem Primary Range</b>：從 +00h 開始是 Capability 陣列</span><span class="en"><b>CXL.cachemem Primary Range</b>: capability array starts at +00h</span></td></tr>
+<tr><td><code>2000h–DFFFh</code></td><td>48 KB</td><td><span class="zh">實作自訂，可放 CXL.cachemem Extended Ranges</span><span class="en">Implementation specific; may hold CXL.cachemem Extended Ranges</span></td></tr>
+<tr><td><code>E000h–E3FFh</code></td><td>1 KB</td><td><span class="zh">CXL ARB/MUX 暫存器</span><span class="en">CXL ARB/MUX registers</span></td></tr>
+<tr><td><code>E400h–FFFFh</code></td><td>7 KB</td><td><span class="zh">保留（F000h–FFFFh 可放 Extended Range）</span><span class="en">Reserved (F000h–FFFFh may hold an Extended Range)</span></td></tr>
+</table></div>
+<p class="zh">Primary Range 的第一個 DWORD 是 <i>CXL_Capability_Header</i>：bits 15:0 = Capability ID 0001h、19:16 = 版本、23:20 = CXL.cachemem 協定版本、31:24 = <b>Array_Size</b>（後面還有幾個元素）。之後每個元素 1 DWORD：bits 15:0 = CXL_Capability_ID、19:16 = 版本、31:20 = <b>指標</b>（相對於 CXL_Capability_Header 的 offset，§8.2.4.1–8.2.4.5）。常見 ID（Table 8-22）：1 = CXL Capability、2 = RAS、3 = Security（只有 RCH 下游 Port）、4 = Link、5 = <span class="g">HDM Decoder</span>、6 = Extended Security、7 = <span class="g">IDE</span>、8 = Snoop Filter、9 = Timeout and Isolation、0Ah = Extended Register（指向 Extended Ranges）、0Bh/0Ch = BI Route Table/BI Decoder、0Dh/0Eh = Cache ID Route Table/Decoder、0Fh = Extended HDM Decoder、10h = Extended Metadata。</p>
+<p class="en">The first DWORD of the Primary Range is the <i>CXL_Capability_Header</i>: bits 15:0 = capability ID 0001h, 19:16 = version, 23:20 = CXL.cachemem protocol version, 31:24 = <b>Array_Size</b> (how many elements follow). Each following element is one DWORD: bits 15:0 = CXL_Capability_ID, 19:16 = version, 31:20 = <b>pointer</b> (offset relative to the CXL_Capability_Header, §8.2.4.1–8.2.4.5). Common IDs (Table 8-22): 1 = CXL Capability, 2 = RAS, 3 = Security (RCH downstream port only), 4 = Link, 5 = <span class="g">HDM Decoder</span>, 6 = Extended Security, 7 = <span class="g">IDE</span>, 8 = Snoop Filter, 9 = Timeout and Isolation, 0Ah = Extended Register (points to Extended Ranges), 0Bh/0Ch = BI Route Table/BI Decoder, 0Dh/0Eh = Cache ID Route Table/Decoder, 0Fh = Extended HDM Decoder, 10h = Extended Metadata.</p>
+<div class="box note">
+  <div class="box-title">📌 <span class="zh">存取寬度有規定</span><span class="en">Access width is restricted</span></div>
+  <p class="zh">§8.2.3：Component Registers（§8.2.4 與 §8.2.5）的 32-bit 暫存器必須以 4 bytes 存取、64-bit 暫存器以 8 bytes 存取，<b>不允許部分讀取</b>，比一般 CXL MMIO 暫存器的規則（§8.2：可 1/2/4/8 bytes）更嚴格。驅動程式寫錯寬度，結果是 undefined。</p>
+  <p class="en">§8.2.3: 32-bit component registers (§8.2.4 and §8.2.5) must be accessed as 4 bytes and 64-bit ones as 8 bytes, with <b>no partial reads</b>, stricter than the general CXL MMIO rule (§8.2: 1/2/4/8-byte accesses). Using the wrong width gives undefined behaviour.</p>
+</div>
+
+<h3><span class="zh">4b. CXL Device Registers（ID 03h）</span><span class="en">4b. CXL device registers (ID 03h)</span></h3>
+<p class="zh">記憶體裝置這類「需要被軟體管理」的 CXL 裝置，還有第二塊 MMIO：CXL Device Registers（§8.2.9）。它所在的 BAR 必須標成 prefetchable。區塊開頭是 <i>CXL Device Capabilities Array Register</i>（Type 欄位 1h = Memory Device、2h = FM Mailbox CCI；Capabilities Count = 後面幾個 header），接著每個 Capability Header 16 bytes，帶 Capability ID、版本與 Offset/Length。Table 8-44 / 8-47 的 ID：</p>
+<p class="en">CXL devices that need software management, such as memory devices, have a second MMIO block: the CXL device registers (§8.2.9). Its BAR must be marked prefetchable. The block starts with the <i>CXL Device Capabilities Array Register</i> (Type 1h = Memory Device, 2h = FM Mailbox CCI; Capabilities Count = number of headers), followed by 16-byte capability headers carrying an ID, version and offset/length. IDs from Table 8-44 / 8-47:</p>
+<ul class="zh">
+  <li><code>0001h</code> Device Status Registers（必備）：例如 Event Status，指出哪個事件紀錄（Informational/Warning/Failure/Fatal/Dynamic Capacity）有資料。</li>
+  <li><code>0002h</code> Primary <span class="g">Mailbox</span>（必備）：主要命令介面，支援背景命令；同一時間只能有一個軟體實體擁有它。</li>
+  <li><code>0003h</code> Secondary Mailbox（選配）。</li>
+  <li><code>4000h</code> Memory Device Status Registers（4000h–7FFFh 是依 Type 而定的 ID）。</li>
+</ul>
+<ul class="en">
+  <li><code>0001h</code> Device Status Registers (mandatory), e.g. Event Status showing which event log (informational/warning/failure/fatal/dynamic capacity) has records.</li>
+  <li><code>0002h</code> Primary <span class="g">Mailbox</span> (mandatory): the main command interface, supports background commands; only one software entity owns it at a time.</li>
+  <li><code>0003h</code> Secondary Mailbox (optional).</li>
+  <li><code>4000h</code> Memory Device Status Registers (4000h–7FFFh are type-specific IDs).</li>
+</ul>
+<p class="zh">Rev 3.2 的新動向：§8.2.9 的實作註記說 CXL 元件預期逐步改用 PCIe 標準的 MMIO Capabilities（MCAP）區塊，並且<b>必須同時</b>在舊的 CXL Device Capabilities Array 與 PCIe MCAP Array 宣告；新軟體應先找 MCAP（經由 PCIe 的 MMIO Register Block Locator），找不到才退回 CXL 的版本。Mailbox 的細節留到第 08 章。</p>
+<p class="en">New in Rev 3.2: an implementation note in §8.2.9 says CXL components are expected to move to the PCIe-standard MMIO Capabilities (MCAP) block and <b>must</b> advertise CXL-defined capabilities in both the legacy CXL Device Capabilities Array and the PCIe MCAP Array; updated software should look for MCAP first (via the PCIe MMIO Register Block Locator) and fall back to the CXL array. Mailbox details come in Chapter 08.</p>
+
+<h3><span class="zh">4c. CHBCR：Host Bridge 的 Component Registers</span><span class="en">4c. CHBCR: the host bridge's component registers</span></h3>
+<p class="zh">有些設定不屬於單一 Root Port，而是整個 CXL Host Bridge 共用，例如跨 Root Port 的記憶體 <span class="g">Interleave</span>。這些放在 <b>CHBCR</b>（CXL Host Bridge Component Registers），格式與一般 Component Register 區塊相同，裡面有 HDM Decoder；但 Host Bridge 沒有 Configuration Space 可放 Register Locator，所以它的基底位址由 ACPI <span class="g">CEDT</span>（CHBS 結構）或熱插拔時的 <code>_CBR</code> 方法提供（§8.2.2、§9.12.6、§9.18.1）。</p>
+<p class="en">Some settings belong to the whole CXL host bridge rather than one root port, for example memory <span class="g">interleaving</span> across root ports. They live in the <b>CHBCR</b> (CXL Host Bridge Component Registers), which has the standard component-register layout and contains HDM decoders. A host bridge has no configuration space to hold a Register Locator, so its base address comes from the ACPI <span class="g">CEDT</span> (CHBS structure) or, for hot-added bridges, the <code>_CBR</code> method (§8.2.2, §9.12.6, §9.18.1).</p>
+
+<h2 id="walker"><span class="zh">5. 互動：走一遍 Type 3 裝置的 Capability 鏈</span><span class="en">5. Interactive: walk a Type 3 device's capability list</span></h2>
+<p class="zh">下面是一張模擬的 CXL Type 3 記憶體裝置（SLD，VH 模式）的 Function 0。BAR0 是 64-bit prefetchable，位址 <code>0x0000_0000_D320_0000</code>。按「讀取下一個 Capability」沿 Next 指標前進；每讀到一個結構，先<b>自己判斷</b>它是不是 CXL DVSEC，再看解碼。找到 Register Locator 後，挑一個區塊算出它的 MMIO 位址，並看看裡面有什麼。（數值為教學範例，不是特定產品。）</p>
+<p class="en">Below is a simulated Function 0 of a CXL Type 3 memory device (SLD, VH mode). BAR0 is 64-bit prefetchable at <code>0x0000_0000_D320_0000</code>. Press "Read next capability" to follow the Next pointers; for each structure, <b>decide first</b> whether it is a CXL DVSEC, then see the decode. When you reach the Register Locator, pick a block, compute its MMIO address and look inside. (Values are teaching examples, not a specific product.)</p>
+
+<div class="widget" id="cw">
+  <div class="w-head">🔎 <span class="zh">Capability 鏈走訪器</span><span class="en">Capability walker</span><span class="hint" id="cw-hint"></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <button class="btn primary" id="cw-next"></button>
+      <button class="btn" id="cw-all"><span class="zh">全部展開</span><span class="en">Reveal all</span></button>
+      <button class="btn" id="cw-reset">↺</button>
+      <span class="hint" style="margin-left:auto;font-size:.85rem;color:var(--muted)" id="cw-score"></span>
+    </div>
+    <div class="w-log" id="cw-bar" style="max-height:none;margin-bottom:10px"></div>
+    <div id="cw-chain"></div>
+    <div id="cw-loc" style="margin-top:10px"></div>
+    <div id="cw-block" style="margin-top:10px"></div>
   </div>
 </div>
-<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+
+<h2 id="rcd-vh"><span class="zh">6. 兩種列舉模型：RCD 與 VH</span><span class="en">6. Two enumeration models: RCD and VH</span></h2>
+<p class="zh">§9.10 說 CXL 裝置的探索「依循 PCIe 模型，但有一些重要差異」，並分成兩種流程：</p>
+<p class="en">§9.10 says discovery of CXL devices "follows the PCIe model, but there are some important differences", and describes two flows:</p>
+<ul class="zh">
+  <li><b>RCD 列舉</b>（相容 CXL 1.1 的模式，§9.11）：每個 <span class="g">RCD</span> 對主機軟體呈現為一或多個 <b>RCiEP</b>（Root Complex Integrated Endpoint），並自成一個新的 PCIe 列舉階層（開出一條新的 Root Bus），相容於 ACPI 的 PCIe Host Bridge（PNP0A08）。</li>
+  <li><b>CXL VH 列舉</b>（CXL 2.0 起，§9.12）：CXL Root Port 是一個 <span class="g">VH</span>（Virtual Hierarchy）的根；VH 裡可以有零或多個 CXL Switch、PCIe Switch、PCIe 裝置，以及一或多個非 RCD 模式的 CXL 裝置。VH 是軟體視角，可以和實體拓樸不同。</li>
+</ul>
+<ul class="en">
+  <li><b>RCD enumeration</b> (the CXL 1.1-compatible mode, §9.11): each <span class="g">RCD</span> appears to host software as one or more <b>RCiEPs</b> (Root Complex Integrated Endpoints) and creates a new PCIe enumeration hierarchy (a new root bus) compatible with an ACPI PCIe host bridge (PNP0A08).</li>
+  <li><b>CXL VH enumeration</b> (CXL 2.0+, §9.12): a CXL root port is the root of a <span class="g">VH</span> (Virtual Hierarchy), which may contain zero or more CXL switches, PCIe switches and PCIe devices, plus one or more CXL devices not in RCD mode. A VH is a software view and may differ from the physical topology.</li>
+</ul>
+
+<h3><span class="zh">術語：RCD、eRCD、RCH（3.2 版用法）</span><span class="en">Terminology: RCD, eRCD, RCH (Rev 3.2 usage)</span></h3>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">術語</span><span class="en">Term</span></th><th><span class="zh">意義（Table 1-1）</span><span class="en">Meaning (Table 1-1)</span></th><th><span class="zh">舊稱</span><span class="en">Former name</span></th></tr>
+<tr><td>RCD mode</td><td><span class="zh">Restricted CXL Device mode：有一系列限制的 CXL 運作模式</span><span class="en">Restricted CXL Device mode: a CXL operating mode with a list of restrictions</span></td><td>CXL 1.1 mode</td></tr>
+<tr><td>RCD</td><td><span class="zh">「<b>正在</b>以 RCD 模式運作的裝置」的簡稱。能力更強的裝置也可能因為 Link Training 的結果而運作成 RCD。</span><span class="en">Shorthand for a device <b>currently operating</b> in RCD mode. A more capable device can end up as an RCD depending on link training.</span></td><td>CXL 1.1 Device</td></tr>
+<tr><td>eRCD</td><td><span class="zh">Exclusive Restricted CXL Device：<b>只能</b>以 RCD 模式運作的裝置</span><span class="en">Exclusive Restricted CXL Device: a device that can operate <b>only</b> in RCD mode</span></td><td>CXL 1.1 only Device</td></tr>
+<tr><td>RCH / eRCH</td><td><span class="zh">以 RCD 模式運作的主機／只能以 RCD 模式運作的主機</span><span class="en">A host operating in RCD mode / a host that can operate only in RCD mode</span></td><td>CXL 1.1 Host / CXL 1.1 only host</td></tr>
+</table></div>
+<p class="zh">RCD 模式的限制（§9.11.1）：不支援 Hot-Plug；Device/Port Type 一律為 RCiEP；只支援 68B Flit；只支援 HBR 路由；Link 對不認識 CXL 的軟體不可見。</p>
+<p class="en">RCD-mode restrictions (§9.11.1): no hot-plug; Device/Port Type is always RCiEP; only 68B flit mode; only HBR routing; the link is not visible to non-CXL-aware software.</p>
+
+<h3><span class="zh">RCRB：RCD 模式的 Port 暫存器放在哪？</span><span class="en">RCRB: where port registers live in RCD mode</span></h3>
+<p class="zh">RCD 模式下，RCH 下游 Port 與 RCD 上游 Port <b>不出現在 Configuration Space</b>（§8.1 說 RCH Downstream Port 不在 Configuration Space 映射任何暫存器），而是各自用一塊 4 KB 的 <b>RCRB</b>（Root Complex Register Block）放在 MMIO：前 64 bytes 分別是 Type 1／Type 0 的 Header 格式（第一個 DWORD 換成 NULL Extended Capability），offset <code>10h/14h</code> 是 64-bit 的 <b>MEMBAR0</b>，指向該 Port 的 Component Registers。兩塊 RCRB 連在一起共 8 KB，上游 Port 的 RCRB 位址是它在 Link 初始化後收到的<b>第一個 MRd 的位址 bits [63:12]</b>（§8.2、§8.2.1.2）。軟體則透過 ACPI CEDT 或 <code>_CBR</code> 找到這些暫存器；每一對 RCH-RCD 對 OS 呈現為一個 ACPI Host Bridge（§9.11.4）。</p>
+<p class="en">In RCD mode the RCH downstream port and the RCD upstream port <b>do not appear in configuration space</b> (§8.1: the RCH downstream port maps no registers there). Each instead has a 4 KB <b>RCRB</b> (Root Complex Register Block) in MMIO: the first 64 bytes follow a Type 1 / Type 0 header respectively (the first DWORD is replaced by a NULL extended capability), and offsets <code>10h/14h</code> hold a 64-bit <b>MEMBAR0</b> pointing to that port's component registers. The two RCRBs are contiguous (8 KB total); the upstream port captures its RCRB base from <b>address bits [63:12] of the first MRd</b> received after link initialization (§8.2, §8.2.1.2). Software locates them through the ACPI CEDT or <code>_CBR</code>; each RCH-RCD pair is presented to the OS as one ACPI host bridge (§9.11.4).</p>
+
+<div class="widget" id="rv">
+  <div class="w-head">🔀 <span class="zh">RCD 與 VH 對照圖</span><span class="en">RCD vs VH comparison</span><span class="hint" id="rv-hint"></span></div>
+  <div class="w-body">
+    <div id="rv-q" class="box predict" style="margin-top:0"></div>
+    <div class="w-controls">
+      <div class="seg" id="rv-seg"><button data-m="rcd">RCD (RCH + RCD)</button><button data-m="vh">VH (CXL 2.0+)</button></div>
+      <span style="font-size:.85rem;color:var(--muted)"><span class="zh">點圖中的方塊看細節</span><span class="en">Click a box for details</span></span>
+    </div>
+    <svg viewBox="0 0 760 360" id="rv-svg" role="img" aria-label="RCD versus VH topology"></svg>
+    <div class="w-log" id="rv-info" style="max-height:none;min-height:70px;white-space:normal;font-family:var(--font)"></div>
+  </div>
+</div>
+
+<div class="table-wrap"><table>
+<tr><th></th><th>RCD (RCH + RCD)</th><th>VH (CXL 2.0+)</th></tr>
+<tr><td><span class="zh">裝置在軟體中的樣子</span><span class="en">How the device looks</span></td><td><span class="zh">RCiEP，自成一個 Host Bridge 下的新 Root Bus</span><span class="en">RCiEP on a new root bus under its own host bridge</span></td><td><span class="zh">標準 PCIe Endpoint（Type 0 Header）</span><span class="en">Standard PCIe endpoint (Type 0 header)</span></td></tr>
+<tr><td><span class="zh">Link 兩端的 Port 暫存器</span><span class="en">Port registers on the link</span></td><td><span class="zh">MMIO 中的 RCRB（不在 Config Space）</span><span class="en">RCRBs in MMIO (not in config space)</span></td><td><span class="zh">Config Space 中的 Root Port／Switch Port（Type 1）＋ DVSEC 3、7、8</span><span class="en">Root/switch ports in config space (Type 1) + DVSEC 3, 7, 8</span></td></tr>
+<tr><td><span class="zh">Component Registers 的位置</span><span class="en">Component registers found via</span></td><td>MEMBAR0 (RCRB +10h)</td><td><span class="zh">Register Locator（DVSEC 8）→ BAR + offset</span><span class="en">Register Locator (DVSEC 8) → BAR + offset</span></td></tr>
+<tr><td>Switch</td><td><span class="zh">不支援</span><span class="en">Not supported</span></td><td><span class="zh">支援（零或多個）</span><span class="en">Supported (zero or more)</span></td></tr>
+<tr><td>Hot-Plug</td><td><span class="zh">不支援</span><span class="en">No</span></td><td><span class="zh">支援</span><span class="en">Yes</span></td></tr>
+<tr><td>Flit</td><td><span class="zh">只有 68B</span><span class="en">68B only</span></td><td><span class="zh">68B（VH）或 256B（CXL 3.0 起）</span><span class="en">68B (VH) or 256B (CXL 3.0+)</span></td></tr>
+<tr><td><span class="zh">HDM 設定</span><span class="en">HDM setup</span></td><td><span class="zh">DVSEC Range 1/2（韌體，§9.11.6）</span><span class="en">DVSEC Range 1/2 (firmware, §9.11.6)</span></td><td><span class="zh">HDM Decoder Capability（第 05 章）</span><span class="en">HDM Decoder Capability (Chapter 05)</span></td></tr>
+</table></div>
+
+<h3><span class="zh">eRCD 插在 VH 的 Root Port 或 DSP 下面怎麼辦？</span><span class="en">What if an eRCD sits below a VH root port or DSP?</span></h3>
+<p class="zh">CXL Root Port 與 DSP 可能處在四種狀態：未連線、接 eRCD、接非 eRCD 的 CXL 裝置或 CXL Switch、接 PCIe 裝置（§9.12.1）。軟體讀 Port 上 DVSEC ID 7 的 <i>DVSEC Flex Bus Port Status</i>：「<i>CXL 68B Flit and VH Enabled</i>」為 1 表示以 68B Flit 跑 VH。注意 Link 協商成 256B Flit（PCIe Flit Mode）時，規格規定這個位元不得啟用，那時也是 VH；所以要先確認協商出的 Flit 模式，在非 256B Flit 的情況下，這個位元為 0 而 Cache_Enabled 或 Mem_Enabled 為 1，才表示對面是 RCD 模式（§9.12.3、Table 6-11）。因為 eRCD 必定回報自己是 RCiEP，不能「看起來在一個可列舉的 Downstream Port 底下」，所以韌體要把路徑上的 Port 重新設定：用 DVSEC ID 3 的 Alternate Bus/Memory 解碼器開出通道，並寫 <i>CXL RCRB Base</i>、設 <i>CXL RCRB Enable</i>，把那個 Port 轉成 RCH 下游 Port 的定址方式，使 eRCD 在 OS 眼中像是直接接在一個獨立的 Host Bridge 下（§9.12.4）。</p>
+<p class="en">A CXL root port or DSP can be in four states: disconnected, connected to an eRCD, connected to a non-eRCD CXL device or CXL switch, or connected to a PCIe device (§9.12.1). Software reads <i>DVSEC Flex Bus Port Status</i> in the port's DVSEC ID 7: "<i>CXL 68B Flit and VH Enabled</i>" = 1 means VH with 68B flits. Note that when the link negotiates 256B flits (PCIe Flit Mode) the spec forbids enabling this bit, and that is VH too; so first check the negotiated flit mode. Only without 256B flits does this bit being 0 while Cache_Enabled or Mem_Enabled is 1 mean the partner is in RCD mode (§9.12.3, Table 6-11). Because an eRCD always reports itself as an RCiEP and cannot appear to sit below an enumerable downstream port, firmware reconfigures the ports on the path: it opens a route with the Alternate Bus/Memory decoders of DVSEC ID 3, then programs <i>CXL RCRB Base</i> and sets <i>CXL RCRB Enable</i> to switch that port to RCH downstream-port addressing, so the OS sees the eRCD under its own host bridge (§9.12.4).</p>
+
+<div class="box ok">
+  <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
+  <p class="zh">看得到。在 VH 模式下，Type 3 卡就是一個普通的 PCIe Endpoint，舊 OS 會照常列舉它、分配 BAR，看到 Class Code 05/02/10 的「記憶體控制器」。但舊 OS 不認識 1E98h 的 DVSEC，不會去設定 HDM Decoder，也就用不到卡上的記憶體（除非平台韌體已事先設定好並透過 ACPI 回報）。另外，CXL 下游 Port 的 <i>Unmask SBR</i> 與 <i>Unmask Link Disable</i> 預設為 0，可防止不認識 CXL 的 PCIe 軟體重置裝置或關閉 Link（§9.12.3）。如果卡運作在 RCD 模式，Link 本身對這種軟體不可見，它只看得到 RCiEP。</p>
+  <p class="en">Yes. In VH mode a Type 3 card is an ordinary PCIe endpoint: the old OS enumerates it, assigns its BARs and sees a "memory controller" with class code 05/02/10. But it does not understand the 1E98h DVSECs, will not program HDM decoders, and so cannot use the card's memory (unless platform firmware set it up beforehand and reported it through ACPI). Also, the <i>Unmask SBR</i> and <i>Unmask Link Disable</i> bits of a CXL downstream port default to 0, which keeps CXL-unaware PCIe software from resetting the device or disabling the link (§9.12.3). If the card runs in RCD mode, the link itself is invisible to such software, which sees only an RCiEP.</p>
+</div>
+
+<h2 id="linux"><span class="zh">7. 軟體實例：Linux 看到什麼（非規格內容）</span><span class="en">7. Software example: what Linux shows (not spec content)</span></h2>
+<p class="zh">以下是 Linux 核心 CXL 子系統的做法，<b>屬於軟體實作，不是 CXL 規格的一部分</b>，細節會隨核心版本變動，僅供把規格概念對應到真實系統：</p>
+<p class="en">The following describes the Linux kernel CXL subsystem. It is <b>software implementation, not part of the CXL specification</b>, and details vary by kernel version; it is here only to map spec concepts onto a real system:</p>
+<ul class="zh">
+  <li><code>lspci -vvv</code> 會把 Vendor 1E98h 的 DVSEC 顯示在 Capabilities 清單中（例如 <i>Designated Vendor-Specific: Vendor=1e98 ID=0000 …: CXL</i> 一類的行）。</li>
+  <li><code>cxl_acpi</code> 解析 CEDT，建立代表平台的 <code>root0</code> 與各 Host Bridge 的 Port；<code>cxl_pci</code> 以 Class Code 05/02/10 綁定記憶體裝置、讀 Register Locator、對映 Mailbox；<code>cxl_mem</code> 建立 <code>memX</code>；<code>cxl_port</code> 列舉 Switch Port、Endpoint 以及它們的 HDM Decoder。</li>
+  <li>在 <code>/sys/bus/cxl/devices/</code> 下可看到 <code>root0</code>、<code>portN</code>、<code>endpointN</code>、<code>memN</code>、<code>decoderX.Y</code> 等物件；使用者空間工具 <code>cxl list</code>（ndctl 套件）也會列出它們。</li>
+</ul>
+<ul class="en">
+  <li><code>lspci -vvv</code> lists Vendor 1E98h DVSECs among the capabilities (lines like <i>Designated Vendor-Specific: Vendor=1e98 ID=0000 …: CXL</i>).</li>
+  <li><code>cxl_acpi</code> parses the CEDT and creates <code>root0</code> for the platform plus ports for host bridges; <code>cxl_pci</code> binds memory devices by class code 05/02/10, reads the Register Locator and maps the mailbox; <code>cxl_mem</code> creates <code>memX</code>; <code>cxl_port</code> enumerates switch ports, endpoints and their HDM decoders.</li>
+  <li>Under <code>/sys/bus/cxl/devices/</code> you find objects such as <code>root0</code>, <code>portN</code>, <code>endpointN</code>, <code>memN</code> and <code>decoderX.Y</code>; the user-space tool <code>cxl list</code> (ndctl package) shows them too.</li>
+</ul>
+
+<h2 id="pitfalls"><span class="zh">8. 常見誤解</span><span class="en">8. Common misconceptions</span></h2>
+<div class="box warn">
+<ul class="zh">
+  <li><b>「CXL 裝置需要新的列舉機制」</b>：VH 模式下它就是 PCIe Function，用標準 Configuration Space 列舉；CXL 只是在上面加 DVSEC 與 MMIO 區塊。</li>
+  <li><b>「看到 Capability ID 0023h 就是 CXL」</b>：0023h 只表示 DVSEC，任何廠商都能用；要再檢查 Vendor ID = 1E98h 與 DVSEC ID。</li>
+  <li><b>「CXL 暫存器都在 Configuration Space」</b>：Config Space 裡主要是 DVSEC（身分、Port 控制、Register Locator）；HDM Decoder、RAS、Link、Mailbox 都在 BAR 指向的 MMIO。</li>
+  <li><b>「Capability 陣列的指標是相對於 BAR」</b>：指標是相對於 CXL_Capability_Header，也就是 Component 區塊的 <code>+1000h</code>。</li>
+  <li><b>「RCD = eRCD」</b>：RCD 指「現在以 RCD 模式運作」；eRCD 是「只能」以 RCD 模式運作的裝置。</li>
+  <li><b>「Type 3 裝置也必須支援 ATS」</b>：Table 3-3 說 ATS 只在有 CXL.cache 時才必須。</li>
+</ul>
+<ul class="en">
+  <li><b>"CXL devices need a new enumeration mechanism."</b> In VH mode a CXL device is a PCIe function enumerated through standard config space; CXL just adds DVSECs and MMIO blocks.</li>
+  <li><b>"Capability ID 0023h means CXL."</b> 0023h only means DVSEC, which any vendor can use; also check Vendor ID = 1E98h and the DVSEC ID.</li>
+  <li><b>"All CXL registers are in config space."</b> Config space mainly holds DVSECs (identity, port control, Register Locator); HDM decoders, RAS, link and mailbox registers are in MMIO behind a BAR.</li>
+  <li><b>"Capability array pointers are relative to the BAR."</b> They are relative to the CXL_Capability_Header, i.e. <code>+1000h</code> in the component block.</li>
+  <li><b>"RCD = eRCD."</b> RCD means currently operating in RCD mode; an eRCD can operate <i>only</i> in RCD mode.</li>
+  <li><b>"Type 3 devices must support ATS too."</b> Table 3-3 requires ATS only when CXL.cache is present.</li>
+</ul>
+</div>
+
+<h2 id="spec"><span class="zh">9. 規格導讀</span><span class="en">9. Reading the spec</span></h2>
+<p class="zh">對應 <i>Compute Express Link Specification Rev 3.2</i>。<span class="read-1">必讀</span>＝第一次就讀；<span class="read-2">查閱</span>＝需要時查表；<span class="read-3">先跳過</span>＝之後再看。</p>
+<p class="en">Refers to <i>Compute Express Link Specification Rev 3.2</i>. <span class="read-1">Read</span> = first pass; <span class="read-2">Look up</span> = consult tables as needed; <span class="read-3">Skip</span> = later.</p>
+<div class="table-wrap"><table class="specmap">
+<tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr>
+<tr><td>§3.1, §3.1.1, §3.1.4–3.1.6</td><td><span class="zh">CXL.io = PCIe TL；INTx 規則；Table 3-3；錯誤傳遞；ATS 的 CXL.io 位元。</span><span class="en">CXL.io = PCIe TL; INTx rule; Table 3-3; error propagation; the ATS CXL.io bit.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§3.1.2–3.1.3, §3.1.8–3.1.11</td><td><span class="zh">PM／EFN VDM 格式、PTH、Fabric VDM。</span><span class="en">PM/EFN VDM formats, PTH, fabric VDMs.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+<tr><td>§8.1.1 (Table 8-2)</td><td><span class="zh">DVSEC ID 指派與必備／禁止／選配矩陣。</span><span class="en">DVSEC ID assignment and the mandatory/not-permitted/optional matrix.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§8.1.3, §8.1.9</td><td><span class="zh">DVSEC for CXL Devices（Capability／Control／Range）、Register Locator。</span><span class="en">DVSEC for CXL Devices (capability/control/range) and the Register Locator.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§8.1.4–8.1.8, §8.1.10–8.1.13</td><td><span class="zh">其他 DVSEC、DOE、記憶體裝置 Class Code。</span><span class="en">Other DVSECs, DOE, memory-device class code.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§8.2 (Table 8-17), §8.2.2–8.2.4.5</td><td><span class="zh">六種 MMIO 區域、Component Register 版面（Table 8-21）、Capability ID（Table 8-22）、Header 格式。</span><span class="en">The six MMIO regions, component-register layout (Table 8-21), capability IDs (Table 8-22), header formats.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§8.2.1</td><td><span class="zh">RCRB 與 Flex Bus Port DVSEC 的逐位元定義。</span><span class="en">Bit-level RCRB and Flex Bus Port DVSEC definitions.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§8.2.9–8.2.9.5</td><td><span class="zh">Device Register 區塊、Capability ID、Mailbox 概觀、MCAP 註記。</span><span class="en">Device register block, capability IDs, mailbox overview, the MCAP note.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§9.10, §9.11.1–9.11.6</td><td><span class="zh">兩種列舉流程、RCD 限制、RCD 探索步驟。</span><span class="en">The two enumeration flows, RCD restrictions, RCD discovery steps.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§9.11.7–9.11.8</td><td><span class="zh">多 Link 的 eRCD、暫存器重新對映（Figure 9-7/9-8）。</span><span class="en">eRCDs with multiple links, register remapping (Figures 9-7/9-8).</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+<tr><td>§9.12.1–9.12.3, §9.12.6</td><td><span class="zh">CXL Root Port／VH／四種 Port 狀態、VH 中的暫存器對映（Figure 9-14）。</span><span class="en">CXL root ports, VH, the four port states, register mapping in a VH (Figure 9-14).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§9.12.4–9.12.5</td><td><span class="zh">eRCD 接在 VH Port 下的重新設定與範例。</span><span class="en">Reconfiguring a VH port for an eRCD, with an example.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§1.2 (Table 1-1)</td><td><span class="zh">RCD、eRCD、RCH、VH、CHBCR 等術語。</span><span class="en">Terms such as RCD, eRCD, RCH, VH, CHBCR.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+</table></div>
+
+<h2 id="quiz"><span class="zh">10. 自我檢測</span><span class="en">10. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">1. 依 §8.1.3，軟體如何區分 CXL 裝置與一般 PCIe 裝置？</span><span class="en">1. Per §8.1.3, how can software tell a CXL device from an ordinary PCIe device?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Device/Port Type 欄位為「CXL Endpoint」</span><span class="en">Its Device/Port Type field says "CXL Endpoint"</span></label>
+    <label><input type="radio" value="b"><span class="zh">Vendor ID（Header offset 00h）為 1E98h</span><span class="en">Its Vendor ID (header offset 00h) is 1E98h</span></label>
+    <label><input type="radio" value="c"><span class="zh">Function 0 有 Vendor ID 1E98h、DVSEC ID 0000h 的 DVSEC</span><span class="en">Function 0 has a DVSEC with Vendor ID 1E98h and DVSEC ID 0000h</span></label>
+    <label><input type="radio" value="d"><span class="zh">它有 AER Capability</span><span class="en">It has an AER capability</span></label>
+    <div class="explain"><span class="zh">VH 裝置的 Device/Port Type 就是一般 PCIe Endpoint，Header 的 Vendor ID 是裝置廠商自己的。1E98h 出現在 DVSEC 的 DVSEC Vendor ID 欄位；PCIe DVSEC for CXL Devices（ID 0）的存在就是判斷依據，一般 PCIe 裝置不得提供它。</span><span class="en">A VH device's Device/Port Type is a normal PCIe Endpoint and the header Vendor ID is the device maker's own. 1E98h appears in the DVSEC Vendor ID field; the presence of the PCIe DVSEC for CXL Devices (ID 0) is the test, and plain PCIe devices must not expose it.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. 某 Register Locator 項目的 Offset Low = <code>0x0002_0301</code>、Offset High = 0。該 Function 在 14h 的 32-bit BAR 基底為 <code>0xC000_0000</code>。這個區塊是什麼、位址在哪？</span><span class="en">2. A Register Locator entry has Offset Low = <code>0x0002_0301</code> and Offset High = 0. The function's 32-bit BAR at 14h is based at <code>0xC000_0000</code>. What block is it and where?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Component Registers，位於 <code>0xC000_0301</code></span><span class="en">Component registers at <code>0xC000_0301</code></span></label>
+    <label><input type="radio" value="b"><span class="zh">CXL Device Registers，位於 <code>0xC002_0000</code></span><span class="en">CXL device registers at <code>0xC002_0000</code></span></label>
+    <label><input type="radio" value="c"><span class="zh">CXL Device Registers，位於 <code>0xC000_0002</code></span><span class="en">CXL device registers at <code>0xC000_0002</code></span></label>
+    <label><input type="radio" value="d"><span class="zh">CPMU，位於 <code>0xC002_0000</code></span><span class="en">CPMU at <code>0xC002_0000</code></span></label>
+    <div class="explain"><span class="zh">bits 2:0 = 001b → BAR 14h；bits 15:8 = 03h → CXL Device Registers；bits 31:16 = 0002h 是 A[31:16]，offset = 0x2_0000。位址 = 0xC000_0000 + 0x2_0000 = 0xC002_0000。</span><span class="en">Bits 2:0 = 001b → BAR 14h; bits 15:8 = 03h → CXL device registers; bits 31:16 = 0002h are A[31:16], so offset = 0x2_0000. Address = 0xC000_0000 + 0x2_0000 = 0xC002_0000.</span></div>
+  </div>
+  <div class="q" data-answer="d">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span><span class="zh">3. 根據 Table 8-21，CXL ARB/MUX 暫存器位於 Component Register 區塊中的哪個 offset 範圍？</span><span class="en">3. According to Table 8-21, which offset range of the component register block holds the CXL ARB/MUX registers?</span></div>
+    <label><input type="radio" value="a"><code>0000h–0FFFh</code></label>
+    <label><input type="radio" value="b"><code>1000h–1FFFh</code></label>
+    <label><input type="radio" value="c"><code>2000h–DFFFh</code></label>
+    <label><input type="radio" value="d"><code>E000h–E3FFh</code></label>
+    <div class="explain"><span class="zh">E000h–E3FFh（1 KB）是 ARB/MUX；0000h–0FFFh 保留給 CXL.io，1000h–1FFFh 是 CXL.cachemem Primary Range，2000h–DFFFh 是實作自訂區。</span><span class="en">E000h–E3FFh (1 KB) is ARB/MUX; 0000h–0FFFh is reserved for CXL.io, 1000h–1FFFh is the CXL.cachemem Primary Range, and 2000h–DFFFh is implementation specific.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">4. Component 區塊位於 <code>0xD320_0000</code>。其 Capability 陣列中一個元素讀到 <code>0x2003_0005</code>。這是哪個 Capability、結構位址在哪？</span><span class="en">4. A component block sits at <code>0xD320_0000</code>. One capability-array element reads <code>0x2003_0005</code>. Which capability is it and where is its structure?</span></div>
+    <label><input type="radio" value="a"><span class="zh">HDM Decoder（版本 3），位於 <code>0xD320_1200</code></span><span class="en">HDM Decoder (version 3) at <code>0xD320_1200</code></span></label>
+    <label><input type="radio" value="b"><span class="zh">HDM Decoder（版本 3），位於 <code>0xD320_0200</code></span><span class="en">HDM Decoder (version 3) at <code>0xD320_0200</code></span></label>
+    <label><input type="radio" value="c"><span class="zh">RAS（版本 5），位於 <code>0xD320_1200</code></span><span class="en">RAS (version 5) at <code>0xD320_1200</code></span></label>
+    <label><input type="radio" value="d"><span class="zh">Link（版本 3），位於 <code>0xD320_2000</code></span><span class="en">Link (version 3) at <code>0xD320_2000</code></span></label>
+    <div class="explain"><span class="zh">bits 15:0 = 0005h → HDM Decoder；bits 19:16 = 3 → 版本 3；bits 31:20 = 200h 是相對於 CXL_Capability_Header（區塊 +1000h）的指標，所以 0xD320_0000 + 0x1000 + 0x200 = 0xD320_1200。</span><span class="en">Bits 15:0 = 0005h → HDM Decoder; bits 19:16 = 3 → version 3; bits 31:20 = 200h is relative to the CXL_Capability_Header (block +1000h), so 0xD320_0000 + 0x1000 + 0x200 = 0xD320_1200.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">5. 下列哪一項<b>不是</b> RCD 模式（§9.11.1）的特性？</span><span class="en">5. Which is <b>not</b> a property of RCD mode (§9.11.1)?</span></div>
+    <label><input type="radio" value="a"><span class="zh">裝置以 RCiEP 出現</span><span class="en">The device appears as an RCiEP</span></label>
+    <label><input type="radio" value="b"><span class="zh">只支援 68B Flit</span><span class="en">Only 68B flit mode</span></label>
+    <label><input type="radio" value="c"><span class="zh">可以接在 CXL Switch 後面並支援 Hot-Plug</span><span class="en">It can sit behind a CXL switch and supports hot-plug</span></label>
+    <label><input type="radio" value="d"><span class="zh">Link 對不認識 CXL 的軟體不可見</span><span class="en">The link is invisible to non-CXL-aware software</span></label>
+    <div class="explain"><span class="zh">RCD 模式不支援 Hot-Plug，也不在 VH 中（eRCD 接到 Switch DSP 時，韌體要把 DSP 改成 RCH 下游 Port 定址，讓它看起來不在 VH 中）。</span><span class="en">RCD mode has no hot-plug and is not part of a VH (when an eRCD sits below a switch DSP, firmware switches that DSP to RCH downstream-port addressing so the device appears outside the VH).</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">6. 在 CXL 3.2 的術語中，「eRCD」指的是？</span><span class="en">6. In CXL 3.2 terminology, what is an "eRCD"?</span></div>
+    <label><input type="radio" value="a"><span class="zh">目前恰好以 RCD 模式運作的任何裝置</span><span class="en">Any device currently operating in RCD mode</span></label>
+    <label><input type="radio" value="b"><span class="zh">只能以 RCD 模式運作的裝置（舊稱 CXL 1.1 only Device）</span><span class="en">A device that can operate only in RCD mode (formerly "CXL 1.1 only Device")</span></label>
+    <label><input type="radio" value="c"><span class="zh">支援 256B Flit 的增強版 RCD</span><span class="en">An enhanced RCD supporting 256B flits</span></label>
+    <div class="explain"><span class="zh">Table 1-1：eRCD = Exclusive Restricted CXL Device，只能以 RCD 模式運作。「RCD」則是正在以 RCD 模式運作的裝置的簡稱。</span><span class="en">Table 1-1: eRCD = Exclusive Restricted CXL Device, operable only in RCD mode. "RCD" is shorthand for a device currently operating in RCD mode.</span></div>
+  </div>
+</div>
+
+<h2 id="media"><span class="zh">11. 投影片與教學影片</span><span class="en">11. Slides &amp; video</span></h2>
 <div class="media" data-slug="02-enumeration-registers"></div>
+
 </main>
 <nav class="toc"></nav>
 </div>
+
 <script src="../assets/course.js"></script>
 <script src="../assets/glossary.js"></script>
 <script src="../assets/site.js"></script>
+<script>
+/* ---------- Capability walker ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const T = (zh, en) => Site.lang === 'zh' ? zh : en;
+  const hex = (v, n) => (v >>> 0).toString(16).toUpperCase().padStart(n || 8, '0');
+  const h8 = (v) => { const s = hex(v, 8); return s.slice(0, 4) + '_' + s.slice(4); };
+  const BAR = 0xD3200000;
+  const CAPN = { 0x0001: 'Advanced Error Reporting', 0x0003: 'Device Serial Number', 0x002E: 'Data Object Exchange (DOE)', 0x0023: 'Designated Vendor-Specific (DVSEC)' };
+  const DVN = { 0: 'PCIe DVSEC for CXL Devices', 2: 'Non-CXL Function Map DVSEC', 3: 'CXL Extensions DVSEC for Ports', 4: 'GPF DVSEC for CXL Ports', 5: 'GPF DVSEC for CXL Devices', 7: 'PCIe DVSEC for Flex Bus Port', 8: 'Register Locator DVSEC', 9: 'MLD DVSEC', 10: 'PCIe DVSEC for Test Capability' };
+  // chain: off, id, ver, next, [vendor, rev, len, dvsecId]
+  const chain = [
+    { off: 0x100, id: 0x0001, ver: 2, next: 0x148 },
+    { off: 0x148, id: 0x0003, ver: 1, next: 0x158 },
+    { off: 0x158, id: 0x002E, ver: 1, next: 0x180 },
+    { off: 0x180, id: 0x0023, ver: 1, next: 0x1C0, vid: 0x1E98, rev: 3, len: 0x03C, did: 0,
+      note: { zh: 'Capability（+0Ah）= C01Eh：IO_Capable=1、Mem_Capable=1、Mem_HwInit_Mode=1、HDM_Count=01b、Viral_Capable=1、PM Init Completion Reporting Capable=1；Cache_Capable=0 → Type 3。', en: 'Capability (+0Ah) = C01Eh: IO_Capable=1, Mem_Capable=1, Mem_HwInit_Mode=1, HDM_Count=01b, Viral_Capable=1, PM Init Completion Reporting Capable=1; Cache_Capable=0 → Type 3.' } },
+    { off: 0x1C0, id: 0x0023, ver: 1, next: 0x1D0, vid: 0x1234, rev: 0, len: 0x010, did: 1,
+      note: { zh: 'Vendor ID 1234h（範例中的另一家廠商）→ 不是 CXL 定義的結構，CXL 軟體直接跳過。', en: 'Vendor ID 1234h (another vendor in this example) → not a CXL-defined structure; CXL software skips it.' } },
+    { off: 0x1D0, id: 0x0023, ver: 1, next: 0x1F0, vid: 0x1E98, rev: 2, len: 0x020, did: 7,
+      note: { zh: 'Flex Bus Port DVSEC：Status 顯示 IO_Enabled、Mem_Enabled、CXL 68B Flit and VH Enabled 等協商結果。', en: 'Flex Bus Port DVSEC: Status reports the negotiation result such as IO_Enabled, Mem_Enabled, CXL 68B Flit and VH Enabled.' } },
+    { off: 0x1F0, id: 0x0023, ver: 1, next: 0x200, vid: 0x1E98, rev: 0, len: 0x010, did: 5,
+      note: { zh: 'GPF DVSEC for CXL Devices：GPF Phase 2 所需時間與功耗（第 09 章）。', en: 'GPF DVSEC for CXL Devices: GPF phase-2 duration and power (Chapter 09).' } },
+    { off: 0x200, id: 0x0023, ver: 1, next: 0x000, vid: 0x1E98, rev: 0, len: 0x024, did: 8,
+      note: { zh: 'Length = 0Ch + 3 × 8 = 24h → 3 個 Register Block 項目，從 +0Ch 開始。Next = 000h：鏈結束。', en: 'Length = 0Ch + 3 × 8 = 24h → three register-block entries starting at +0Ch. Next = 000h: end of list.' } }
+  ];
+  const blocks = [
+    { low: 0x00000100, high: 0, at: 0x20C },
+    { low: 0x00010300, high: 0, at: 0x214 },
+    { low: 0x00020400, high: 0, at: 0x21C }
+  ];
+  const BID = { 1: 'Component Registers', 3: 'CXL Device Registers', 4: 'CPMU Registers' };
+  let shown = 0, answers = {}, pick = null, guess = null;
+  const kind = (c) => c.id !== 0x23 ? 'none' : (c.vid === 0x1E98 ? 'cxl' : 'other');
+  const dw0 = (c) => ((c.next << 20) | (c.ver << 16) | c.id) >>> 0;
+  const dw1 = (c) => ((c.len << 20) | (c.rev << 16) | c.vid) >>> 0;
+
+  function card(c, i) {
+    const raw = `${hex(c.off, 3)}h: ${h8(dw0(c))}` + (c.id === 0x23 ? `\n${hex(c.off + 4, 3)}h: ${h8(dw1(c))}\n${hex(c.off + 8, 3)}h: ${h8(c.did)}` : '');
+    const a = answers[i];
+    let h = `<div class="box" style="margin:8px 0;${kind(c) === 'cxl' && a ? 'border-left-color:var(--l-tl)' : ''}">`;
+    h += `<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start"><pre style="margin:0;padding:8px 10px;font-size:.85rem">${raw}</pre><div style="flex:1;min-width:220px">`;
+    if (!a) {
+      h += `<div style="font-weight:600;margin-bottom:6px">${T('這個結構是？（提示：低 16 位元是 Capability ID；DVSEC 是 0023h，再看 +04h 的低 16 位元 Vendor ID）', 'What is this structure? (Hint: the low 16 bits are the capability ID; DVSEC is 0023h, then check the Vendor ID in the low 16 bits of +04h)')}</div>`;
+      h += ['none', 'other', 'cxl'].map(k => `<button class="btn cw-ans" data-i="${i}" data-k="${k}" style="margin:2px">${{ none: T('不是 DVSEC', 'Not a DVSEC'), other: T('別家廠商的 DVSEC', 'Another vendor\'s DVSEC'), cxl: T('CXL DVSEC（1E98h）', 'CXL DVSEC (1E98h)') }[k]}</button>`).join('');
+    } else {
+      const ok = a === kind(c);
+      h += `<div style="font-weight:600;color:${ok ? 'var(--ok)' : 'var(--warn)'}">${ok ? T('✓ 判斷正確', '✓ Correct') : T('✗ 再看一次', '✗ Not quite')}</div>`;
+      h += `<div><b>Cap ID</b> ${hex(c.id, 4)}h = ${CAPN[c.id]} · <b>Ver</b> ${c.ver} · <b>Next</b> ${hex(c.next, 3)}h</div>`;
+      if (c.id === 0x23) {
+        h += `<div><b>DVSEC Vendor ID</b> ${hex(c.vid, 4)}h · <b>Rev</b> ${c.rev} · <b>Length</b> ${hex(c.len, 3)}h · <b>DVSEC ID</b> ${hex(c.did, 4)}h${c.vid === 0x1E98 ? ' = <b>' + DVN[c.did] + '</b>' : ''}</div>`;
+      }
+      if (c.note) h += `<div style="color:var(--muted);font-size:.92rem">${c.note[Site.lang]}</div>`;
+    }
+    return h + '</div></div></div>';
+  }
+
+  function blockView(b) {
+    const id = (b.low >>> 8) & 0xFF, bir = b.low & 7, off = (b.low >>> 16) * 0x10000 + b.high * 0x100000000;
+    const addr = BAR + off;
+    const order = [off, addr, BAR + b.low].map(v => v >>> 0);
+    let h = `<div class="box note" style="margin:0"><div class="box-title">${T('第 2 步：算出 MMIO 位址', 'Step 2: compute the MMIO address')}</div>`;
+    h += `<div class="t-mono" style="font-family:var(--mono);font-size:.9rem">Offset Low = ${h8(b.low)} · Offset High = ${h8(b.high)}</div>`;
+    h += `<div>${T('欄位：BIR = bits 2:0，Block ID = bits 15:8，Offset = bits 31:16（A[31:16]）。BAR0 = ', 'Fields: BIR = bits 2:0, Block ID = bits 15:8, offset = bits 31:16 (A[31:16]). BAR0 = ')}<code>0x0000_0000_${h8(BAR)}</code></div>`;
+    if (guess === null) {
+      h += `<div style="margin-top:6px">${T('這個區塊的 MMIO 位址是？', 'What is this block\'s MMIO address?')} ` + order.map(v => `<button class="btn cw-g" data-v="${v}" style="margin:2px"><code>0x${h8(v)}</code></button>`).join('') + '</div></div>';
+      return h;
+    }
+    const ok = guess === addr;
+    h += `<div style="margin-top:6px;font-weight:600;color:${ok ? 'var(--ok)' : 'var(--warn)'}">${ok ? T('✓ 正確', '✓ Correct') : T('✗ 不對：要加上 BAR 基底，而且只有 bits 31:16 是位址 A[31:16]；bits 15:0 是 Block ID 與 BIR，不屬於 offset。', '✗ Not quite: add the BAR base, and only bits 31:16 are address bits A[31:16]; bits 15:0 hold the Block ID and BIR and are not part of the offset.')}</div>`;
+    h += `<pre style="margin:6px 0">BIR ${bir} → BAR at ${hex(0x10 + bir * 4, 2)}h = 0x${h8(BAR)}
+Block ID ${hex(id, 2)}h = ${BID[id]}
+offset = ${hex(b.low >>> 16, 4)}h « 16 = 0x${h8(off)}
+address = 0x${h8(BAR)} + 0x${h8(off)} = <b>0x${h8(addr)}</b></pre></div>`;
+    h += inside(id, addr);
+    return h;
+  }
+
+  function inside(id, base) {
+    const A = (o) => '0x' + h8(base + o);
+    if (id === 1) {
+      const arr = [
+        [0x04110001, T('CXL_Capability_Header (ID 1, v1)，cachemem v1，Array_Size = 4', 'CXL_Capability_Header (ID 1, v1), cachemem v1, Array_Size = 4')],
+        [0x04030002, 'RAS Capability (ID 2, v3), ptr 040h'],
+        [0x0A040004, 'Link Capability (ID 4, v4), ptr 0A0h'],
+        [0x10020007, 'IDE Capability (ID 7, v2), ptr 100h'],
+        [0x20030005, 'HDM Decoder Capability (ID 5, v3), ptr 200h']
+      ];
+      let h = `<div class="box" style="margin-top:8px"><div class="box-title">${T('第 3 步：區塊內部（Component Registers，§8.2.3）', 'Step 3: inside the block (component registers, §8.2.3)')}</div>`;
+      h += `<pre style="margin:4px 0">${A(0)}  +0000h CXL.io (reserved)
+${A(0x1000)}  +1000h CXL.cachemem Primary Range  ◀
+${A(0x2000)}  +2000h implementation specific
+${A(0xE000)}  +E000h ARB/MUX registers</pre>`;
+      h += `<div>${T('CXL.cachemem Primary Range 的 Capability 陣列（指標相對於 +1000h）：', 'Capability array in the CXL.cachemem Primary Range (pointers relative to +1000h):')}</div><pre style="margin:4px 0">`;
+      arr.forEach((r, k) => {
+        const p = k === 0 ? 0 : (r[0] >>> 20);
+        h += `+${hex(0x1000 + k * 4, 4)}h  ${h8(r[0])}  ${r[1]}${k ? '  → ' + A(0x1000 + p) : ''}\n`;
+      });
+      return h + `</pre><div style="color:var(--muted);font-size:.9rem">${T('HDM Decoder 會在第 05 章詳細解碼。Security Capability（ID 3）只允許出現在 RCH 下游 Port，因此裝置不會有。', 'HDM decoders are decoded in Chapter 05. The Security capability (ID 3) is permitted only in an RCH downstream port, so a device does not have it.')}</div></div>`;
+    }
+    if (id === 3) {
+      return `<div class="box" style="margin-top:8px"><div class="box-title">${T('第 3 步：區塊內部（CXL Device Registers，§8.2.9）', 'Step 3: inside the block (CXL device registers, §8.2.9)')}</div>
+<pre style="margin:4px 0">${A(0)}  +00h Device Capabilities Array: Type = 1h (Memory Device), Count = 3
+${A(0x10)}  +10h Cap header: ID 0001h Device Status        → +0080h
+${A(0x20)}  +20h Cap header: ID 0002h Primary Mailbox      → +0100h
+${A(0x30)}  +30h Cap header: ID 4000h Memory Device Status → +00C0h</pre>
+<div style="color:var(--muted);font-size:.9rem">${T('每個 header 16 bytes，Offset 相對於 Device Register 區塊開頭（範例 offset）。Mailbox 的命令流程見第 08 章。', 'Each header is 16 bytes; offsets are relative to the start of the device register block (example offsets). The mailbox command flow is in Chapter 08.')}</div></div>`;
+    }
+    return `<div class="box" style="margin-top:8px"><div class="box-title">${T('第 3 步：區塊內部（CPMU，§8.2.7）', 'Step 3: inside the block (CPMU, §8.2.7)')}</div><div>${T('CXL Performance Monitoring Unit：事件計數器。Block ID 04h 可以出現多次（每個 CPMU 一個）。本課不展開。', 'CXL Performance Monitoring Unit: event counters. Block ID 04h may appear more than once (one per CPMU). Not covered further here.')}</div></div>`;
+  }
+
+  function render() {
+    $('cw-bar').textContent = T('Function 0 · Header 10h/14h: BAR0 = 64-bit prefetchable → 0x0000_0000_D320_0000\n擴充 Capability 從 100h 開始；DWORD 格式：bits 15:0 ID, 19:16 Ver, 31:20 Next', 'Function 0 · header 10h/14h: BAR0 = 64-bit prefetchable → 0x0000_0000_D320_0000\nExtended capabilities start at 100h; DWORD format: bits 15:0 ID, 19:16 Ver, 31:20 Next');
+    const done = shown >= chain.length;
+    $('cw-next').textContent = done ? T('鏈已結束', 'End of list') : T(`讀取下一個 Capability（${hex(chain[shown].off, 3)}h）▶`, `Read next capability (${hex(chain[shown].off, 3)}h) ▶`);
+    $('cw-next').disabled = done;
+    $('cw-chain').innerHTML = chain.slice(0, shown).map(card).join('');
+    const right = Object.keys(answers).filter(i => answers[i] === kind(chain[i])).length;
+    $('cw-score').textContent = T(`判斷正確 ${right} / ${Object.keys(answers).length}`, `Correct ${right} / ${Object.keys(answers).length}`);
+    $('cw-hint').textContent = `${shown} / ${chain.length}`;
+    const locOpen = shown >= chain.length && answers[chain.length - 1];
+    if (locOpen) {
+      let h = `<div class="box tldr" style="margin:0"><div class="box-title">${T('第 1 步：Register Locator 的項目（選一個）', 'Step 1: Register Locator entries (pick one)')}</div><div class="table-wrap"><table><tr><th>${T('位置', 'At')}</th><th>Offset Low</th><th>Offset High</th><th></th></tr>`;
+      blocks.forEach((b, k) => { h += `<tr><td><code>${hex(b.at, 3)}h</code></td><td><code>${h8(b.low)}</code></td><td><code>${h8(b.high)}</code></td><td><button class="btn${pick === k ? ' on' : ''} cw-pick" data-k="${k}">${T('開啟', 'Open')} #${k + 1}</button></td></tr>`; });
+      $('cw-loc').innerHTML = h + '</table></div></div>';
+    } else {
+      $('cw-loc').innerHTML = shown >= chain.length ? `<div style="color:var(--muted)">${T('先判斷最後一個結構，就能打開 Register Locator。', 'Classify the last structure to open the Register Locator.')}</div>` : '';
+    }
+    $('cw-block').innerHTML = locOpen && pick !== null ? blockView(blocks[pick]) : '';
+  }
+  document.getElementById('cw').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.classList.contains('cw-ans')) { answers[b.dataset.i] = b.dataset.k; render(); }
+    else if (b.classList.contains('cw-pick')) { pick = +b.dataset.k; guess = null; render(); }
+    else if (b.classList.contains('cw-g')) { guess = +b.dataset.v; render(); }
+  });
+  $('cw-next').onclick = () => { if (shown < chain.length) shown++; render(); };
+  $('cw-all').onclick = () => { shown = chain.length; chain.forEach((c, i) => { if (!answers[i]) answers[i] = kind(c); }); render(); };
+  $('cw-reset').onclick = () => { shown = 0; answers = {}; pick = null; guess = null; render(); };
+  Site.onLang(render);
+})();
+
+/* ---------- RCD vs VH ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const T = (zh, en) => Site.lang === 'zh' ? zh : en;
+  let mode = 'rcd', sel = null, qa = null;
+  const box = (k, x, y, w, h, cls, l1, l2, l3) => `<g class="rv-k" data-k="${k}" style="cursor:pointer"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" class="${cls}" stroke-width="${sel === k ? 4 : 2}"/>` +
+    `<text x="${x + w / 2}" y="${y + (l2 ? h / 2 - (l3 ? 10 : 2) : h / 2 + 5)}" text-anchor="middle" class="txt" font-size="13" font-weight="700">${l1}</text>` +
+    (l2 ? `<text x="${x + w / 2}" y="${y + h / 2 + (l3 ? 8 : 15)}" text-anchor="middle" class="txt-muted" font-size="11">${l2}</text>` : '') +
+    (l3 ? `<text x="${x + w / 2}" y="${y + h / 2 + 24}" text-anchor="middle" class="txt-muted" font-size="11">${l3}</text>` : '') + '</g>';
+  const INFO = {
+    rcd: {
+      hb: { zh: '每一對 RCH-RCD 對 OS 呈現為一個 ACPI Host Bridge（_BBN = RCD 所在的 bus）。CXL-aware OS 用 ACPI CEDT（開機時已存在的 Host Bridge）或 _CBR（熱新增的 Host Bridge）找到上下游 Port 暫存器。§9.11.4。', en: 'Each RCH-RCD pair is presented to the OS as one ACPI host bridge (_BBN = the RCD\'s bus). A CXL-aware OS finds the downstream/upstream port registers through the ACPI CEDT (bridges present at boot) or _CBR (hot-added bridges). §9.11.4.' },
+      dp: { zh: 'RCH Downstream Port RCRB：4 KB MMIO，前 64 bytes 依 Type 1 Header 格式（第一個 DWORD 是 NULL Extended Capability），10h/14h 是 64-bit MEMBAR0。不在 Configuration Space，一般 PCI 掃描看不到。§8.2.1.1。', en: 'RCH Downstream Port RCRB: 4 KB of MMIO whose first 64 bytes follow a Type 1 header (first DWORD = NULL extended capability), with a 64-bit MEMBAR0 at 10h/14h. Not in config space, so a normal PCI scan cannot see it. §8.2.1.1.' },
+      dpc: { zh: 'RCH 下游 Port 的 Component Registers：由 RCRB 的 MEMBAR0 指出；放 CXL 協定、Link、實體層與 ARB/MUX 設定。§8.2.2。', en: 'RCH downstream port component registers, located by the RCRB\'s MEMBAR0; they configure the CXL protocol, link, physical layer and ARB/MUX. §8.2.2.' },
+      link: { zh: 'RCD 模式的 Link：只支援 68B Flit、只支援 HBR，不支援 Hot-Plug，對不認識 CXL 的軟體不可見。§9.11.1。', en: 'The link in RCD mode: 68B flits only, HBR only, no hot-plug, invisible to non-CXL-aware software. §9.11.1.' },
+      up: { zh: 'RCD Upstream Port RCRB：緊接在下游 Port RCRB 之後（合計 8 KB）。上游 Port 以 Link 初始化後收到的第一個 MRd 的位址 bits [63:12] 當作自己的 RCRB 基底；前 64 bytes 依 Type 0 Header 格式。§8.2.1.2。', en: 'RCD Upstream Port RCRB, right after the downstream port RCRB (8 KB together). The upstream port takes address bits [63:12] of the first MRd received after link initialization as its RCRB base; the first 64 bytes follow a Type 0 header. §8.2.1.2.' },
+      upc: { zh: 'RCD 上游 Port 的 Component Registers：由上游 RCRB 的 MEMBAR0 指出，位於下游 Port 的 memory base/limit 範圍內。', en: 'RCD upstream port component registers, located by the upstream RCRB\'s MEMBAR0 and placed inside the downstream port\'s memory base/limit window.' },
+      ep: { zh: 'RCD 的 Function 以 RCiEP 出現在一條新的 Root Bus 上；Device 0 Function 0 有 PCIe DVSEC for CXL Devices（ID 0），可為 Revision 0 以上。韌體依 §9.11.6 讀 Mem_HwInit_Mode、HDM_Count、DVSEC Range 1/2 設定 HDM。', en: 'The RCD\'s functions appear as RCiEPs on a new root bus; Device 0 Function 0 carries the PCIe DVSEC for CXL Devices (ID 0), revision 0 or higher. Firmware follows §9.11.6: read Mem_HwInit_Mode and HDM_Count, then program DVSEC Range 1/2.' }
+    },
+    vh: {
+      hb: { zh: 'CXL Host Bridge（ACPI HID "ACPI0016"）：它的 Base Bus 上有一或多個 CXL Root Port。Host Bridge 自己的 CHBCR（含 HDM Decoder，負責跨 Root Port interleave）由 CEDT 的 CHBS 或 _CBR 指出。§9.12、§9.12.6。', en: 'CXL host bridge (ACPI HID "ACPI0016"): its base bus holds one or more CXL root ports. The bridge\'s own CHBCR (with HDM decoders for interleaving across root ports) is located via the CEDT CHBS or _CBR. §9.12, §9.12.6.' },
+      rp: { zh: 'CXL Root Port：Configuration Space 中的 Type 1 Header、Device/Port Type = Root Port。帶 DVSEC ID 3（Port 擴充）、ID 7（Flex Bus Port，Status 顯示是否為 VH）、ID 8（Register Locator → 一個 BAR 指向它的 Component Registers）。§9.12.1、§9.12.6。', en: 'CXL root port: Type 1 header in config space, Device/Port Type = Root Port. It carries DVSEC ID 3 (port extensions), ID 7 (Flex Bus Port; Status tells whether VH was negotiated) and ID 8 (Register Locator → one BAR mapping its component registers). §9.12.1, §9.12.6.' },
+      link: { zh: 'VH 中的 Link：68B Flit（Status 的 "CXL 68B Flit and VH Enabled" = 1）或 CXL 3.0 起的 256B Flit；支援 Hot-Plug。', en: 'A link in a VH: 68B flits ("CXL 68B Flit and VH Enabled" = 1 in Status) or, from CXL 3.0, 256B flits; hot-plug supported.' },
+      sw: { zh: 'CXL Switch：對軟體而言是一個 USP 加上一或多個 DSP，全部是 Type 1 Header。USP 帶 DVSEC 3 與 7，其 Component Registers（含 HDM Decoder）由 DVSEC 8 找到；每個 DSP 也有 DVSEC 3/7/8。§9.12.2、§9.12.6。', en: 'CXL switch: to software, one USP plus one or more DSPs, all with Type 1 headers. The USP carries DVSECs 3 and 7, and its component registers (with HDM decoders) are found via DVSEC 8; each DSP also has DVSECs 3/7/8. §9.12.2, §9.12.6.' },
+      ep: { zh: 'Type 3 SLD：標準 PCIe Endpoint（Type 0 Header）。Function 0 帶 DVSEC ID 0（Revision 1 以上）、5（GPF）、7、8；Register Locator 指出 Component Registers（含 HDM Decoder）與 Device Registers（Mailbox）。可放在任一 BAR 的 64 KB 對齊 offset。§9.12.2、§9.12.6。', en: 'Type 3 SLD: a standard PCIe endpoint (Type 0 header). Function 0 carries DVSEC IDs 0 (revision 1+), 5 (GPF), 7 and 8; the Register Locator points to the component registers (with HDM decoders) and the device registers (mailbox), at a 64 KB-aligned offset in any BAR. §9.12.2, §9.12.6.' }
+    }
+  };
+  function svg() {
+    let s = `<defs><marker id="rv-a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="c-acc"/></marker></defs>`;
+    if (mode === 'rcd') {
+      s += `<rect x="20" y="10" width="720" height="150" rx="12" class="acc" stroke-width="1.5" fill-opacity=".35"/>`;
+      s += box('hb', 40, 22, 200, 56, 'acc', 'RCH (host)', T('一個 ACPI Host Bridge', 'one ACPI host bridge'), 'CEDT / _CBR');
+      s += box('dp', 270, 22, 210, 56, 'fill-soft stroke-line', 'DP RCRB · 4 KB', T('MMIO，不在 Config Space', 'MMIO, not config space'));
+      s += box('dpc', 510, 22, 210, 56, 'fill-soft stroke-line', 'DP Component Regs', 'via MEMBAR0 (RCRB+10h)');
+      s += `<path d="M480 50 H508" class="s-acc" stroke-width="2" marker-end="url(#rv-a)"/>`;
+      s += `<text x="380" y="118" text-anchor="middle" class="txt-muted" font-size="12">${T('RCRB 合計 8 KB：DP RCRB + UP RCRB（連續）', 'RCRBs total 8 KB: DP RCRB + UP RCRB (contiguous)')}</text>`;
+      s += box('link', 280, 168, 200, 34, 'phy', T('CXL Link · 只有 68B Flit', 'CXL link · 68B flit only'));
+      s += `<line x1="380" y1="160" x2="380" y2="168" class="s-phy" stroke-width="4"/><line x1="380" y1="202" x2="380" y2="212" class="s-phy" stroke-width="4"/>`;
+      s += `<rect x="20" y="212" width="720" height="140" rx="12" class="fill-panel stroke-line" stroke-width="1.5"/>`;
+      s += `<text x="40" y="234" class="txt" font-size="13" font-weight="700">RCD (Type 3)</text>`;
+      s += box('up', 40, 244, 200, 56, 'fill-soft stroke-line', 'UP RCRB · 4 KB', T('基底 = 第一個 MRd 的 [63:12]', 'base = first MRd [63:12]'));
+      s += box('upc', 270, 244, 210, 56, 'fill-soft stroke-line', 'UP Component Regs', 'via MEMBAR0 (RCRB+10h)');
+      s += `<path d="M240 272 H268" class="s-acc" stroke-width="2" marker-end="url(#rv-a)"/>`;
+      s += box('ep', 510, 244, 210, 96, 'tl', 'RCiEP · D0:F0', T('新的 Root Bus', 'new root bus'), 'DVSEC ID 0 · Range 1/2');
+      s += `<text x="260" y="335" text-anchor="middle" class="txt-muted" font-size="11.5">${T('不支援 Switch · 不支援 Hot-Plug', 'no switches · no hot-plug')}</text>`;
+    } else {
+      s += `<rect x="20" y="10" width="720" height="96" rx="12" class="acc" stroke-width="1.5" fill-opacity=".35"/>`;
+      s += box('hb', 40, 22, 270, 72, 'acc', 'CXL Host Bridge (ACPI0016)', 'CHBCR: HDM decoders', T('由 CEDT CHBS / _CBR 找到', 'found via CEDT CHBS / _CBR'));
+      s += box('rp', 340, 22, 380, 72, 'fill-soft stroke-line', 'CXL Root Port · Type 1 header', 'DVSEC 3 · 7 · 8', T('BAR → Component Regs', 'BAR → component regs'));
+      s += `<line x1="530" y1="94" x2="530" y2="120" class="s-phy" stroke-width="4"/>`;
+      s += box('link', 430, 112, 200, 30, 'phy', T('68B（VH）/ 256B Flit', '68B (VH) / 256B flit'));
+      s += `<line x1="530" y1="142" x2="530" y2="160" class="s-phy" stroke-width="4"/>`;
+      s += box('sw', 330, 160, 400, 70, 'sw', 'CXL Switch: USP + DSPs', T('全部 Type 1 · DVSEC 3 · 7 · 8', 'all Type 1 · DVSEC 3 · 7 · 8'), T('（可選，可多層）', '(optional, may cascade)'));
+      s += `<line x1="530" y1="230" x2="530" y2="250" class="s-phy" stroke-width="4"/>`;
+      s += box('ep', 330, 250, 400, 96, 'tl', 'Type 3 SLD · PCIe Endpoint (Type 0)', 'DVSEC 0 · 5 · 7 · 8', T('Register Locator → Component + Device Regs', 'Register Locator → component + device regs'));
+      s += `<text x="160" y="200" text-anchor="middle" class="txt-muted" font-size="12">${T('看起來就是一棵', 'looks like an ordinary')}</text>`;
+      s += `<text x="160" y="218" text-anchor="middle" class="txt-muted" font-size="12">${T('普通的 PCIe 階層', 'PCIe hierarchy')}</text>`;
+      s += `<text x="160" y="250" text-anchor="middle" class="txt-muted" font-size="12">${T('支援 Hot-Plug', 'hot-plug supported')}</text>`;
+    }
+    return s;
+  }
+  function render() {
+    document.querySelectorAll('#rv-seg button').forEach(b => b.classList.toggle('active', b.dataset.m === mode));
+    $('rv-svg').innerHTML = svg();
+    const inf = sel && INFO[mode][sel];
+    $('rv-info').innerHTML = inf ? inf[Site.lang] : T('← 點選任一方塊。切換上方按鈕比較兩種模型。', '← Click any box. Use the buttons above to compare the two models.');
+    $('rv-hint').textContent = mode === 'rcd' ? 'RCD mode · §9.11' : 'CXL VH · §9.12';
+    const opts = [['a', T('在 Configuration Space 的 Type 1 Header', 'In a Type 1 header in configuration space')], ['b', T('在 MMIO 的 RCRB', 'In an RCRB in MMIO')], ['c', T('沒有任何暫存器', 'It has no registers')]];
+    let q = `<div class="box-title">🤔 ${T('先預測：RCD 模式下，RCH 下游 Port 的暫存器放在哪裡？', 'Predict: in RCD mode, where do the RCH downstream port\'s registers live?')}</div>`;
+    q += opts.map(o => `<button class="btn rv-qa" data-a="${o[0]}" style="margin:2px">${o[1]}</button>`).join('');
+    if (qa) q += `<p style="margin:.5em 0 0">${qa === 'b' ? T('✓ 對：§8.1 說 RCH 下游 Port 不在 Configuration Space 映射任何暫存器；它用 4 KB 的 RCRB（§8.2.1.1）。切到「RCD」點 DP RCRB 看看。', '✓ Right: §8.1 says the RCH downstream port maps no registers into configuration space; it uses a 4 KB RCRB (§8.2.1.1). Select "RCD" and click the DP RCRB.') : T('✗ 再想想：RCD 模式的 Link 對一般 PCI 掃描不可見。答案是 MMIO 中的 RCRB（§8.2.1.1）。', '✗ Think again: in RCD mode the link is invisible to a normal PCI scan. The answer is an RCRB in MMIO (§8.2.1.1).')}</p>`;
+    $('rv-q').innerHTML = q;
+  }
+  document.getElementById('rv').addEventListener('click', (e) => {
+    const m = e.target.closest('#rv-seg button'); if (m) { mode = m.dataset.m; sel = null; render(); return; }
+    const g = e.target.closest('.rv-k'); if (g) { sel = g.dataset.k; render(); return; }
+    const a = e.target.closest('.rv-qa'); if (a) { qa = a.dataset.a; render(); }
+  });
+  Site.onLang(render);
+})();
+</script>
 </body>
 </html>

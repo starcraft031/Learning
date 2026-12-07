@@ -60,28 +60,28 @@
       <ul class="zh">
         <li><b>Lane</b> = 一對發送線 + 一對接收線，兩方向同時傳</li>
         <li><b>Link</b> = x1、x2、x4、x8、x16 條 Lane</li>
-        <li>Lane 越多 → 頻寬越大，但<b>延遲不會變小</b></li>
+        <li>Lane 越多 → 頻寬越大，<b>延遲不會等比例縮短</b></li>
         <li><b>GT/s ≠ Gb/s</b>：要扣掉編碼負擔</li>
-        <li>寬度與速度由硬體自動協商，OS 不參與</li>
+        <li>寬度與速度由硬體在初始化時自動協商</li>
       </ul>
       <ul class="en">
         <li><b>Lane</b> = one TX pair + one RX pair; both directions at once</li>
         <li><b>Link</b> = x1, x2, x4, x8 or x16 lanes</li>
-        <li>More lanes → more bandwidth, <b>not lower latency</b></li>
+        <li>More lanes → more bandwidth, <b>not proportionally lower latency</b></li>
         <li><b>GT/s ≠ Gb/s</b>: subtract encoding overhead</li>
         <li>Width and speed are negotiated by hardware, not the OS</li>
       </ul>
     </div>
     <div class="card phy"><h3><span class="zh">例</span><span class="en">Example</span></h3>
       <p class="small">x8 · 2.5 GT/s · 8b/10b</p>
-      <p class="small">8 × 2.5 = 20 GT/s</p>
+      <p class="small">8 × 2.5 = 20 Gb/s raw</p>
       <p class="small">× 8/10 = <b>16 Gb/s</b></p>
       <p class="small muted"><span class="zh">每個方向</span><span class="en">per direction</span></p>
     </div>
   </div>
   <aside class="notes">
     <p class="zh">一條 Lane 由一對發送差動線和一對接收差動線組成，所以兩個方向可以同時傳輸。多條 Lane 組成一條 Link，寫成 x1 到 x16。Lane 越多頻寬越大，但單一封包的延遲並不會因此變短。另外要注意，速率單位 GT/s 不等於有效資料速率，例如 x8、2.5 GT/s 的 Link，原始是 20 GT/s，扣掉 8b/10b 編碼後，每個方向只有 16 Gb/s。Link 的寬度與速度由兩端硬體自動協商，作業系統完全不參與。</p>
-    <p class="en">A lane is one transmit differential pair plus one receive pair, so both directions run at once. Lanes are grouped into a link, written x1 through x16. More lanes means more bandwidth, but a single packet's latency doesn't shrink. Also, GT/s is not the usable data rate. An x8 link at 2.5 GT/s carries 20 GT/s raw, but after 8b/10b encoding that's 16 gigabits per second each way. Link width and speed are negotiated by the hardware at both ends; the OS isn't involved.</p>
+    <p class="en">A lane is one transmit differential pair plus one receive pair, so both directions run at once. Lanes are grouped into a link, written x1 through x16. More lanes means more bandwidth, but a single packet's latency doesn't shrink. Also, GT/s is not the usable data rate. An x8 link at 2.5 GT/s carries 20 GT/s raw, but after 8b/10b encoding that's 16 gigabits per second each way. Link width and speed are negotiated by the hardware at both ends during initialization, without the OS.</p>
   </aside>
 </section>
 
@@ -91,19 +91,19 @@
     <div class="card tl"><h3>Transaction</h3>
       <p class="small zh">把讀寫轉成 TLP<br>Request ↔ Completion 配對<br>Credit 流控、排序</p>
       <p class="small en">Reads/writes → TLPs<br>Match requests ↔ completions<br>Credits, ordering</p>
-      <p class="small mono">+ Header, Data, ECRC</p></div>
+      <p class="small mono">+ Header, (Data), (ECRC)</p></div>
     <div class="card dll"><h3>Data Link</h3>
       <p class="small zh">確保 TLP 安全通過<b>這一條</b> Link<br>ACK / NAK、重送</p>
       <p class="small en">Get each TLP across <b>this</b> link intact<br>ACK / NAK, replay</p>
-      <p class="small mono">+ Seq #, LCRC</p></div>
+      <p class="small mono">+ Seq #, LCRC (Non-Flit)</p></div>
     <div class="card phy"><h3>Physical</h3>
       <p class="small zh">編碼、擾碼、分 Lane<br>Link Training、省電狀態</p>
       <p class="small en">Encoding, scrambling, striping<br>Link training, power states</p>
       <p class="small mono">+ Framing, Ordered Sets</p></div>
   </div>
   <aside class="notes">
-    <p class="zh">PCIe 把工作分成三層。最上面的 Transaction Layer 把軟體的讀寫轉成 TLP，負責請求與回應的配對、流量控制和排序。中間的 Data Link Layer 只關心一件事：讓 TLP 安全地通過這一條 Link，它加上序號和 LCRC，用 ACK 和 NAK 決定是否重送。最下面的 Physical Layer 負責編碼、擾碼、把資料分散到各條 Lane，以及 Link Training。整個網站都用藍、綠、橘三種顏色代表這三層。</p>
-    <p class="en">PCIe divides the work into three layers. The Transaction Layer on top turns software reads and writes into TLPs, matches requests with completions, and handles flow control and ordering. The Data Link Layer in the middle cares about one thing: getting each TLP across this one link intact. It adds a sequence number and an LCRC, and uses ACK and NAK to decide when to replay. The Physical Layer at the bottom handles encoding, scrambling, striping across lanes, and link training. Throughout this course, blue, green and orange stand for these three layers.</p>
+    <p class="zh">PCIe 把工作分成三層。最上面的 Transaction Layer 把軟體的讀寫轉成 TLP，負責請求與回應的配對、流量控制和排序。中間的 Data Link Layer 只關心一件事：讓 TLP 安全地通過這一條 Link，在 Non-Flit Mode 下它加上序號和 LCRC，用 ACK 和 NAK 決定是否重送。最下面的 Physical Layer 負責編碼、擾碼、把資料分散到各條 Lane，以及 Link Training。整個網站都用藍、綠、橘三種顏色代表這三層。</p>
+    <p class="en">PCIe divides the work into three layers. The Transaction Layer on top turns software reads and writes into TLPs, matches requests with completions, and handles flow control and ordering. The Data Link Layer in the middle cares about one thing: getting each TLP across this one link intact. In Non-Flit Mode it adds a sequence number and an LCRC, and uses ACK and NAK to decide when to replay. The Physical Layer at the bottom handles encoding, scrambling, striping across lanes, and link training. Throughout this course, blue, green and orange stand for these three layers.</p>
   </aside>
 </section>
 
@@ -124,8 +124,8 @@
   </svg>
   </div>
   <aside class="notes">
-    <p class="zh">線路上有三種封包，最重要的差別是它們走多遠。TLP 是端到端的，從發出請求的一方一路穿過 Switch，到達處理請求的一方。DLLP 只存在於一條 Link 的兩端，例如 ACK 和流量控制更新，Switch 絕對不會轉送 DLLP。Ordered Set 則屬於 Physical Layer，在每條 Lane 上傳送，用來做訓練與時脈補償。</p>
-    <p class="en">There are three kinds of packets on the wire, and the key difference is how far they travel. A TLP is end to end: it goes from the requester through any switches to the completer. A DLLP lives only between the two ends of one link, for example ACKs and flow-control updates, and a switch never forwards one. Ordered sets belong to the physical layer, sent on every lane for training and clock compensation.</p>
+    <p class="zh">線路上有三種封包，最重要的差別是它們走多遠。TLP 是端到端的，從發出請求的一方一路穿過 Switch，到達處理請求的一方。DLLP 只存在於一條 Link 的兩端，例如 ACK 和流量控制更新，Switch 絕對不會轉送 DLLP。Ordered Set 則屬於 Physical Layer，在 Lane 上傳送，用來做訓練與時脈補償。</p>
+    <p class="en">There are three kinds of packets on the wire, and the key difference is how far they travel. A TLP is end to end: it goes from the requester through any switches to the completer. A DLLP lives only between the two ends of one link, for example ACKs and flow-control updates, and a switch never forwards one. Ordered sets belong to the physical layer, sent on the lanes for training and clock compensation.</p>
   </aside>
 </section>
 
@@ -146,8 +146,8 @@
     <li>Endpoint: address hits BAR0; the register is read</li>
   </ul>
   <aside class="notes">
-    <p class="zh">現在把這些概念串起來，追蹤一次 MMIO 讀取。CPU 讀取位址 F7C0_0010，Root Complex 的 Transaction Layer 建立一個 Memory Read 請求，標上 Tag 5。在 Link A 上，Data Link Layer 加上序號與 LCRC，並保留副本以便重送；Switch 收到後檢查無誤，回送 ACK。接著 Switch 依照位址判斷要往哪個 Downstream Port 轉送。在 Link B 上，同一個 TLP 會拿到新的序號和新的 LCRC，因為 Data Link Layer 是逐條 Link 運作的。最後 Endpoint 發現位址落在 BAR0，讀出暫存器。</p>
-    <p class="en">Now let's tie it together and trace one MMIO read. The CPU reads address F7C0_0010. The Root Complex's Transaction Layer builds a memory read request with tag 5. On link A, the Data Link Layer adds a sequence number and an LCRC and keeps a copy for replay; the switch checks it and sends back an ACK. The switch then routes by address to the right downstream port. On link B, the same TLP gets a new sequence number and a new LCRC, because the Data Link Layer works per link. Finally, the endpoint sees the address hits BAR0 and reads the register.</p>
+    <p class="zh">現在把這些概念串起來，追蹤一次 MMIO 讀取。CPU 讀取位址 F7C0_0010，Root Complex 的 Transaction Layer 建立一個 Memory Read 請求，標上 Tag 5。這個例子使用 Non-Flit Mode。在 Link A 上，Data Link Layer 加上序號與 LCRC，並保留副本以便重送；Switch 收到後檢查無誤，回送 ACK。接著 Switch 依照位址判斷要往哪個 Downstream Port 轉送。在 Link B 上，同一個 TLP 會拿到新的序號和新的 LCRC，因為 Data Link Layer 是逐條 Link 運作的。最後 Endpoint 發現位址落在 BAR0，讀出暫存器。</p>
+    <p class="en">Now let's tie it together and trace one MMIO read. The CPU reads address F7C0_0010. The Root Complex's Transaction Layer builds a memory read request with tag 5. This example uses Non-Flit Mode. On link A, the Data Link Layer adds a sequence number and an LCRC and keeps a copy for replay; the switch checks it and sends back an ACK. The switch then routes by address to the right downstream port. On link B, the same TLP gets a new sequence number and a new LCRC, because the Data Link Layer works per link. Finally, the endpoint sees the address hits BAR0 and reads the register.</p>
   </aside>
 </section>
 
@@ -196,15 +196,15 @@
   <h2><span class="zh">回到規格：該讀哪裡</span><span class="en">Back to the spec: what to read</span></h2>
   <table>
     <tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">重點</span><span class="en">Focus</span></th></tr>
-    <tr><td>Documentation Conventions</td><td><span class="zh">must / should / may 與位元表示法</span><span class="en">must / should / may, bit notation</span></td></tr>
+    <tr><td>Documentation Conventions</td><td><span class="zh">大小寫與數字表示法（FFFh、1001b）</span><span class="en">capitalization, number notation (FFFh, 1001b)</span></td></tr>
     <tr><td>§1.2 + Table 1-1</td><td><span class="zh">Link 屬性、各速率編碼</span><span class="en">Link attributes, encoding per rate</span></td></tr>
     <tr><td>§1.3 + Figure 1-2</td><td><span class="zh">RC、Endpoint、Switch</span><span class="en">RC, Endpoint, Switch</span></td></tr>
     <tr><td>§1.5</td><td><span class="zh">分層總覽：整本規格的地圖</span><span class="en">Layering overview: a map of the spec</span></td></tr>
   </table>
   <p class="small muted" style="margin-top:30px"><span class="zh">下一章：拓樸、BDF 與列舉 →</span><span class="en">Next: Topology, BDF &amp; enumeration →</span></p>
   <aside class="notes">
-    <p class="zh">現在你可以帶著地圖回到規格了。建議先讀 Documentation Conventions，了解 must、should、may 的意思；接著讀第一點二節和 Table 1-1，第一點三節的拓樸圖，以及第一點五節的分層總覽，它就是整本規格的地圖。下一章，我們會看軟體如何發現這棵 PCIe 樹，也就是 BDF 與列舉。</p>
-    <p class="en">Now you can return to the spec with a map. Start with Documentation Conventions to learn what must, should and may mean. Then read section 1.2 with Table 1-1, the topology figure in section 1.3, and the layering overview in section 1.5, which is effectively a map of the whole spec. In the next chapter, we'll see how software discovers the PCIe tree: BDFs and enumeration.</p>
+    <p class="zh">現在你可以帶著地圖回到規格了。建議先讀 Documentation Conventions，了解大小寫與數字的表示方式；接著讀第一點二節和 Table 1-1，第一點三節的拓樸圖，以及第一點五節的分層總覽，它就是整本規格的地圖。下一章，我們會看軟體如何發現這棵 PCIe 樹，也就是 BDF 與列舉。</p>
+    <p class="en">Now you can return to the spec with a map. Start with Documentation Conventions to learn how capitalization and numbers are written. Then read section 1.2 with Table 1-1, the topology figure in section 1.3, and the layering overview in section 1.5, which is effectively a map of the whole spec. In the next chapter, we'll see how software discovers the PCIe tree: BDFs and enumeration.</p>
   </aside>
 </section>
 

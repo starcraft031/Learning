@@ -3,114 +3,982 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TLP：交易層封包</title>
+<title>02 TLP：交易層封包</title>
 <link rel="stylesheet" href="../assets/site.css">
 </head>
 <body data-root="../" data-page="chapter" data-ch="02">
-
 <div class="layout">
 <aside class="sidebar"></aside>
 <main class="content">
+
 <header class="ch-head">
-  <div class="kicker">PCIe · CHAPTER 02</div>
+  <span class="kicker">CHAPTER 02</span>
   <h1><span class="zh">TLP：交易層封包</span><span class="en">TLP: Transaction Layer Packets</span></h1>
-  <div class="ch-meta"><span class="pill">Base 6.4</span><span class="pill spec">Ch 2.1–2.3</span></div>
+  <div class="ch-meta">
+    <span class="pill spec">PCIe Base 6.4 · §2.1–2.3</span>
+    <span class="pill">⏱ 50 min</span>
+    <span class="pill"><span class="zh">先備：第 00、01 章（BDF、BAR）；十六進位</span><span class="en">Prereq: Chapters 00–01 (BDF, BARs); hex</span></span>
+  </div>
 </header>
+
 <div class="box goals">
-  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
-  <ul>
-    <li><span class="zh">解釋「先辨識交易類別」與「用 Tag 配對讀取」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
-    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
-    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  <div class="box-title">🎯 <span class="zh">學完本章，你能夠…</span><span class="en">After this chapter you can…</span></div>
+  <ul class="zh">
+    <li>由 Header 第一個 byte 的 Fmt／Type 判斷 <span class="g">TLP</span> 種類，並說出它是 <span class="g">Posted</span>、<span class="g">Non-Posted</span> 還是 Completion。</li>
+    <li>手動解碼 Non-Flit Mode 的 3DW／4DW Header：TC、Attr、Length、Requester ID、<span class="g">Tag</span>、Byte Enables、Address。</li>
+    <li>說明三種路由方式（位址、ID、隱含），以及每一種 TLP 走哪一種。</li>
+    <li>依 RCB 與 <span class="g">MPS</span> 把一個 Memory Read 的回應切成多個 <span class="g">CplD</span>，算出每個的 Byte Count 與 Lower Address。</li>
+    <li>在 §2.2.1.1 找到 Table 2-3、在 §2.3.1.1 找到 RCB 規則，並說出 Flit Mode Header 改了哪些地方。</li>
+  </ul>
+  <ul class="en">
+    <li>Identify a <span class="g">TLP</span> from the Fmt/Type bits in its first header byte, and say whether it is <span class="g">Posted</span>, <span class="g">Non-Posted</span> or a completion.</li>
+    <li>Decode a Non-Flit Mode 3DW/4DW header by hand: TC, Attr, Length, Requester ID, <span class="g">Tag</span>, byte enables, address.</li>
+    <li>Explain the three routing methods (address, ID, implicit) and which TLPs use which.</li>
+    <li>Split the response to a memory read into <span class="g">CplD</span>s using RCB and <span class="g">MPS</span>, and compute each one's Byte Count and Lower Address.</li>
+    <li>Find Table 2-3 in §2.2.1.1 and the RCB rules in §2.3.1.1, and say what changes in Flit Mode headers.</li>
   </ul>
 </div>
-<div class="box tldr"><p class="zh">Request/Completion、Posted/Non-Posted、TLP Header 欄位、三種路由方式與 Flit Mode 的 header 差異。</p><p class="en">Requests vs Completions, posted vs non-posted, header fields, three routing methods, Flit Mode headers.</p></div>
+
+<div class="box tldr">
+  <div class="box-title">💡 <span class="zh">一句話總結</span><span class="en">In one sentence</span></div>
+  <p class="zh">PCIe 上的每一筆讀寫、設定與訊息都是 TLP：Header 開頭的 Fmt／Type 說明「這是什麼」，接下來的位址或 ID 說明「送給誰」，Requester ID ＋ Tag 說明「誰在等答案」；Non-Posted 請求的答案以一個或多個 Completion 依 ID 送回，在 RCB 邊界切開，每個都標明「還剩多少 byte」。</p>
+  <p class="en">Every read, write, configuration access and message on PCIe is a TLP: Fmt/Type at the start of the header says <i>what</i> it is, the address or ID that follows says <i>where</i> it goes, and Requester ID + Tag say <i>who is waiting</i> for an answer. The answer to a non-posted request comes back by ID as one or more completions, split at RCB boundaries, each stating how many bytes are still left.</p>
+</div>
+
 <div class="box predict">
-  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
-  <p class="zh">CPU 對網卡發出 4 byte 的 MMIO 讀取，接著送出一筆 MMIO 寫入。哪一筆需要等 Completion？</p><p class="en">A CPU issues a four-byte MMIO read to a NIC and then an MMIO write. Which transaction needs a completion?</p>
+  <div class="box-title">🤔 <span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">一張網卡從主記憶體位址 <code>1000_0020h</code> 讀 256 bytes。Root Complex 的 RCB 是 64 bytes，Max_Payload_Size 是 128 bytes。<b>Root Complex 最少要回幾個 CplD？若每個 CplD 都盡量裝滿，第二個的 Byte Count 是多少？</b>（提示：256 ÷ 128 = 2 嗎？）寫下答案，在第 5 節對照。</p>
+  <p class="en">A NIC reads 256 bytes from host memory starting at <code>1000_0020h</code>. The Root Complex has an RCB of 64 bytes and Max_Payload_Size is 128 bytes. <b>What is the smallest number of CplDs the Root Complex can send, and if each CplD is filled as far as the rules allow, what Byte Count does the second one carry?</b> (Hint: is it really 256 ÷ 128 = 2?) Write your answers down and check them in section 5.</p>
 </div>
-<h2 id="concept-1"><span class="zh">1. 先辨識交易類別</span><span class="en">1. Identify the transaction class</span></h2>
-<p class="zh">Memory、Configuration、I/O 和 Message 都有各自的請求語意。先判斷請求類型，再決定是否需要 Completion、資料和專用標頭欄位。</p><p class="en">Memory, configuration, I/O, and message requests have distinct semantics. Identify the request class before deciding whether to expect a completion, a payload, or specialized header fields.</p>
-<h2 id="concept-2"><span class="zh">2. 用 Tag 配對讀取</span><span class="en">2. Match reads using tags</span></h2>
-<p class="zh">同一個 Requester 可維持多筆未完成請求。收到 Completion 時，以 Requester ID 和 Tag 找出原請求。如果讀取拆成多筆 Completion，還要依回傳資訊組合資料。</p><p class="en">A requester can have several requests outstanding. It uses requester ID and tag to associate each completion with a request. A read split across several completions also needs data assembly.</p>
-<h2 id="concept-3"><span class="zh">3. 依 TLP 類型選路徑</span><span class="en">3. Route according to TLP type</span></h2>
-<p class="zh">Memory Request 通常使用位址路由，Configuration Request 使用 ID 路由，Completion 送回 Requester ID。Message 類型依其路由編碼轉送。</p><p class="en">A memory request normally routes by address, a configuration request by ID, and a completion by requester ID. A message follows its encoded routing rule.</p>
-<h2 id="concept-4"><span class="zh">4. 分清格式與承載模式</span><span class="en">4. Separate packet format and transport mode</span></h2>
-<p class="zh">Non-Flit Mode 的 Fmt 和 Type 是讀 header 的起點。Flit Mode 的 TLP 欄位組織不同，而且多個 TLP 可以裝入固定大小的 Flit。先確認分析工具目前解碼的模式。</p><p class="en">Fmt and Type are the starting point in non-Flit Mode. Flit Mode organizes TLP fields differently and can pack several TLPs into a fixed-size flit. Confirm the active mode before reading a trace.</p>
-<h3><span class="zh">在 Trace 上看位址與有效位元組</span><span class="en">Read addresses and enabled bytes in a trace</span></h3>
-<p class="zh">Non-Flit Mode 下先看 Fmt 和 Type，再看 Length、地址以及 First／Last DW Byte Enable。一筆資料值跨了多少位元組取決於請求長度及使能欄位。回到 §2.2.5 核對單一 DW 與多個 DW 的規則。</p><p class="en">In non-Flit Mode, read Fmt and Type first, then Length, address, and the First and Last DW Byte Enables. Length and enables determine which bytes participate. Use §2.2.5 to compare the single-DW and multiple-DW rules.</p>
-<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
-<div class="widget lesson-trace" data-lesson-trace>
-  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
-  <div class="w-body">
-    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
-    <div class="w-controls">
-      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
-      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
-      <span class="hint" data-trace-progress aria-live="polite"></span>
-    </div>
-    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">先辨識交易類別</span><span class="en">Identify the transaction class</span></span></h3><p class="zh">Memory、Configuration、I/O 和 Message 都有各自的請求語意。先判斷請求類型，再決定是否需要 Completion、資料和專用標頭欄位。</p><p class="en">Memory, configuration, I/O, and message requests have distinct semantics. Identify the request class before deciding whether to expect a completion, a payload, or specialized header fields.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">用 Tag 配對讀取</span><span class="en">Match reads using tags</span></span></h3><p class="zh">同一個 Requester 可維持多筆未完成請求。收到 Completion 時，以 Requester ID 和 Tag 找出原請求。如果讀取拆成多筆 Completion，還要依回傳資訊組合資料。</p><p class="en">A requester can have several requests outstanding. It uses requester ID and tag to associate each completion with a request. A read split across several completions also needs data assembly.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">依 TLP 類型選路徑</span><span class="en">Route according to TLP type</span></span></h3><p class="zh">Memory Request 通常使用位址路由，Configuration Request 使用 ID 路由，Completion 送回 Requester ID。Message 類型依其路由編碼轉送。</p><p class="en">A memory request normally routes by address, a configuration request by ID, and a completion by requester ID. A message follows its encoded routing rule.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">分清格式與承載模式</span><span class="en">Separate packet format and transport mode</span></span></h3><p class="zh">Non-Flit Mode 的 Fmt 和 Type 是讀 header 的起點。Flit Mode 的 TLP 欄位組織不同，而且多個 TLP 可以裝入固定大小的 Flit。先確認分析工具目前解碼的模式。</p><p class="en">Fmt and Type are the starting point in non-Flit Mode. Flit Mode organizes TLP fields differently and can pack several TLPs into a fixed-size flit. Confirm the active mode before reading a trace.</p></div>
-    <div data-trace-step class="lesson-step" hidden><p class="zh">Memory Read 是 Non-Posted Request。範例中 Requester 以 Requester ID 和 Tag 識別請求，收到對應的 Completion with Data 後交付資料。一般 Memory Write 屬於 Posted Request。</p><p class="en">A memory read is a non-posted request. In this example, the requester identifies it by requester ID and tag, then obtains the data from the matching completion with data. An ordinary memory write is posted.</p></div>
-  </div>
+
+<!-- ===================================================== 1 -->
+<h2 id="kinds"><span class="zh">1. 交易層做什麼：TLP 的種類</span><span class="en">1. What the Transaction Layer does: kinds of TLP</span></h2>
+<p class="zh">第 00 章把 PCIe 分成三層。最上面的<b>交易層（Transaction Layer）</b>把軟體或裝置核心的要求——「讀這個位址」、「寫這筆資料」、「讀某個 Function 的設定暫存器」——包成 TLP，交給下面的 Data Link Layer 負責可靠傳送。發出請求的一方叫 <span class="g">Requester</span>，處理請求的一方叫 <span class="g">Completer</span>。</p>
+<p class="en">Chapter 00 split PCIe into three layers. The top one, the <b>Transaction Layer</b>, wraps requests from software or a device core — "read this address", "write this data", "read that function's configuration register" — into TLPs and hands them to the Data Link Layer for reliable delivery. The side issuing a request is the <span class="g">Requester</span>; the side serving it is the <span class="g">Completer</span>.</p>
+<p class="zh">規格 Table 2-1 把交易分成四個<b>位址空間</b>：Memory（Read、Write、Deferrable Memory Write、AtomicOp）、I/O（Read、Write）、Configuration（Read、Write）與 Message（各種訊號與事件，取代 PCI 的邊帶訊號線）。</p>
+<p class="en">Spec Table 2-1 groups transactions into four <b>address spaces</b>: Memory (Read, Write, Deferrable Memory Write, AtomicOp), I/O (Read, Write), Configuration (Read, Write) and Message (signals and events that replace PCI's sideband wires).</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 800 178" role="img" aria-label="Anatomy of a Non-Flit Mode TLP inside Data Link and Physical layer framing">
+  <line x1="160" y1="36" x2="650" y2="36" class="s-tl" stroke-width="2"/>
+  <line x1="160" y1="36" x2="160" y2="46" class="s-tl" stroke-width="2"/><line x1="650" y1="36" x2="650" y2="46" class="s-tl" stroke-width="2"/>
+  <text x="405" y="28" text-anchor="middle" class="txt zh" font-size="13" font-weight="700">TLP（由交易層產生）</text>
+  <text x="405" y="28" text-anchor="middle" class="txt en" font-size="13" font-weight="700">TLP (built by the Transaction Layer)</text>
+  <g font-size="12.5" text-anchor="middle">
+    <rect x="10" y="52" width="68" height="46" rx="6" class="phy" stroke-width="1.5"/><text x="44" y="80" class="txt">STP</text>
+    <rect x="80" y="52" width="78" height="46" rx="6" class="dll" stroke-width="1.5"/><text x="119" y="80" class="txt">Seq #</text>
+    <rect x="160" y="52" width="88" height="46" rx="6" class="sw" stroke-width="1.5" stroke-dasharray="5 3"/><text x="204" y="80" class="txt">Prefix</text>
+    <rect x="250" y="52" width="150" height="46" rx="6" class="tl" stroke-width="2"/><text x="325" y="80" class="txt" font-weight="700">Header</text>
+    <rect x="402" y="52" width="176" height="46" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="490" y="80" class="txt">Data payload</text>
+    <rect x="580" y="52" width="70" height="46" rx="6" class="tl" stroke-width="1.5" stroke-dasharray="5 3"/><text x="615" y="80" class="txt">ECRC</text>
+    <rect x="652" y="52" width="78" height="46" rx="6" class="dll" stroke-width="1.5"/><text x="691" y="80" class="txt">LCRC</text>
+    <rect x="732" y="52" width="58" height="46" rx="6" class="phy" stroke-width="1.5"/><text x="761" y="80" class="txt">END</text>
+  </g>
+  <g font-size="10.5" text-anchor="middle" class="txt-muted">
+    <text x="204" y="114" class="txt-muted zh">0 個以上，選用</text><text x="204" y="114" class="txt-muted en">0 or more, optional</text>
+    <text x="325" y="114" class="txt-muted t-mono">3 or 4 DW</text>
+    <text x="490" y="114" class="txt-muted t-mono">0–1024 DW</text>
+    <text x="615" y="114" class="txt-muted t-mono">1 DW if TD=1</text>
+    <text x="119" y="114" class="txt-muted t-mono">2 B</text>
+    <text x="691" y="114" class="txt-muted t-mono">4 B</text>
+  </g>
+  <line x1="80" y1="130" x2="730" y2="130" class="s-dll" stroke-width="2"/>
+  <text x="405" y="146" text-anchor="middle" class="txt-muted zh" font-size="11.5">Data Link Layer 加上序號與 LCRC（第 05 章）</text>
+  <text x="405" y="146" text-anchor="middle" class="txt-muted en" font-size="11.5">The Data Link Layer adds a sequence number and LCRC (Chapter 05)</text>
+  <line x1="10" y1="158" x2="790" y2="158" class="s-phy" stroke-width="2"/>
+  <text x="405" y="174" text-anchor="middle" class="txt-muted zh" font-size="11.5">Physical Layer 加上 framing（8b/10b 的 STP/END；128b/130b 只有 STP Token）</text>
+  <text x="405" y="174" text-anchor="middle" class="txt-muted en" font-size="11.5">The Physical Layer adds framing (STP/END at 8b/10b; only an STP token at 128b/130b)</text>
+</svg>
 </div>
-<div class="box ok">
-  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
-  <p class="zh">Memory Read 是 Non-Posted Request。範例中 Requester 以 Requester ID 和 Tag 識別請求，收到對應的 Completion with Data 後交付資料。一般 Memory Write 屬於 Posted Request。</p><p class="en">A memory read is a non-posted request. In this example, the requester identifies it by requester ID and tag, then obtains the data from the matching completion with data. An ordinary memory write is posted.</p>
-</div>
-<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
-<div class="box warn"><p class="zh">Link 的可靠傳送與 Transaction Layer 的 Completion 服務不同範圍。ACK 屬於單段 Link，Completion 回到 Requester。</p><p class="en">Link reliability and transaction completion operate at different scopes. An ACK covers one link and a completion returns to the requester.</p></div>
-<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
-<p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
-<div class="table-wrap"><table class="specmap">
-  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
-  <tbody>
-<tr><th scope="row">§2.1–2.2</th><td><span class="zh">先辨識封包類型及 Non-Flit Mode 格式。</span><span class="en">Identify packet classes and non-Flit Mode formats.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
-<tr><th scope="row">§2.3</th><td><span class="zh">查接收與交易處理規則，並對照 Flit Mode 的標頭說明。</span><span class="en">Read receive and transaction handling rules and compare the Flit Mode header discussion.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
-  </tbody>
+<figcaption><span class="zh">圖 2-1　Non-Flit Mode 的 TLP 與外層包裝（參考 §2.1.2 Figure 2-2）。本章只看藍色的部分；Flit Mode 的格式在第 6 節。</span><span class="en">Figure 2-1　A Non-Flit Mode TLP and its wrappers (cf. §2.1.2 Figure 2-2). This chapter covers the blue parts; Flit Mode is in section 6.</span></figcaption>
+</figure>
+
+<p class="zh">TLP 最重要的分類是「要不要回應」。<b>Non-Posted</b> 請求（讀、I/O、Configuration、AtomicOp）一定會收到 Completion；<b>Posted</b> 請求（Memory Write 與 Message）送出就算完成，不會有任何回應——連 MSI／MSI-X 中斷也只是一個 Memory Write。</p>
+<p class="en">The most important split is whether a TLP gets an answer. <b>Non-posted</b> requests (reads, I/O, configuration, AtomicOps) always receive a completion; <b>posted</b> requests (memory writes and messages) are finished as soon as they are sent and get no reply at all — even an MSI/MSI-X interrupt is just a memory write.</p>
+
+<div class="table-wrap"><table>
+<tr><th>TLP</th><th>Fmt</th><th>Type</th><th><span class="zh">類別</span><span class="en">Class</span></th><th><span class="zh">說明</span><span class="en">Notes</span></th></tr>
+<tr><td><b>MRd</b></td><td class="mono">000 / 001</td><td class="mono">0 0000</td><td>NP</td><td><span class="zh">Memory Read；位址 ≥ 4 GB 時用 4DW Header</span><span class="en">Memory read; 4DW header for addresses ≥ 4 GB</span></td></tr>
+<tr><td>MRdLk</td><td class="mono">000 / 001</td><td class="mono">0 0001</td><td>NP</td><td><span class="zh">Locked Read，只為相容舊系統</span><span class="en">Locked read, legacy support only</span></td></tr>
+<tr><td><b>MWr</b></td><td class="mono">010 / 011</td><td class="mono">0 0000</td><td>P</td><td><span class="zh">Memory Write；MSI／MSI-X 也是它</span><span class="en">Memory write; also used for MSI/MSI-X</span></td></tr>
+<tr><td>IORd / IOWr</td><td class="mono">000 / 010</td><td class="mono">0 0010</td><td>NP</td><td><span class="zh">只有 32-bit 位址、Length = 1、TC0；PCI Express Endpoint 不可發出</span><span class="en">32-bit address only, Length = 1, TC0; PCI Express Endpoints must not issue them</span></td></tr>
+<tr><td><b>CfgRd0 / CfgWr0</b></td><td class="mono">000 / 010</td><td class="mono">0 0100</td><td>NP</td><td><span class="zh">Type 0：目標就在這條 Link 上（第 01 章）</span><span class="en">Type 0: the target is on this link (Chapter 01)</span></td></tr>
+<tr><td>CfgRd1 / CfgWr1</td><td class="mono">000 / 010</td><td class="mono">0 0101</td><td>NP</td><td><span class="zh">Type 1：由 Bridge 往下轉送</span><span class="en">Type 1: forwarded by bridges</span></td></tr>
+<tr><td><b>Msg / MsgD</b></td><td class="mono">001 / 011</td><td class="mono">1 0r₂r₁r₀</td><td>P</td><td><span class="zh">Message；低 3 bits 是路由方式（第 4 節）</span><span class="en">Message; the low 3 bits select the routing (section 4)</span></td></tr>
+<tr><td><b>Cpl / CplD</b></td><td class="mono">000 / 010</td><td class="mono">0 1010</td><td>Cpl</td><td><span class="zh">Completion，不帶／帶資料</span><span class="en">Completion without / with data</span></td></tr>
+<tr><td>CplLk / CplDLk</td><td class="mono">000 / 010</td><td class="mono">0 1011</td><td>Cpl</td><td><span class="zh">回應 MRdLk</span><span class="en">Answers MRdLk</span></td></tr>
+<tr><td>FetchAdd / Swap / CAS</td><td class="mono">010 / 011</td><td class="mono">0 1100 / 0 1101 / 0 1110</td><td>NP</td><td><span class="zh"><span class="g" data-term="AtomicOp">AtomicOp</span>：在 Completer 端原子地「加、交換、比較後交換」，Completion 帶回原本的值</span><span class="en"><span class="g" data-term="AtomicOp">AtomicOp</span>: atomic add, swap or compare-and-swap at the completer; the completion returns the original value</span></td></tr>
+<tr><td>DMWr</td><td class="mono">010 / 011</td><td class="mono">1 1011</td><td>NP</td><td><span class="zh"><span class="g" data-term="DMWr">Deferrable Memory Write</span>（選用，§6.32）：會收到 Completion 的寫入，Completer 可以拒絕</span><span class="en"><span class="g" data-term="DMWr">Deferrable Memory Write</span> (optional, §6.32): a write that gets a completion, so the completer can refuse it</span></td></tr>
+<tr><td>TLP Prefix</td><td class="mono">100</td><td class="mono">0L₃L₂L₁L₀ / 1E₃E₂E₁E₀</td><td>—</td><td><span class="zh">Local／End-End Prefix，放在 Header 前面（如 <span class="g">PASID</span>）</span><span class="en">Local / End-End prefix placed before the header (e.g. <span class="g">PASID</span>)</span></td></tr>
 </table></div>
-<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
-<div class="quiz">
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">1. 這筆 Completion 要送回哪個功能？</span><span class="en">1. Which function receives the completion?</span></div>
-    <label><input type="radio" value="a"><span class="zh">原 Requester ID 對應的功能</span><span class="en">The function identified by the original requester ID</span></label>
-    <label><input type="radio" value="b"><span class="zh">位於 BAR 起點的功能</span><span class="en">The function at the BAR base address</span></label>
-    <div class="explain"><span class="zh">答案為「原 Requester ID 對應的功能」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “The function identified by the original requester ID.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">2. 哪種操作通常沒有 Transaction Layer Completion？</span><span class="en">2. Which operation normally has no transaction-layer completion?</span></div>
-    <label><input type="radio" value="a"><span class="zh">Memory Read</span><span class="en">A memory read</span></label>
-    <label><input type="radio" value="b"><span class="zh">一般 Memory Write</span><span class="en">An ordinary memory write</span></label>
-    <div class="explain"><span class="zh">答案為「一般 Memory Write」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “An ordinary memory write.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
-  </div>
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？Memory、Configuration、I/O 和 Message 都有各自的請求語意。先判斷請求類型，再決定是否需要 Completion、資料和專用標頭欄位。</span><span class="en">3. Which concept explains the following? Memory, configuration, I/O, and message requests have distinct semantics. Identify the request class before deciding whether to expect a completion, a payload, or specialized header fields.</span></div>
-    <label><input type="radio" value="a"><span class="zh">先辨識交易類別</span><span class="en">Identify the transaction class</span></label>
-    <label><input type="radio" value="b"><span class="zh">依 TLP 類型選路徑</span><span class="en">Route according to TLP type</span></label>
-    <div class="explain"><span class="zh">Memory、Configuration、I/O 和 Message 都有各自的請求語意。先判斷請求類型，再決定是否需要 Completion、資料和專用標頭欄位。</span><span class="en">Memory, configuration, I/O, and message requests have distinct semantics. Identify the request class before deciding whether to expect a completion, a payload, or specialized header fields.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？Memory Request 通常使用位址路由，Configuration Request 使用 ID 路由，Completion 送回 Requester ID。Message 類型依其路由編碼轉送。</span><span class="en">4. Which concept explains the following? A memory request normally routes by address, a configuration request by ID, and a completion by requester ID. A message follows its encoded routing rule.</span></div>
-    <label><input type="radio" value="a"><span class="zh">用 Tag 配對讀取</span><span class="en">Match reads using tags</span></label>
-    <label><input type="radio" value="b"><span class="zh">依 TLP 類型選路徑</span><span class="en">Route according to TLP type</span></label>
-    <div class="explain"><span class="zh">Memory Request 通常使用位址路由，Configuration Request 使用 ID 路由，Completion 送回 Requester ID。Message 類型依其路由編碼轉送。</span><span class="en">A memory request normally routes by address, a configuration request by ID, and a completion by requester ID. A message follows its encoded routing rule.</span></div>
-  </div>
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. 依 PCIe 6.4 §2.2 的小節標題，哪一節定義 First／Last DW Byte Enable 規則？</span><span class="en">5. In PCIe 6.4 §2.2, which subsection heading covers First and Last DW Byte Enable rules?</span></div>
-    <label><input type="radio" value="a">§2.2.5</label>
-    <label><input type="radio" value="b">§2.2.6</label>
-    <div class="explain"><span class="zh">答案是 §2.2.5。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §2.2.5. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+<p class="zh">P = Posted，NP = Non-Posted。Fmt 的 bit 0 表示 Header 是 4DW（1）或 3DW（0），bit 1 表示帶不帶資料。新的 <span class="g" data-term="UIO">UIO</span>（Unordered I/O，§6.34）只存在於 Flit Mode，而且<b>所有</b> UIO 請求——包括寫入——都需要 Completion。</p>
+<p class="en">P = posted, NP = non-posted. Fmt bit 0 says whether the header is 4DW (1) or 3DW (0); bit 1 says whether data follows. The newer <span class="g" data-term="UIO">UIO</span> (Unordered I/O, §6.34) exists only in Flit Mode, and <b>all</b> UIO requests — writes included — require completions.</p>
+
+<!-- ===================================================== 2 -->
+<h2 id="header"><span class="zh">2. Header 的共同欄位</span><span class="en">2. The common header fields</span></h2>
+<p class="zh">Non-Flit Mode 的 Header 由 3 或 4 個 DW（double word，4 bytes）組成。<b>Byte 0 最先傳送，每個 byte 內 bit 7 畫在最左邊</b>——規格的欄位圖都是這樣畫的。每種 TLP 的 DW0 格式都相同；從 DW1 開始依種類而不同。</p>
+<p class="en">A Non-Flit Mode header is 3 or 4 DWs (double words, 4 bytes each). <b>Byte 0 goes out first, and within each byte bit 7 is drawn on the left</b> — exactly how the spec draws its field diagrams. DW0 has the same layout for every TLP; from DW1 onward it depends on the kind.</p>
+
+<figure>
+<div class="fig">
+<!--FIG-HDR-->
+</div>
+<figcaption><span class="zh">圖 2-2　Non-Flit Mode Header 欄位地圖（依 §2.2.1.1 Figure 2-5、§2.2.7.1、§2.2.9.1 整理）。同色＝同類：紫＝Tag／Length，藍＝ID，綠＝位址／屬性，橘＝TC／BE／狀態，灰＝保留。</span><span class="en">Figure 2-2　Non-Flit Mode header field map (from §2.2.1.1 Figure 2-5, §2.2.7.1 and §2.2.9.1). Same colour = same family: purple = Tag/Length, blue = IDs, green = address/attributes, orange = TC/BEs/status, grey = reserved.</span></figcaption>
+</figure>
+
+<div class="table-wrap"><table>
+<tr><th><span class="zh">欄位</span><span class="en">Field</span></th><th><span class="zh">意義</span><span class="en">Meaning</span></th></tr>
+<tr><td class="mono">Fmt[2:0]</td><td><span class="zh">000 = 3DW 無資料、001 = 4DW 無資料、010 = 3DW 帶資料、011 = 4DW 帶資料、100 = TLP Prefix（Table 2-2）。</span><span class="en">000 = 3DW no data, 001 = 4DW no data, 010 = 3DW with data, 011 = 4DW with data, 100 = TLP prefix (Table 2-2).</span></td></tr>
+<tr><td class="mono">Type[4:0]</td><td><span class="zh">和 Fmt 一起決定 TLP 種類（Table 2-3，見上一節表格）。</span><span class="en">Together with Fmt, selects the kind of TLP (Table 2-3, see the table above).</span></td></tr>
+<tr><td class="mono">TC[2:0]</td><td><span class="zh"><span class="g" data-term="TC">Traffic Class</span>，0–7。TC0 是預設的 best-effort 類別，每個裝置都必須支援；之後會映射到 <span class="g">VC</span>（第 03 章）。Configuration、I/O 與 INTx 訊息必須用 TC0。</span><span class="en"><span class="g" data-term="TC">Traffic Class</span>, 0–7. TC0 is the default best-effort class that every device must support; TCs are mapped onto <span class="g">VC</span>s (Chapter 03). Configuration, I/O and INTx messages must use TC0.</span></td></tr>
+<tr><td class="mono">Attr[2:0]</td><td><span class="zh">bit 0 <b>No Snoop</b>：不需要硬體維持 cache 一致性；bit 1 <b>Relaxed Ordering</b>：允許越過先前的寫入；bit 2 <b>IDO</b>（ID-Based Ordering，位於 byte 1 的 A2）。RO 與 NS 對 Configuration、I/O、MSI／MSI-X 與 Message 必須為 0；IDO 對 Configuration、I/O 是保留位元。</span><span class="en">bit 0 <b>No Snoop</b>: hardware cache coherence not needed; bit 1 <b>Relaxed Ordering</b>: may pass earlier writes; bit 2 <b>IDO</b> (ID-Based Ordering, the A2 bit in byte 1). RO and NS must be 0 for configuration, I/O, MSI/MSI-X and messages; IDO is reserved for configuration and I/O.</span></td></tr>
+<tr><td class="mono">TH</td><td><span class="zh">有 TLP Processing Hints：Address 最低 2 bits 變成 PH，Steering Tag 放在 Tag 或 BE 欄位。</span><span class="en">TLP Processing Hints present: the address's two low bits become PH and the steering tag rides in the Tag or BE field.</span></td></tr>
+<tr><td class="mono">TD</td><td><span class="zh">TLP 尾端帶 1 DW 的 TLP Digest（ECRC，端對端 CRC）。只在 Non-Flit Mode。</span><span class="en">A 1-DW TLP Digest (ECRC, end-to-end CRC) follows the TLP. Non-Flit Mode only.</span></td></tr>
+<tr><td class="mono">EP</td><td><span class="zh">Poisoned：資料已知是壞的，收到的一方不可使用（錯誤轉送，第 07 章）。</span><span class="en">Poisoned: the data is known to be bad and must not be used (error forwarding, Chapter 07).</span></td></tr>
+<tr><td class="mono">AT[1:0]</td><td><span class="zh">位址類型（<span class="g">ATS</span>）：00 未轉譯、01 Translation Request（只用在 ATS 的 Translation Request，也就是 AT=01b 的 MRd）、10 已轉譯、11 保留。</span><span class="en">Address Type (<span class="g">ATS</span>): 00 untranslated, 01 translation request (used only by ATS Translation Requests, i.e. an MRd with AT=01b), 10 translated, 11 reserved.</span></td></tr>
+<tr><td class="mono">Length[9:0]</td><td><span class="zh">資料長度，<b>單位是 DW</b>；0 代表 1024 DW（4 KB）。讀請求表示「要讀多少」，Completion 表示「這個 CplD 帶多少」。</span><span class="en">Data length <b>in DWs</b>; 0 means 1024 DW (4 KB). For a read it is how much to read; for a completion, how much this CplD carries.</span></td></tr>
+<tr><td class="mono">T9, T8</td><td><span class="zh">10-bit Tag 的最高兩個 bit（見下一節）。</span><span class="en">The top two bits of a 10-bit tag (next section).</span></td></tr>
+<tr><td class="mono">R</td><td><span class="zh">保留。byte 1 bit 1 在舊版是 LN（Lightweight Notification），6.4 已改為保留。</span><span class="en">Reserved. Byte 1 bit 1 was LN (Lightweight Notification) in older revisions; 6.4 makes it reserved.</span></td></tr>
+</table></div>
+
+<!-- ===================================================== 3 -->
+<h2 id="request"><span class="zh">3. 請求 Header：誰發的、要什麼</span><span class="en">3. Request headers: who is asking, for what</span></h2>
+<p class="zh"><b>Requester ID</b> 就是發出者的 <span class="g">BDF</span>（第 01 章：Function 從 Type 0 Configuration Write 擷取自己的 Bus Number）。<b>Tag</b> 用來區分同一個 Requester 同時在外面、尚未回應的 Non-Posted 請求。兩者合起來叫 <span class="g" data-term="Transaction ID">Transaction ID</span>，Completer 必須把它原封不動抄回 Completion，Requester 才知道哪個回應對應哪個請求。</p>
+<p class="en">The <b>Requester ID</b> is the issuer's <span class="g">BDF</span> (Chapter 01: a function captures its bus number from Type 0 configuration writes). The <b>Tag</b> tells apart the requester's outstanding non-posted requests. Together they form the <span class="g" data-term="Transaction ID">Transaction ID</span>, which the completer must copy unchanged into the completion so the requester can match answers to questions.</p>
+<ul class="zh">
+  <li><b>Tag 的大小</b>：8-bit Tag 是基本款，所有 Function 都要能當 8-bit Tag 的 Completer。Non-Flit Mode 另有 <b>10-bit Tag</b>：T9、T8 與 Tag[7:0] 不相鄰；10-bit Tag 的值必須在 256–1023（Tag[9:8] ≠ 00b）。Flit Mode 的 Tag 是 <b>14 bits</b>（1024–16383 給 14-bit Tag 使用）。16 GT/s 以上的 Function 必須支援 10-Bit Tag Completer，Flit Mode 的 Function 必須支援 14-Bit Tag Completer（§2.2.6.2、Table 2-11）。</li>
+  <li><b>Posted 請求的 Tag</b>：沒有回應就不需要配對，Tag[7:0] 不具意義（TH = 1 時借來放 Steering Tag）。</li>
+  <li><b>Byte Enables</b>：位址只帶到 bit 2，最低 2 bits 由 <b>First DW BE</b> 表達；最後一個 DW 由 <b>Last DW BE</b> 表達。Length = 1 時 Last BE 必須是 0000b；Length &gt; 1 時兩者都不可為 0000b，而且 3 DW 以上的請求（或非 QW 對齊的 2 DW 請求）啟用的 bytes 必須連續（§2.2.5）。</li>
+  <li><b>Address</b>：位址低於 4 GB 時<b>必須</b>用 3DW（32-bit）格式；4DW 格式中 DW2 是 Address[63:32]、DW3 是 Address[31:2]（§2.2.4.1）。</li>
+  <li><b>大小限制</b>：讀請求的 Length 不可超過 <span class="g">MRRS</span>，寫入的 payload 不可超過 <span class="g">MPS</span>；記憶體請求不可跨越 4 KB 邊界（§2.2.2、§2.2.7）。</li>
+  <li><b>Configuration 請求</b>：DW2 是 Bus[31:24]、Device[23:19]、Function[18:16]、Ext Register[11:8]、Register[7:2]，正好對應第 01 章的 ECAM 欄位。Length 固定 1、TC0、Attr 0、Last BE 0000b。</li>
+</ul>
+<ul class="en">
+  <li><b>Tag sizes</b>: 8-bit tags are the baseline, and every function must be an 8-bit-tag completer. Non-Flit Mode adds <b>10-bit tags</b>: T9, T8 and Tag[7:0] are not adjacent, and a 10-bit tag value must lie in 256–1023 (Tag[9:8] ≠ 00b). Flit Mode tags are <b>14 bits</b> (1024–16383 is the 14-bit range). Functions running at 16 GT/s or faster must support the 10-Bit Tag Completer capability, and Flit Mode functions must support the 14-Bit Tag Completer capability (§2.2.6.2, Table 2-11).</li>
+  <li><b>Tags on posted requests</b>: with no reply there is nothing to match, so Tag[7:0] carries no meaning (with TH = 1 it holds the steering tag).</li>
+  <li><b>Byte enables</b>: the address stops at bit 2; the two lowest bits are expressed by the <b>First DW BE</b>, and the last DW by the <b>Last DW BE</b>. With Length = 1, Last BE must be 0000b; with Length &gt; 1 neither may be 0000b, and requests of 3 DW or more (or non-QW-aligned 2-DW requests) must enable a contiguous run of bytes (§2.2.5).</li>
+  <li><b>Address</b>: below 4 GB a requester <b>must</b> use the 3DW (32-bit) format; in the 4DW format DW2 is Address[63:32] and DW3 is Address[31:2] (§2.2.4.1).</li>
+  <li><b>Size limits</b>: a read's Length must not exceed <span class="g">MRRS</span>, a write's payload must not exceed <span class="g">MPS</span>, and memory requests must not cross a 4 KB boundary (§2.2.2, §2.2.7).</li>
+  <li><b>Configuration requests</b>: DW2 holds Bus[31:24], Device[23:19], Function[18:16], Ext Register[11:8] and Register[7:2] — exactly the ECAM fields of Chapter 01. Length is always 1, with TC0, Attr 0 and Last BE 0000b.</li>
+</ul>
+
+<div class="widget" id="dec-widget">
+  <div class="w-head">🔬 <span class="zh">TLP Header 解碼器（Non-Flit Mode）</span><span class="en">TLP header decoder (Non-Flit Mode)</span><span class="hint"><span class="zh">改任一個 DW，或點欄位看說明</span><span class="en">edit any DW, or click a field</span></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <label><span class="zh">範例</span><span class="en">Preset</span> <select id="dc-preset"></select></label>
+      <button class="btn" id="dc-quiz">🎲 <span class="zh">考考我</span><span class="en">Quiz me</span></button>
+    </div>
+    <div class="w-controls">
+      <label>DW0 <input id="dc-0" size="10" class="mono"></label>
+      <label>DW1 <input id="dc-1" size="10" class="mono"></label>
+      <label>DW2 <input id="dc-2" size="10" class="mono"></label>
+      <label>DW3 <input id="dc-3" size="10" class="mono"></label>
+      <span class="hint">(hex)</span>
+    </div>
+    <div id="dc-ask"></div>
+    <div id="dc-grid"></div>
+    <div id="dc-sum" style="margin:10px 0 6px; font-weight:600"></div>
+    <div id="dc-warn"></div>
+    <div class="table-wrap" id="dc-tablewrap"><table id="dc-table" style="font-size:.86rem"></table></div>
   </div>
 </div>
-<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+
+<!-- ===================================================== 4 -->
+<h2 id="routing"><span class="zh">4. 路由：位址、ID 與隱含</span><span class="en">4. Routing: address, ID and implicit</span></h2>
+<p class="zh">Switch 與 Root Port 收到 TLP 時，只看 Header 就要決定往哪個 Port 送。規格只有三種方法（§2.2.4、§2.2.8）：</p>
+<p class="en">When a switch or root port receives a TLP it must pick an output port from the header alone. There are only three methods (§2.2.4, §2.2.8):</p>
+<ul class="zh">
+  <li><b>位址路由</b>：Memory、I/O 請求（以及少數 Message）。和每個下游 Bridge 的 Memory／I/O Base–Limit 視窗比對，也就是第 01 章 BAR 分配後設定的視窗。</li>
+  <li><b>ID 路由</b>：Configuration 請求、<b>所有 Completion</b>、以 ID 路由的 Message。比對目標 Bus Number 是否落在 Bridge 的 Secondary–Subordinate 範圍。Completion 就是靠 Header 裡的 Requester ID 找回原 Requester。</li>
+  <li><b>隱含路由</b>：只有 Message 用。Type 的低 3 bits r[2:0] 直接說明方向（Table 2-20），不必看位址或 ID。</li>
+</ul>
+<ul class="en">
+  <li><b>Address routing</b>: memory and I/O requests (and a few messages). The address is compared with each downstream bridge's memory / I/O base–limit window — the windows set up after BAR assignment in Chapter 01.</li>
+  <li><b>ID routing</b>: configuration requests, <b>every completion</b>, and ID-routed messages. The target bus number is checked against the bridge's Secondary–Subordinate range. A completion finds its way home through the Requester ID in its header.</li>
+  <li><b>Implicit routing</b>: messages only. The low 3 bits of Type, r[2:0], state the direction directly (Table 2-20) without any address or ID.</li>
+</ul>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 800 300" role="img" aria-label="Three routing methods: address, ID and implicit">
+  <!-- panel A -->
+  <rect x="6" y="6" width="256" height="288" rx="10" class="fill-soft"/>
+  <text x="134" y="28" text-anchor="middle" class="txt zh" font-size="14" font-weight="700">位址路由</text>
+  <text x="134" y="28" text-anchor="middle" class="txt en" font-size="14" font-weight="700">Address routing</text>
+  <text x="134" y="52" text-anchor="middle" class="txt t-mono" font-size="12">MWr @ A010_0000h</text>
+  <line x1="134" y1="58" x2="134" y2="84" class="s-acc" stroke-width="3"/>
+  <rect x="64" y="84" width="140" height="42" rx="8" class="sw" stroke-width="2"/>
+  <text x="134" y="110" text-anchor="middle" class="txt" font-size="13">Switch</text>
+  <line x1="100" y1="126" x2="72" y2="170" class="s-muted" stroke-width="2" stroke-dasharray="5 4"/>
+  <line x1="168" y1="126" x2="196" y2="170" class="s-acc" stroke-width="4"/>
+  <rect x="14" y="170" width="116" height="62" rx="6" class="fill-panel stroke-line" stroke-width="1.5"/>
+  <text x="72" y="190" text-anchor="middle" class="txt" font-size="12">DSP ①</text>
+  <text x="72" y="207" text-anchor="middle" class="txt-muted t-mono" font-size="10.5">9000_0000h–</text>
+  <text x="72" y="222" text-anchor="middle" class="txt-muted t-mono" font-size="10.5">90FF_FFFFh</text>
+  <rect x="138" y="170" width="116" height="62" rx="6" class="acc" stroke-width="2"/>
+  <text x="196" y="190" text-anchor="middle" class="txt" font-size="12">DSP ②</text>
+  <text x="196" y="207" text-anchor="middle" class="txt t-mono" font-size="10.5">A000_0000h–</text>
+  <text x="196" y="222" text-anchor="middle" class="txt t-mono" font-size="10.5">A0FF_FFFFh</text>
+  <text x="134" y="260" text-anchor="middle" class="txt-muted zh" font-size="11.5">比對 Memory Base／Limit 視窗</text>
+  <text x="134" y="260" text-anchor="middle" class="txt-muted en" font-size="11.5">compare with Memory Base/Limit</text>
+  <text x="134" y="280" text-anchor="middle" class="txt-muted" font-size="11">MRd · MWr · IO · AtomicOp</text>
+  <!-- panel B -->
+  <rect x="272" y="6" width="256" height="288" rx="10" class="fill-soft"/>
+  <text x="400" y="28" text-anchor="middle" class="txt zh" font-size="14" font-weight="700">ID 路由</text>
+  <text x="400" y="28" text-anchor="middle" class="txt en" font-size="14" font-weight="700">ID routing</text>
+  <text x="400" y="52" text-anchor="middle" class="txt t-mono" font-size="12">CplD → 05:00.0</text>
+  <line x1="400" y1="58" x2="400" y2="84" class="s-acc" stroke-width="3"/>
+  <rect x="330" y="84" width="140" height="42" rx="8" class="sw" stroke-width="2"/>
+  <text x="400" y="110" text-anchor="middle" class="txt" font-size="13">Switch</text>
+  <line x1="366" y1="126" x2="338" y2="170" class="s-muted" stroke-width="2" stroke-dasharray="5 4"/>
+  <line x1="434" y1="126" x2="462" y2="170" class="s-acc" stroke-width="4"/>
+  <rect x="280" y="170" width="116" height="62" rx="6" class="fill-panel stroke-line" stroke-width="1.5"/>
+  <text x="338" y="194" text-anchor="middle" class="txt" font-size="12">DSP ①</text>
+  <text x="338" y="216" text-anchor="middle" class="txt-muted t-mono" font-size="11">bus 3–3</text>
+  <rect x="404" y="170" width="116" height="62" rx="6" class="acc" stroke-width="2"/>
+  <text x="462" y="194" text-anchor="middle" class="txt" font-size="12">DSP ②</text>
+  <text x="462" y="216" text-anchor="middle" class="txt t-mono" font-size="11">bus 4–6</text>
+  <text x="400" y="260" text-anchor="middle" class="txt-muted zh" font-size="11.5">比對 Secondary–Subordinate</text>
+  <text x="400" y="260" text-anchor="middle" class="txt-muted en" font-size="11.5">compare with Secondary–Subordinate</text>
+  <text x="400" y="280" text-anchor="middle" class="txt-muted" font-size="11">Cfg · Cpl/CplD · Msg (r=010)</text>
+  <!-- panel C -->
+  <rect x="538" y="6" width="256" height="288" rx="10" class="fill-soft"/>
+  <text x="666" y="28" text-anchor="middle" class="txt zh" font-size="14" font-weight="700">隱含路由（Message）</text>
+  <text x="666" y="28" text-anchor="middle" class="txt en" font-size="14" font-weight="700">Implicit (messages)</text>
+  <rect x="606" y="42" width="120" height="30" rx="6" class="acc" stroke-width="1.5"/>
+  <text x="666" y="62" text-anchor="middle" class="txt" font-size="12">Root Complex</text>
+  <rect x="606" y="118" width="120" height="36" rx="8" class="sw" stroke-width="2"/>
+  <text x="666" y="141" text-anchor="middle" class="txt" font-size="12">Switch</text>
+  <line x1="636" y1="118" x2="636" y2="76" class="s-tl" stroke-width="3"/>
+  <polygon points="636,72 630,84 642,84" class="c-tl"/>
+  <text x="630" y="100" text-anchor="end" class="txt t-mono" font-size="11">000</text>
+  <text x="630" y="113" text-anchor="end" class="txt-muted zh" font-size="10.5">送往 RC</text>
+  <text x="630" y="113" text-anchor="end" class="txt-muted en" font-size="10.5">to the RC</text>
+  <line x1="696" y1="72" x2="696" y2="114" class="s-dll" stroke-width="3"/>
+  <polygon points="696,118 690,106 702,106" class="c-dll"/>
+  <line x1="640" y1="154" x2="600" y2="196" class="s-dll" stroke-width="3"/>
+  <line x1="692" y1="154" x2="732" y2="196" class="s-dll" stroke-width="3"/>
+  <text x="704" y="100" class="txt t-mono" font-size="11">011</text>
+  <text x="704" y="113" class="txt-muted zh" font-size="10.5">由 RC 廣播</text>
+  <text x="704" y="113" class="txt-muted en" font-size="10.5">broadcast</text>
+  <rect x="562" y="196" width="76" height="28" rx="6" class="fill-panel stroke-line" stroke-width="1.5"/><text x="600" y="215" text-anchor="middle" class="txt" font-size="11">EP</text>
+  <rect x="694" y="196" width="76" height="28" rx="6" class="fill-panel stroke-line" stroke-width="1.5"/><text x="732" y="215" text-anchor="middle" class="txt" font-size="11">EP</text>
+  <text x="666" y="252" text-anchor="middle" class="txt t-mono" font-size="11">100</text>
+  <text x="666" y="268" text-anchor="middle" class="txt-muted zh" font-size="10.5">Local：在接收端終止</text>
+  <text x="666" y="268" text-anchor="middle" class="txt-muted en" font-size="10.5">local: terminate at receiver</text>
+  <text x="666" y="286" text-anchor="middle" class="txt-muted" font-size="10.5">001 addr · 010 ID · 101 gather→RC</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 2-3　三種路由方式。位址路由用第 01 章設定的記憶體視窗，ID 路由用 Bus Number 範圍，Message 的 r[2:0] 直接指定方向。</span><span class="en">Figure 2-3　The three routing methods. Address routing uses the memory windows from Chapter 01, ID routing uses bus-number ranges, and a message's r[2:0] names the direction directly.</span></figcaption>
+</figure>
+
+<div class="table-wrap"><table>
+<tr><th>r[2:0]</th><th><span class="zh">Message 路由（Table 2-20）</span><span class="en">Message routing (Table 2-20)</span></th><th><span class="zh">例子</span><span class="en">Example</span></th></tr>
+<tr><td class="mono">000</td><td><span class="zh">送往 Root Complex</span><span class="en">Routed to the Root Complex</span></td><td><span class="zh">錯誤訊息 ERR_COR／ERR_FATAL、PM_PME</span><span class="en">ERR_COR / ERR_FATAL, PM_PME</span></td></tr>
+<tr><td class="mono">001</td><td><span class="zh">依位址路由</span><span class="en">Routed by address</span></td><td><span class="zh">本規格定義的 Message 都不用位址路由</span><span class="en">No message defined in the base spec uses it</span></td></tr>
+<tr><td class="mono">010</td><td><span class="zh">依 ID 路由（目標 BDF 放在 byte 8–9）</span><span class="en">Routed by ID (target BDF in bytes 8–9)</span></td><td><span class="zh">Vendor-Defined Message 等</span><span class="en">Vendor-defined messages, etc.</span></td></tr>
+<tr><td class="mono">011</td><td><span class="zh">由 Root Complex 廣播</span><span class="en">Broadcast from the Root Complex</span></td><td>PME_Turn_Off</td></tr>
+<tr><td class="mono">100</td><td><span class="zh">Local：在接收端終止</span><span class="en">Local: terminate at receiver</span></td><td>Assert_INTA (<span class="zh">Code</span><span class="en">code</span> 20h)</td></tr>
+<tr><td class="mono">101</td><td><span class="zh">收集後送往 Root Complex</span><span class="en">Gathered and routed to the RC</span></td><td>PME_TO_Ack</td></tr>
+<tr><td class="mono">110–111</td><td><span class="zh">保留，在接收端終止</span><span class="en">Reserved: terminate at receiver</span></td><td>—</td></tr>
+</table></div>
+
+<p class="zh"><b>為什麼要有 Posted？</b>寫入如果都要等確認，CPU 每次寫 MMIO 就得停下來等一個來回。Posted Write 送出即完成，代價是 Requester 不知道寫入何時真正生效；需要確定時，常見做法是用相同的 TC、不設 Relaxed Ordering 或 IDO，對同一裝置再讀一次（Non-Posted），利用第 03 章的排序規則確保之前的寫入已到達。</p>
+<p class="en"><b>Why posted at all?</b> If every write waited for an acknowledgement, the CPU would stall for a round trip on each MMIO write. A posted write is done as soon as it is sent; the cost is that the requester does not know when it actually takes effect. When it needs to know, the usual trick is to read from the same device (non-posted) using the same TC and without Relaxed Ordering or IDO, and rely on the ordering rules of Chapter 03 to guarantee the earlier writes have landed.</p>
+
+<!-- ===================================================== 5 -->
+<h2 id="completion"><span class="zh">5. Completion 與讀取切割</span><span class="en">5. Completions and split reads</span></h2>
+<p class="zh">Non-Flit Mode 的 Completion Header 固定是 3DW（圖 2-2 最下面兩列）。重要欄位：</p>
+<p class="en">A Non-Flit Mode completion header is always 3DW (the bottom two rows of Figure 2-2). The important fields:</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">欄位</span><span class="en">Field</span></th><th><span class="zh">意義</span><span class="en">Meaning</span></th></tr>
+<tr><td class="mono">Completer ID</td><td><span class="zh">回應者的 BDF。</span><span class="en">The completer's BDF.</span></td></tr>
+<tr><td class="mono">Requester ID, Tag</td><td><span class="zh">從請求抄回來，Completion 依 Requester ID 做 ID 路由回去。</span><span class="en">Copied from the request; the completion is ID-routed back using the Requester ID.</span></td></tr>
+<tr><td class="mono">Cpl Status[2:0]</td><td><span class="zh">000 SC（成功）、001 <span class="g">UR</span>（不支援）、010 <span class="g">RRS</span>（請重試，僅限 Configuration）、100 <span class="g">CA</span>（Completer 放棄）；其他值保留，收到時當作 UR（Table 2-37）。失敗的 Completion 用不帶資料的 Cpl，且是這個請求的最後一個 Completion。</span><span class="en">000 SC (success), 001 <span class="g">UR</span> (unsupported), 010 <span class="g">RRS</span> (retry, configuration only), 100 <span class="g">CA</span> (completer abort); other values are reserved and handled as UR (Table 2-37). A failed completion is a Cpl with no data and is the request's final completion.</span></td></tr>
+<tr><td class="mono">BCM</td><td><span class="zh">Byte Count Modified：只有 PCI-X Completer 會設；PCIe Completer 絕不可設。</span><span class="en">Byte Count Modified: set only by PCI-X completers; PCIe completers must never set it.</span></td></tr>
+<tr><td class="mono">Byte Count[11:0]</td><td><span class="zh"><span class="g" data-term="Byte Count"><b>包含這一個在內，還剩多少 bytes</b></span> 沒送完；0 代表 4096。非記憶體讀取的 Completion 固定為 4，AtomicOp 等於運算元大小。</span><span class="en"><span class="g" data-term="Byte Count"><b>How many bytes are still to come, including this completion</b></span>; 0 means 4096. Completions for non-memory requests carry 4; AtomicOp completions carry the operand size.</span></td></tr>
+<tr><td class="mono">Lower Address[6:0]</td><td><span class="zh"><span class="g" data-term="Lower Address">這個 Completion 第一個有效 byte 位址的最低 7 bits</span>，讓 Requester 知道資料在 DW 內的對齊。只對 Memory Read 有意義；其他 Completion 為 0，AtomicOp 為保留。</span><span class="en"><span class="g" data-term="Lower Address">The low 7 bits of the byte address of this completion's first valid byte</span>, so the requester knows the alignment. Meaningful only for memory reads; 0 for other completions and reserved for AtomicOps.</span></td></tr>
+</table></div>
+
+<h3><span class="zh">RCB：可以在哪裡切</span><span class="en">RCB: where splits may happen</span></h3>
+<p class="zh">一個大的 Memory Read 可以用多個 CplD 回應，但切點不是任意的。<b><span class="g" data-term="RCB">Read Completion Boundary</span></b>（RCB）規定（§2.3.1.1）：</p>
+<p class="en">A large memory read may be answered by several CplDs, but not at arbitrary points. The <b><span class="g" data-term="RCB">Read Completion Boundary</span></b> (RCB) rules (§2.3.1.1):</p>
+<ul class="zh">
+  <li>Root Complex 的 RCB 是 64 或 128 bytes（Link Control 暫存器的 RCB 位元）；其他所有元件一律 128 bytes。</li>
+  <li>不跨越任何 RCB 邊界的請求，<b>必須</b>用單一 Completion 完成。</li>
+  <li>要切時：第一個 Completion 從請求起點開始，結束在 RCB 的倍數（或請求終點）；中間的 Completion 都是 RCB 的整數倍；最後一個結束在請求終點。</li>
+  <li>多個 Completion 必須依位址遞增順序送出；每個的 payload 都不可超過 MPS。</li>
+</ul>
+<ul class="en">
+  <li>A Root Complex's RCB is 64 or 128 bytes (the RCB bit in Link Control); every other component uses 128 bytes.</li>
+  <li>A request that does not cross any RCB boundary <b>must</b> be completed with a single completion.</li>
+  <li>When splitting: the first completion starts at the request's start and ends on an RCB multiple (or at the request's end); middle completions are whole multiples of RCB; the last ends at the request's end.</li>
+  <li>Multiple completions must be sent in increasing address order, and each payload must not exceed MPS.</li>
+</ul>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 800 236" role="img" aria-label="Four legal ways to complete a 192-byte read at address 10000h with RCB 64">
+  <g class="txt-muted t-mono" font-size="11" text-anchor="middle">
+    <text x="150" y="22">1_0000h</text><text x="363" y="22">1_0040h</text><text x="577" y="22">1_0080h</text><text x="790" y="22" text-anchor="end">1_00C0h</text>
+  </g>
+  <line x1="150" y1="28" x2="150" y2="222" class="s-muted" stroke-width="1.5"/>
+  <line x1="363" y1="28" x2="363" y2="222" class="s-muted" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <line x1="577" y1="28" x2="577" y2="222" class="s-muted" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <line x1="790" y1="28" x2="790" y2="222" class="s-muted" stroke-width="1.5"/>
+  <g font-size="12">
+    <text x="10" y="58" class="txt zh">① 1 個 CplD</text><text x="10" y="58" class="txt en">① 1 CplD</text>
+    <rect x="152" y="38" width="636" height="34" rx="5" class="tl" stroke-width="1.5"/>
+    <text x="470" y="60" text-anchor="middle" class="txt t-mono">192 B · BC=C0h · LA=00h</text>
+    <text x="10" y="104" class="txt">② 128 + 64</text>
+    <rect x="152" y="84" width="423" height="34" rx="5" class="tl" stroke-width="1.5"/>
+    <text x="363" y="106" text-anchor="middle" class="txt t-mono">BC=C0h · LA=00h</text>
+    <rect x="579" y="84" width="209" height="34" rx="5" class="dll" stroke-width="1.5"/>
+    <text x="683" y="106" text-anchor="middle" class="txt t-mono">BC=40h · LA=00h</text>
+    <text x="10" y="150" class="txt">③ 64 + 128</text>
+    <rect x="152" y="130" width="209" height="34" rx="5" class="tl" stroke-width="1.5"/>
+    <text x="256" y="152" text-anchor="middle" class="txt t-mono">BC=C0h · LA=00h</text>
+    <rect x="365" y="130" width="423" height="34" rx="5" class="dll" stroke-width="1.5"/>
+    <text x="576" y="152" text-anchor="middle" class="txt t-mono">BC=80h · LA=40h</text>
+    <text x="10" y="196" class="txt">④ 64 + 64 + 64</text>
+    <rect x="152" y="176" width="209" height="34" rx="5" class="tl" stroke-width="1.5"/>
+    <text x="256" y="198" text-anchor="middle" class="txt t-mono">BC=C0h · LA=00h</text>
+    <rect x="365" y="176" width="210" height="34" rx="5" class="dll" stroke-width="1.5"/>
+    <text x="470" y="198" text-anchor="middle" class="txt t-mono">BC=80h · LA=40h</text>
+    <rect x="579" y="176" width="209" height="34" rx="5" class="phy" stroke-width="1.5"/>
+    <text x="683" y="198" text-anchor="middle" class="txt t-mono">BC=40h · LA=00h</text>
+  </g>
+</svg>
+</div>
+<figcaption><span class="zh">圖 2-4　規格 §2.3.1.1 的例子：位址 1_0000h、長度 C0h（192 bytes）、Root Complex RCB = 64 B，共有四種合法回應（假設 MPS ≥ 256 B）。Byte Count 永遠是「從這裡到結尾」，Lower Address 在 RCB 64 時的第 6 bit 會跟著切點變化。</span><span class="en">Figure 2-4　The example from spec §2.3.1.1: address 1_0000h, length C0h (192 bytes), Root Complex RCB = 64 B — four legal responses (assuming MPS ≥ 256 B). Byte Count is always "from here to the end", and with a 64-byte RCB bit 6 of Lower Address follows the split point.</span></figcaption>
+</figure>
+
+<p class="zh">相關的兩個 Device Control 暫存器欄位：<span class="g">MPS</span>（Max_Payload_Size，預設 128 B，最大 4 KB）限制每個 TLP 的 payload；<span class="g">MRRS</span>（Max_Read_Request_Size，預設 512 B）限制一個讀請求的 Length。Requester 也必須自己把跨越 4 KB 邊界的讀取拆開。下面的模型把整個流程串起來。</p>
+<p class="en">Two related Device Control fields: <span class="g">MPS</span> (Max_Payload_Size, default 128 B, maximum 4 KB) limits each TLP's payload; <span class="g">MRRS</span> (Max_Read_Request_Size, default 512 B) limits a read request's Length. The requester must also split reads that would cross a 4 KB boundary itself. The model below strings the whole process together.</p>
+
+<div class="widget" id="split-widget">
+  <div class="w-head">✂️ <span class="zh">讀取 Completion 切割器</span><span class="en">Read-completion splitter</span><span class="hint" id="sp-hint"></span></div>
+  <div class="w-body">
+    <div class="w-controls">
+      <label><span class="zh">起始位址</span><span class="en">Address</span> <input id="sp-addr" size="12" class="mono" value="10000020"></label>
+      <label><span class="zh">長度（bytes）</span><span class="en">Length (bytes)</span> <input id="sp-len" size="6" class="mono" value="256"></label>
+      <label>RCB <select id="sp-rcb"><option value="64" selected>64 B (RC)</option><option value="128">128 B</option></select></label>
+      <label>MPS <select id="sp-mps"></select></label>
+      <label>MRRS <select id="sp-mrrs"></select></label>
+    </div>
+    <div class="w-controls">
+      <label><span class="zh">Completer 策略</span><span class="en">Completer strategy</span> <select id="sp-mode"></select></label>
+    </div>
+    <svg viewBox="0 0 800 120" id="sp-svg" role="img" aria-label="Completion split strip"></svg>
+    <div class="table-wrap"><table id="sp-table" style="font-size:.86rem"></table></div>
+    <div class="w-log" id="sp-out"></div>
+  </div>
+</div>
+
+<div class="box ok">
+  <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
+  <p class="zh">最少要 <b>3 個</b>，不是 2 個：起點 <code>...20h</code> 不在 RCB 邊界上，第一個 CplD 最多只能到 <code>...20h + 128 = ...A0h</code>，往下取 64 的倍數就是 <code>...80h</code>（96 bytes）。第二個 <code>...80h–...100h</code>（128 bytes），第三個剩下 32 bytes。第二個 CplD 的 Byte Count 是 <b>160</b>（<code>120h − 80h = A0h</code>），也就是「從我開始還剩多少」，不是它自己的 128 bytes。這是「盡量裝滿」的切法；第一筆只送到 <code>...40h</code> 的 32 + 128 + 96 也合法，那第二筆的 Byte Count 就是 224。把 MPS 改成 256，就會變回 1 個。</p>
+  <p class="en">At least <b>3</b>, not 2: the start <code>...20h</code> is not on an RCB boundary, so the first CplD may go no further than <code>...20h + 128 = ...A0h</code>, rounded down to a multiple of 64: <code>...80h</code> (96 bytes). The second covers <code>...80h–...100h</code> (128 bytes) and the third the last 32 bytes. The second CplD's Byte Count is <b>160</b> (<code>120h − 80h = A0h</code>) — "how much is left from me on", not its own 128 bytes. That is the greedy split; stopping the first CplD at <code>...40h</code> (32 + 128 + 96) is also legal and gives the second a Byte Count of 224. Change MPS to 256 and it becomes a single completion.</p>
+</div>
+
+<!-- ===================================================== 6 -->
+<h2 id="flit"><span class="zh">6. Flit Mode 的 Header 有什麼不同</span><span class="en">6. What changes in Flit Mode headers</span></h2>
+<p class="zh">PCIe 6.0 起的 Flit Mode（64 GT/s 必須使用，較低速率也可以用）把 TLP 放進固定大小的 <span class="g">Flit</span>，Header 也重新設計（§2.2.1.2）。這裡只看大方向，細節之後的章節再談：</p>
+<p class="en">From PCIe 6.0, <span class="g">Flit Mode</span> (required at 64 GT/s, optional at lower rates) packs TLPs into fixed-size <span class="g">Flit</span>s, and the header was redesigned (§2.2.1.2). Here is the big picture; details come in later chapters:</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 800 176" role="img" aria-label="Non-Flit Mode versus Flit Mode TLP layout">
+  <text x="8" y="50" class="txt" font-size="13" font-weight="700">Non-Flit</text>
+  <g font-size="12" text-anchor="middle">
+    <rect x="100" y="26" width="110" height="40" rx="6" class="sw" stroke-width="1.5" stroke-dasharray="5 3"/><text x="155" y="51" class="txt">Prefix(es)</text>
+    <rect x="212" y="26" width="200" height="40" rx="6" class="tl" stroke-width="2"/><text x="312" y="45" class="txt">Header 3/4 DW</text><text x="312" y="60" class="txt-muted t-mono" font-size="10">Fmt[2:0] + Type[4:0]</text>
+    <rect x="414" y="26" width="250" height="40" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="539" y="51" class="txt">Data</text>
+    <rect x="666" y="26" width="120" height="40" rx="6" class="dll" stroke-width="1.5" stroke-dasharray="5 3"/><text x="726" y="51" class="txt">ECRC (TD)</text>
+  </g>
+  <text x="8" y="126" class="txt" font-size="13" font-weight="700">Flit Mode</text>
+  <g font-size="12" text-anchor="middle">
+    <rect x="100" y="102" width="200" height="40" rx="6" class="tl" stroke-width="2"/><text x="200" y="121" class="txt">Header Base</text><text x="200" y="136" class="txt-muted t-mono" font-size="10">Type[7:0] · OHC · TS</text>
+    <rect x="302" y="102" width="150" height="40" rx="6" class="sw" stroke-width="1.5" stroke-dasharray="5 3"/><text x="377" y="121" class="txt">OHC 0–7 DW</text><text x="377" y="136" class="txt-muted t-mono" font-size="10">A · B · C · E</text>
+    <rect x="454" y="102" width="210" height="40" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="559" y="127" class="txt">Data</text>
+    <rect x="666" y="102" width="120" height="40" rx="6" class="dll" stroke-width="1.5" stroke-dasharray="5 3"/><text x="726" y="127" class="txt">Trailer (TS)</text>
+  </g>
+  <text x="400" y="166" text-anchor="middle" class="txt-muted zh" font-size="11.5">虛線＝選用。Prefix 的內容移進 OHC；TD／ECRC 改由 TS[2:0] 指出的 Trailer（ECRC 或 IDE MAC）。</text>
+  <text x="400" y="166" text-anchor="middle" class="txt-muted en" font-size="11.5">Dashed = optional. Prefix content moves into OHC; TD/ECRC becomes a trailer (ECRC or IDE MAC) indicated by TS[2:0].</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 2-5　Non-Flit Mode 與 Flit Mode 的 TLP 組成（§2.2.1.2）。</span><span class="en">Figure 2-5　TLP layout in Non-Flit Mode and Flit Mode (§2.2.1.2).</span></figcaption>
+</figure>
+
+<ul class="zh">
+  <li><b>單一 8-bit Type</b>：沒有 Fmt；Type[7:0] 直接決定種類與 Header Base 大小（Table 2-5）。Type 00h 變成 NOP TLP，所以 32-bit MRd 改用 <code>03h</code>，翻譯時必須改值。</li>
+  <li><b><span class="g" data-term="OHC">OHC</span>（Orthogonal Header Content）</b>：Header Base 後面 0–7 DW 的選用內容，由 OHC[4:0] 指出有哪些（依 A、B、C、E 順序）。記憶體請求一律可以帶 OHC-A1，而且需要它所含的任何欄位時就必須帶，例如非預設的 Byte Enables 或 PASID；沒帶時 BE 用隱含值（1 DW 時 First BE = 1111b）。</li>
+  <li><b>Trailer</b>：TS[2:0] 指出 TLP 尾端有沒有 ECRC 或 IDE 的 MAC，取代 TD 位元。</li>
+  <li><b>其他</b>：Tag 為 14 bits；沒有 BCM；Lower Address 的位元在 Header 中不連續；UIO 只存在於 Flit Mode。</li>
+  <li><b>轉換</b>：Switch／Root Port 在 Flit Mode 與 Non-Flit Mode 的 Link 之間轉送時會翻譯 Header；無法翻譯的 TLP 在出口被擋下；處理方式依 FC 類型而定，例如 UIO 請求被擋下時不回報錯誤，其他類型則可能記錄 TLP Translation Egress Blocked 錯誤（§2.2.1.2）。</li>
+</ul>
+<ul class="en">
+  <li><b>One 8-bit Type</b>: no Fmt; Type[7:0] alone selects the kind and the Header Base size (Table 2-5). Type 00h became the NOP TLP, so a 32-bit MRd uses <code>03h</code> and the value must change on translation.</li>
+  <li><b><span class="g" data-term="OHC">OHC</span> (Orthogonal Header Content)</b>: 0–7 optional DWs after the Header Base, flagged by OHC[4:0] (in A, B, C, E order). Any memory request may carry OHC-A1, and must carry it when it needs a field it holds, such as non-default byte enables or a PASID; without it the BEs take implied values (First BE = 1111b for 1 DW).</li>
+  <li><b>Trailer</b>: TS[2:0] says whether an ECRC or an IDE MAC follows the TLP, replacing the TD bit.</li>
+  <li><b>Other changes</b>: 14-bit tags; no BCM; the Lower Address bits are not contiguous in the header; UIO exists only in Flit Mode.</li>
+  <li><b>Translation</b>: switches and root ports translate headers between Flit Mode and Non-Flit Mode links; a TLP that cannot be translated is blocked at the egress port. The handling depends on its FC type: a blocked UIO request reports no error, while other types may log a TLP Translation Egress Blocked error (§2.2.1.2).</li>
+</ul>
+
+<!-- ===================================================== pitfalls -->
+<h2 id="pitfalls"><span class="zh">7. 常見誤解</span><span class="en">7. Common misconceptions</span></h2>
+<div class="box warn">
+<ul class="zh">
+  <li><b>「Configuration Write、I/O Write 是 Posted」</b>：它們都是 Non-Posted，一定有 Completion。Posted 的只有 Memory Write 與 Message（DMWr 雖然是寫入也是 Non-Posted）。</li>
+  <li><b>「Length 是 byte 數」</b>：Length 以 DW 為單位，0 代表 1024 DW。實際的 byte 範圍要看 Byte Enables（請求）或 Byte Count／Lower Address（Completion）。</li>
+  <li><b>「Byte Count 是這個 CplD 帶了多少資料」</b>：它是「包含這一個在內還剩多少」。只有最後一個 CplD 的 Byte Count 等於它自己的資料量。</li>
+  <li><b>「RCB 規定每個 Completion 都是 64／128 bytes」</b>：RCB 只規定<b>能在哪裡切</b>。Completer 可以一次回到 MPS 那麼大；不跨 RCB 邊界的請求甚至不准切。</li>
+  <li><b>「Completion 靠位址找回去」</b>：Completion 用 Requester ID 做 ID 路由；Lower Address 只有 7 bits，只用來表達對齊。</li>
+  <li><b>「64-bit 系統就該用 4DW Header」</b>：位址低於 4 GB 時必須用 3DW 格式，收到 4DW 但高 32 bits 為 0 的請求，行為未定義。</li>
+  <li><b>「Flit Mode 只是把舊 Header 塞進 Flit」</b>：Header 本身改了——8-bit Type、OHC、TS Trailer，連 MRd 的 Type 值都不同。</li>
+</ul>
+<ul class="en">
+  <li><b>"Configuration and I/O writes are posted."</b> Both are non-posted and always get a completion. Only memory writes and messages are posted (DMWr is a write, yet non-posted).</li>
+  <li><b>"Length is in bytes."</b> Length counts DWs, and 0 means 1024 DW. The exact byte range comes from the byte enables (requests) or Byte Count / Lower Address (completions).</li>
+  <li><b>"Byte Count is how much data this CplD carries."</b> It is how much remains, including this one. Only the last CplD's Byte Count equals its own data size.</li>
+  <li><b>"RCB makes every completion 64/128 bytes."</b> RCB only says <b>where splits may happen</b>. A completer may send up to MPS at once, and a request that crosses no RCB boundary must not be split at all.</li>
+  <li><b>"Completions find their way back by address."</b> Completions are ID-routed with the Requester ID; Lower Address is only 7 bits and only expresses alignment.</li>
+  <li><b>"64-bit systems should always use 4DW headers."</b> Below 4 GB the 3DW format is mandatory; a 4DW request whose upper 32 bits are zero has unspecified behaviour at the receiver.</li>
+  <li><b>"Flit Mode just puts the old header in a flit."</b> The header itself changed — an 8-bit Type, OHC, a TS trailer — and even MRd has a different Type value.</li>
+</ul>
+</div>
+
+<!-- ===================================================== spec -->
+<h2 id="spec"><span class="zh">8. 規格導讀</span><span class="en">8. Reading the spec</span></h2>
+<p class="zh">對應 <i>PCI Express Base Specification Rev 6.4</i>。<span class="read-1">必讀</span>＝第一次就讀；<span class="read-2">略讀/查閱</span>＝知道有這回事、需要時查；<span class="read-3">先跳過</span>＝之後再說。</p>
+<p class="en">Refers to <i>PCI Express Base Specification Rev 6.4</i>. <span class="read-1">Read</span> = first pass; <span class="read-2">Skim / Look up</span> = know it exists, consult as needed; <span class="read-3">Skip</span> = later.</p>
+<div class="table-wrap"><table class="specmap">
+<tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr>
+<tr><td>§2.1–2.1.1.4</td><td><span class="zh">四個位址空間與交易種類，<b>Table 2-1</b>。</span><span class="en">The four address spaces and transaction types, <b>Table 2-1</b>.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§2.1.2</td><td><span class="zh">封包格式總覽、byte／bit 的畫法。</span><span class="en">Packet format overview; how bytes and bits are drawn.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§2.2.1.1</td><td><span class="zh">Non-Flit Mode 共同 Header（Figure 2-5）、<b>Table 2-2、2-3</b>。</span><span class="en">Non-Flit Mode common header (Figure 2-5), <b>Tables 2-2 and 2-3</b>.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§2.2.1.2</td><td><span class="zh">Flit Mode Header、Table 2-5、OHC（Table 2-6）。</span><span class="en">Flit Mode header, Table 2-5, OHC (Table 2-6).</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§2.2.2, §2.2.3</td><td><span class="zh">帶資料 TLP 的規則（MPS、4 KB 邊界）；TLP Digest（ECRC）。</span><span class="en">Rules for TLPs with data (MPS, 4 KB boundary); TLP Digest (ECRC).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§2.2.4</td><td><span class="zh">位址路由、ID 路由。</span><span class="en">Address and ID routing.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§2.2.5</td><td><span class="zh">First／Last DW Byte Enable 規則。</span><span class="en">First/Last DW byte-enable rules.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§2.2.6</td><td><span class="zh">Transaction Descriptor：Transaction ID、Tag（Table 2-11）、Attr、TC。</span><span class="en">Transaction descriptor: Transaction ID, Tag (Table 2-11), Attr, TC.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§2.2.7</td><td><span class="zh">Memory／I/O／Configuration 請求規則（TPH 細節 §2.2.7.1.1 可跳過）。</span><span class="en">Memory / I/O / configuration request rules (TPH details in §2.2.7.1.1 can wait).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§2.2.8</td><td><span class="zh">Message 規則與 Table 2-20 路由；各種 Message 在相關章節再查。</span><span class="en">Message rules and Table 2-20 routing; individual messages belong to later chapters.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§2.2.9</td><td><span class="zh">Completion 格式、<b>Table 2-37</b> Completion Status。</span><span class="en">Completion format, <b>Table 2-37</b> Completion Status.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§2.2.10</td><td><span class="zh">TLP Prefix 規則。</span><span class="en">TLP prefix rules.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+<tr><td>§2.3.1, §2.3.1.1</td><td><span class="zh">請求處理（UR／CA）；讀取資料回傳：RCB、Byte Count、Lower Address（Table 2-40、2-41）。</span><span class="en">Request handling (UR/CA); data return for reads: RCB, Byte Count, Lower Address (Tables 2-40, 2-41).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§2.3.2</td><td><span class="zh">Completion 處理規則（Unexpected Completion 等）。</span><span class="en">Completion handling rules (unexpected completions, etc.).</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§6.15, §6.32, §6.34</td><td><span class="zh">AtomicOps、DMWr、UIO 的完整規則。</span><span class="en">Full rules for AtomicOps, DMWr and UIO.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+</table></div>
+
+<!-- ===================================================== quiz -->
+<h2 id="quiz"><span class="zh">9. 自我檢測</span><span class="en">9. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">1. 某 TLP 的 DW0 是 <code>6000_0010h</code>。它是什麼？</span><span class="en">1. A TLP's DW0 is <code>6000_0010h</code>. What is it?</span></div>
+    <label><input type="radio" value="a"><span class="zh">4DW Header 的 MRd，讀 16 DW</span><span class="en">An MRd with a 4DW header, reading 16 DW</span></label>
+    <label><input type="radio" value="b"><span class="zh">4DW Header 的 MWr，帶 16 DW（64 bytes）資料</span><span class="en">An MWr with a 4DW header carrying 16 DW (64 bytes)</span></label>
+    <label><input type="radio" value="c"><span class="zh">3DW Header 的 MWr，帶 16 bytes 資料</span><span class="en">An MWr with a 3DW header carrying 16 bytes</span></label>
+    <label><input type="radio" value="d">CplD</label>
+    <div class="explain"><span class="zh">Byte 0 = 60h = 011_00000b：Fmt 011（4DW、帶資料）、Type 00000 → MWr。Length = 010h = 16 DW = 64 bytes。</span><span class="en">Byte 0 = 60h = 011_00000b: Fmt 011 (4DW, with data), Type 00000 → MWr. Length = 010h = 16 DW = 64 bytes.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">2. 下列哪一個是 Posted 請求？</span><span class="en">2. Which of these is a posted request?</span></div>
+    <label><input type="radio" value="a">CfgWr0</label>
+    <label><input type="radio" value="b">IOWr</label>
+    <label><input type="radio" value="c"><span class="zh">送出 MSI-X 中斷的寫入</span><span class="en">The write that signals an MSI-X interrupt</span></label>
+    <label><input type="radio" value="d">FetchAdd</label>
+    <div class="explain"><span class="zh">MSI-X 就是一個 MWr，屬於 Posted。Configuration Write、I/O Write 與 AtomicOp 都是 Non-Posted，一定會收到 Completion。</span><span class="en">An MSI-X interrupt is an MWr, which is posted. Configuration writes, I/O writes and AtomicOps are non-posted and always get a completion.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">3. 一個從 <code>1_0000h</code> 讀 512 bytes 的 MRd，由 4 個各 128 bytes 的 CplD 回應。第 3 個 CplD 的 Byte Count 是？</span><span class="en">3. A 512-byte MRd from <code>1_0000h</code> is answered by four 128-byte CplDs. What is the third CplD's Byte Count?</span></div>
+    <label><input type="radio" value="a">128</label>
+    <label><input type="radio" value="b">256</label>
+    <label><input type="radio" value="c">384</label>
+    <label><input type="radio" value="d">512</label>
+    <div class="explain"><span class="zh">Byte Count 是「包含自己還剩多少」：512、384、256、128。第 3 個是 256；它的 Lower Address 是 00h。</span><span class="en">Byte Count is "what remains, including me": 512, 384, 256, 128. The third is 256, and its Lower Address is 00h.</span></div>
+  </div>
+  <div class="q" data-answer="d">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span><span class="zh">4. 打開 §2.2.9.1 的 Table 2-37。Completion Status = <code>010b</code> 代表什麼？</span><span class="en">4. Open Table 2-37 in §2.2.9.1. What does Completion Status <code>010b</code> mean?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Successful Completion（SC）</span><span class="en">Successful Completion (SC)</span></label>
+    <label><input type="radio" value="b"><span class="zh">Unsupported Request（UR）</span><span class="en">Unsupported Request (UR)</span></label>
+    <label><input type="radio" value="c"><span class="zh">Completer Abort（CA）</span><span class="en">Completer Abort (CA)</span></label>
+    <label><input type="radio" value="d"><span class="zh">Request Retry Status（RRS）</span><span class="en">Request Retry Status (RRS)</span></label>
+    <div class="explain"><span class="zh">000 SC、001 UR、010 RRS、100 CA，其餘保留。RRS 舊稱 CRS，只用於 Configuration 請求（第 01 章：裝置還沒準備好）。</span><span class="en">000 SC, 001 UR, 010 RRS, 100 CA; the rest are reserved. RRS, formerly CRS, applies only to configuration requests (Chapter 01: the device is not ready yet).</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">5. Requester 用 4DW Header 送出 MRd，位址是 <code>0000_0000_F000_0000h</code>。這合規嗎？</span><span class="en">5. A requester sends an MRd with a 4DW header and address <code>0000_0000_F000_0000h</code>. Is that allowed?</span></div>
+    <label><input type="radio" value="a"><span class="zh">不行：低於 4 GB 的位址必須用 3DW 格式</span><span class="en">No: addresses below 4 GB must use the 3DW format</span></label>
+    <label><input type="radio" value="b"><span class="zh">可以，和 3DW 完全等價</span><span class="en">Yes, it is exactly equivalent to 3DW</span></label>
+    <label><input type="radio" value="c"><span class="zh">只有 AT = 10b（已轉譯）時可以</span><span class="en">Only when AT = 10b (translated)</span></label>
+    <label><input type="radio" value="d"><span class="zh">可以，Switch 會自動改成 3DW</span><span class="en">Yes, switches convert it to 3DW</span></label>
+    <div class="explain"><span class="zh">§2.2.4.1：位址低於 4 GB 時 Requester 必須用 32-bit 格式；收到這種 4DW 請求時，接收端的行為未定義。</span><span class="en">§2.2.4.1: below 4 GB requesters must use the 32-bit format; a receiver's behaviour on such a 4DW request is unspecified.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">6. Completer 的 RCB 是 64 bytes，收到從 <code>1000_0010h</code> 讀 48 bytes 的請求。它可以怎麼回？</span><span class="en">6. A completer with a 64-byte RCB receives a 48-byte read starting at <code>1000_0010h</code>. How may it answer?</span></div>
+    <label><input type="radio" value="a"><span class="zh">1 個或 2 個 CplD 都可以</span><span class="en">With either 1 or 2 CplDs</span></label>
+    <label><input type="radio" value="b"><span class="zh">必須在 32 bytes 處切成 2 個</span><span class="en">It must split at 32 bytes into 2</span></label>
+    <label><input type="radio" value="c"><span class="zh">必須是剛好 1 個 CplD</span><span class="en">It must be exactly 1 CplD</span></label>
+    <label><input type="radio" value="d"><span class="zh">每個 DW 一個 CplD</span><span class="en">One CplD per DW</span></label>
+    <div class="explain"><span class="zh">範圍 <code>...10h–...40h</code> 沒有跨越任何 64-byte 邊界，所以必須用單一 Completion（§2.3.1.1）。</span><span class="en">The range <code>...10h–...40h</code> crosses no 64-byte boundary, so it must be completed with a single completion (§2.3.1.1).</span></div>
+  </div>
+</div>
+
+<!-- ===================================================== media -->
+<h2 id="media"><span class="zh">10. 投影片與教學影片</span><span class="en">10. Slides &amp; video</span></h2>
 <div class="media" data-slug="02-tlp"></div>
+
 </main>
 <nav class="toc"></nav>
 </div>
+
 <script src="../assets/course.js"></script>
 <script src="../assets/glossary.js"></script>
 <script src="../assets/site.js"></script>
+<script>
+/* =============================================================
+   Widget 1: Non-Flit Mode TLP header decoder
+   ============================================================= */
+(function () {
+  const $ = id => document.getElementById(id);
+  const L = (zh, en) => (Site.lang === 'zh' ? zh : en);
+  const hx = (v, w) => (v >>> 0).toString(16).toUpperCase().padStart(w, '0');
+  const bin = (v, w) => (v >>> 0).toString(2).padStart(w, '0');
+  const bits = (v, hi, lo) => ((v >>> lo) & ((hi - lo === 31) ? 0xFFFFFFFF : ((1 << (hi - lo + 1)) - 1))) >>> 0;
+
+  const PRESETS = [
+    { zh: 'MRd 32-bit：CPU 讀 BAR 的 1 DW', en: 'MRd 32-bit: CPU reads 1 DW of a BAR', dw: ['00000001', '00002A0F', 'F7C01040', ''] },
+    { zh: 'MRd 64-bit：DMA 讀 512 B（Relaxed Ordering）', en: 'MRd 64-bit: DMA read of 512 B (Relaxed Ordering)', dw: ['20002080', '030005FF', '00000004', '80000000'] },
+    { zh: 'MWr 32-bit：MSI-X 中斷', en: 'MWr 32-bit: an MSI-X interrupt', dw: ['40000001', '0300000F', 'FEE00000', '00000041'] },
+    { zh: 'CplD：回應第一個範例的 MRd', en: 'CplD: answers the first preset MRd', dw: ['4A000001', '03000004', '00002A40', '12345678'] },
+    { zh: 'CfgRd0：讀 03:00.0 的 offset 100h', en: 'CfgRd0: read offset 100h of 03:00.0', dw: ['04000001', '0000100F', '03000100', ''] },
+    { zh: 'Cpl（UR）：失敗、不帶資料', en: 'Cpl (UR): failed, no data', dw: ['0A000000', '03002004', '00001000', ''] },
+    { zh: 'Msg：Assert_INTA', en: 'Msg: Assert_INTA', dw: ['34000000', '03000020', '00000000', '00000000'] },
+  ];
+
+  // kind table (Table 2-3)
+  function kindOf(fmt, type) {
+    const k = (n, cat, np) => ({ n, cat, np });
+    if (fmt === 4) return k((type & 0x10) ? 'End-End TLP Prefix' : 'Local TLP Prefix', 'prefix', '-');
+    if (fmt > 4) return null;
+    if ((type & 0x18) === 0x10) return fmt === 1 ? k('Msg', 'msg', 'P') : fmt === 3 ? k('MsgD', 'msg', 'P') : null;
+    const T = {
+      0x00: [['MRd', 'mem', 'NP', [0, 1]], ['MWr', 'mem', 'P', [2, 3]]],
+      0x01: [['MRdLk', 'mem', 'NP', [0, 1]]],
+      0x02: [['IORd', 'io', 'NP', [0]], ['IOWr', 'io', 'NP', [2]]],
+      0x04: [['CfgRd0', 'cfg', 'NP', [0]], ['CfgWr0', 'cfg', 'NP', [2]]],
+      0x05: [['CfgRd1', 'cfg', 'NP', [0]], ['CfgWr1', 'cfg', 'NP', [2]]],
+      0x0A: [['Cpl', 'cpl', 'C', [0]], ['CplD', 'cpl', 'C', [2]]],
+      0x0B: [['CplLk', 'cpl', 'C', [0]], ['CplDLk', 'cpl', 'C', [2]]],
+      0x0C: [['FetchAdd', 'atomic', 'NP', [2, 3]]],
+      0x0D: [['Swap', 'atomic', 'NP', [2, 3]]],
+      0x0E: [['CAS', 'atomic', 'NP', [2, 3]]],
+      0x1B: [['TCfgRd (deprecated)', 'cfg', 'NP', [0]], ['DMWr', 'mem', 'NP', [2, 3]]],
+    }[type];
+    if (!T) return null;
+    const m = T.find(r => r[3].includes(fmt));
+    return m ? k(m[0], m[1], m[2]) : null;
+  }
+
+  const F = (n, hi, lo, c, zh, en) => ({ n, hi, lo, c, zh, en });
+  const DW0 = () => [
+    F('Fmt', 31, 29, 'acc', '格式：Header 大小、有無資料', 'Format: header size, data or not'),
+    F('Type', 28, 24, 'acc', '種類', 'Kind'),
+    F('T9', 23, 23, 'sw', 'Tag[9]', 'Tag[9]'),
+    F('TC', 22, 20, 'phy', 'Traffic Class', 'Traffic Class'),
+    F('T8', 19, 19, 'sw', 'Tag[8]', 'Tag[8]'),
+    F('A2', 18, 18, 'dll', 'Attr[2]：IDO', 'Attr[2]: IDO'),
+    F('R', 17, 17, 'rsv', '保留（舊 LN）', 'Reserved (was LN)'),
+    F('TH', 16, 16, 'tl', 'TLP Processing Hints', 'TLP Processing Hints'),
+    F('TD', 15, 15, 'tl', 'TLP Digest（ECRC）', 'TLP Digest (ECRC)'),
+    F('EP', 14, 14, 'tl', 'Poisoned', 'Poisoned'),
+    F('Attr', 13, 12, 'dll', 'Attr[1:0]：RO、NS', 'Attr[1:0]: RO, NS'),
+    F('AT', 11, 10, 'phy', 'Address Type', 'Address Type'),
+    F('Length', 9, 0, 'sw', '長度（DW）', 'Length (DW)'),
+  ];
+  const REQ1 = () => [F('Requester ID', 31, 16, 'tl', '發出者 BDF', 'Issuer BDF'), F('Tag', 15, 8, 'sw', 'Tag[7:0]', 'Tag[7:0]'), F('Last BE', 7, 4, 'phy', '最後一個 DW 的 Byte Enables', 'Last DW byte enables'), F('First BE', 3, 0, 'phy', '第一個 DW 的 Byte Enables', 'First DW byte enables')];
+  const ADDR32 = () => [F('Address[31:2]', 31, 2, 'dll', '位址', 'Address'), F('PH', 1, 0, 'rsv', 'PH（TH=1 時）／保留', 'PH (if TH=1) / reserved')];
+
+  function layout(k, fmt, dws) {
+    const L4 = fmt & 1;
+    const out = [DW0()];
+    if (!k || k.cat === 'prefix') return out;
+    if (k.cat === 'cpl') {
+      out.push([F('Completer ID', 31, 16, 'tl', '回應者 BDF', 'Completer BDF'), F('Status', 15, 13, 'phy', 'Completion Status', 'Completion Status'), F('BCM', 12, 12, 'rsv', 'Byte Count Modified', 'Byte Count Modified'), F('Byte Count', 11, 0, 'dll', '剩餘 bytes', 'Remaining bytes')]);
+      out.push([F('Requester ID', 31, 16, 'tl', '原請求者 BDF', 'Original requester BDF'), F('Tag', 15, 8, 'sw', 'Tag[7:0]', 'Tag[7:0]'), F('R', 7, 7, 'rsv', '保留', 'Reserved'), F('Lower Address', 6, 0, 'dll', '第一個有效 byte 的低 7 bits', 'Low 7 bits of first valid byte')]);
+      return out;
+    }
+    if (k.cat === 'msg') {
+      out.push([F('Requester ID', 31, 16, 'tl', '發出者 BDF', 'Issuer BDF'), F('Tag', 15, 8, 'sw', 'Tag', 'Tag'), F('Msg Code', 7, 0, 'acc', 'Message Code', 'Message Code')]);
+      const r = (dws[0] >>> 24) & 7;
+      if (r === 2) {
+        out.push([F('Target ID', 31, 16, 'tl', '目標 BDF（ID 路由）', 'Target BDF (ID routing)'), F('Msg-specific', 15, 0, 'rsv', '依 Message 而定', 'Message specific')]);
+        out.push([F('Msg-specific', 31, 0, 'rsv', '依 Message 而定', 'Message specific')]);
+      } else if (r === 1) {
+        out.push([F('Address[63:32]', 31, 0, 'dll', '位址高 32 bits', 'Address high 32 bits')]);
+        out.push([F('Address[31:2]', 31, 2, 'dll', '位址', 'Address'), F('R', 1, 0, 'rsv', '保留', 'Reserved')]);
+      } else {
+        out.push([F('Msg-specific', 31, 0, 'rsv', '保留或依 Message 而定', 'Reserved or message specific')]);
+        out.push([F('Msg-specific', 31, 0, 'rsv', '保留或依 Message 而定', 'Reserved or message specific')]);
+      }
+      return out;
+    }
+    out.push(REQ1());
+    if (k.cat === 'cfg') {
+      out.push([F('Bus', 31, 24, 'tl', '目標 Bus', 'Target bus'), F('Device', 23, 19, 'tl', '目標 Device', 'Target device'), F('Function', 18, 16, 'tl', '目標 Function', 'Target function'), F('R', 15, 12, 'rsv', '保留', 'Reserved'), F('Ext Reg', 11, 8, 'acc', 'Extended Register Number', 'Extended Register Number'), F('Register', 7, 2, 'acc', 'Register Number', 'Register Number'), F('R', 1, 0, 'rsv', '保留', 'Reserved')]);
+      return out;
+    }
+    if (L4) { out.push([F('Address[63:32]', 31, 0, 'dll', '位址高 32 bits', 'Address high 32 bits')]); out.push(ADDR32()); }
+    else out.push(ADDR32());
+    return out;
+  }
+
+  const STATUS = { 0: ['SC', '成功', 'Successful Completion'], 1: ['UR', '不支援的請求', 'Unsupported Request'], 2: ['RRS', '請稍後重試（僅 Configuration）', 'Request Retry Status (configuration only)'], 4: ['CA', 'Completer 放棄', 'Completer Abort'] };
+  const AT = ['Untranslated', 'Translation Request', 'Translated', 'Reserved'];
+  const MSGR = { 0: ['送往 RC', 'to Root Complex'], 1: ['依位址路由', 'by address'], 2: ['依 ID 路由', 'by ID'], 3: ['由 RC 廣播', 'broadcast from RC'], 4: ['Local，止於接收端', 'local, terminate at receiver'], 5: ['收集後送往 RC', 'gathered and routed to RC'], 6: ['保留', 'reserved'], 7: ['保留', 'reserved'] };
+  const MSGC = { 0x20: 'Assert_INTA', 0x21: 'Assert_INTB', 0x22: 'Assert_INTC', 0x23: 'Assert_INTD', 0x24: 'Deassert_INTA', 0x25: 'Deassert_INTB', 0x26: 'Deassert_INTC', 0x27: 'Deassert_INTD', 0x30: 'ERR_COR', 0x31: 'ERR_NONFATAL', 0x33: 'ERR_FATAL', 0x18: 'PM_PME', 0x19: 'PME_Turn_Off', 0x1B: 'PME_TO_Ack', 0x7E: 'Vendor_Defined Type 0', 0x7F: 'Vendor_Defined Type 1', 0x10: 'LTR' };
+  const bdf = v => `${hx(v >>> 8, 2)}:${hx((v >>> 3) & 31, 2)}.${v & 7}`;
+
+  function meaning(f, v, ctx) {
+    const { k, fmt, dws } = ctx;
+    switch (f.n) {
+      case 'Fmt': return [['3DW，無資料', '3DW, no data'], ['4DW，無資料', '4DW, no data'], ['3DW，帶資料', '3DW, with data'], ['4DW，帶資料', '4DW, with data'], ['TLP Prefix', 'TLP Prefix'], ['保留', 'Reserved'], ['保留', 'Reserved'], ['保留', 'Reserved']][v].map(String);
+      case 'Type': return k ? [k.n, k.n] : ['保留／無效組合', 'Reserved / invalid combination'];
+      case 'TC': return v === 0 ? ['TC0（預設 best effort）', 'TC0 (default, best effort)'] : [`TC${v}`, `TC${v}`];
+      case 'Attr': return [`RO=${v >> 1}, NS=${v & 1}` + (v & 2 ? '（可越過先前寫入）' : '') + (v & 1 ? '（不需 snoop）' : ''), `RO=${v >> 1}, NS=${v & 1}` + (v & 2 ? ' (may pass earlier writes)' : '') + (v & 1 ? ' (no snoop)' : '')];
+      case 'A2': return [`IDO=${v}`, `IDO=${v}`];
+      case 'TH': return v ? ['有 TPH：PH 在位址 [1:0]', 'TPH present: PH in address [1:0]'] : ['無 TPH', 'no TPH'];
+      case 'TD': return v ? ['尾端有 ECRC', 'ECRC digest follows'] : ['無 ECRC', 'no ECRC'];
+      case 'EP': return v ? ['資料已毒化！', 'data poisoned!'] : ['正常', 'not poisoned'];
+      case 'AT': return [AT[v], AT[v]];
+      case 'Length': {
+        const n = v === 0 ? 1024 : v;
+        if (k && (k.cat === 'cpl') && !(fmt & 2)) return ['Cpl 不帶資料（保留）', 'Cpl carries no data (reserved)'];
+        if (k && k.cat === 'msg' && !(fmt & 2)) return ['Msg 不帶資料（保留）', 'Msg carries no data (reserved)'];
+        return [`${n} DW = ${n * 4} bytes`, `${n} DW = ${n * 4} bytes`];
+      }
+      case 'Requester ID': case 'Completer ID': case 'Target ID': return [bdf(v), bdf(v)];
+      case 'Tag': {
+        const t10 = (bits(dws[0], 23, 23) << 9) | (bits(dws[0], 19, 19) << 8) | v;
+        if (k && k.np === 'P') return ['Posted 請求的 Tag 不具意義', 'not meaningful on posted requests'];
+        return t10 > 255 ? [`10-bit Tag = ${t10}（T9 T8 + Tag）`, `10-bit tag = ${t10} (T9 T8 + Tag)`] : [`Tag = ${v}`, `tag = ${v}`];
+      }
+      case 'Last BE': case 'First BE': {
+        const s = bin(v, 4);
+        if (v === 0) return [`${s}：沒有 byte`, `${s}: no bytes`];
+        const by = [0, 1, 2, 3].filter(i => v & (1 << i));
+        return [`${s}：byte ${by.join(', ')}`, `${s}: byte ${by.join(', ')}`];
+      }
+      case 'Address[31:2]': return [`…${hx(v << 2, 8)}h`, `…${hx(v << 2, 8)}h`];
+      case 'Address[63:32]': return [`${hx(v, 8)}_……h`, `${hx(v, 8)}_……h`];
+      case 'PH': return bits(dws[0], 16, 16) ? [`PH = ${bin(v, 2)}`, `PH = ${bin(v, 2)}`] : ['保留', 'reserved'];
+      case 'Status': { const s = STATUS[v]; return s ? [`${s[0]}：${s[1]}`, `${s[0]}: ${s[2]}`] : ['保留 → 當作 UR', 'reserved → handled as UR']; }
+      case 'BCM': return v ? ['已設定（PCIe Completer 不可設）', 'set (PCIe completers must not set it)'] : ['0', '0'];
+      case 'Byte Count': { const n = v === 0 ? 4096 : v; return [`還剩 ${n} bytes`, `${n} bytes remaining`]; }
+      case 'Lower Address': return [`${hx(v, 2)}h`, `${hx(v, 2)}h`];
+      case 'Msg Code': { const n = MSGC[v]; return n ? [n, n] : ['（其他 Message）', '(other message)']; }
+      case 'Bus': case 'Device': case 'Function': return [String(v), String(v)];
+      case 'Ext Reg': case 'Register': return [`→ offset ${hx((bits(dws[2], 11, 8) << 8) | (bits(dws[2], 7, 2) << 2), 3)}h`, `→ offset ${hx((bits(dws[2], 11, 8) << 8) | (bits(dws[2], 7, 2) << 2), 3)}h`];
+      default: return ['', ''];
+    }
+  }
+
+  let quiz = null;
+  let sel = null;
+
+  function parse() {
+    return [0, 1, 2, 3].map(i => {
+      const s = $('dc-' + i).value.replace(/[_\s]/g, '').replace(/^0x/i, '');
+      if (s === '') return null;
+      return /^[0-9a-f]{1,8}$/i.test(s) ? parseInt(s, 16) >>> 0 : NaN;
+    });
+  }
+
+  function render() {
+    const raw = parse();
+    const bad = raw.some(v => Number.isNaN(v));
+    const dws = raw.map(v => (v === null || Number.isNaN(v)) ? 0 : v);
+    const fmt = dws[0] >>> 29, type = (dws[0] >>> 24) & 31;
+    const k = raw[0] === null ? null : kindOf(fmt, type);
+    const hdrLen = (fmt & 1) ? 4 : 3;
+    const lay = layout(k, fmt, dws);
+    const hide = quiz && !quiz.shown;
+    // data DWs
+    if (k && k.cat !== 'prefix' && (fmt & 2) && hdrLen === 3 && raw[3] !== null)
+      lay.push([F('Data DW0', 31, 0, 'data', '資料 payload 第一個 DW', 'First payload DW')]);
+
+    // ---- grid
+    let g = `<div class="bits tg">` + `<div class="tg-lab"></div>` + Array.from({ length: 32 }, (_, i) => `<div class="tg-bn${(31 - i) % 8 === 7 && i ? ' bb' : ''}">${31 - i}</div>`).join('');
+    lay.forEach((fields, d) => {
+      if (raw[d] === null && d > 0) return;
+      g += `<div class="tg-lab">DW${d}</div>`;
+      fields.forEach((f, fi) => {
+        const id = `${d}-${fi}`;
+        g += `<div class="cell tf-${hide && d > 0 ? 'none' : (hide ? 'none' : f.c)}${sel === id ? ' sel' : ''}" data-f="${id}" style="grid-column: span ${f.hi - f.lo + 1}" title="${f.n}">${hide ? '' : f.n}</div>`;
+      });
+      g += `<div class="tg-lab"></div>`;
+      for (let b = 31; b >= 0; b--) {
+        const fi = fields.findIndex(f => b <= f.hi && b >= f.lo);
+        const f = fields[fi];
+        const id = `${d}-${fi}`;
+        g += `<div class="cell bit tf-${hide ? 'none' : f.c}${b % 8 === 7 && b !== 31 ? ' bb' : ''}${sel === id ? ' sel' : ''}" data-f="${id}">${(dws[d] >>> b) & 1}</div>`;
+      }
+    });
+    g += '</div>';
+    $('dc-grid').innerHTML = g;
+    $('dc-grid').querySelectorAll('[data-f]').forEach(el => el.onclick = () => { if (hide) return; sel = el.dataset.f; render(); });
+
+    // ---- quiz prompt
+    if (quiz) {
+      if (!quiz.shown) {
+        const opts = ['MRd', 'MWr', 'IORd', 'IOWr', 'CfgRd0', 'CfgWr0', 'CfgRd1', 'CfgWr1', 'Msg', 'MsgD', 'Cpl', 'CplD', 'FetchAdd', 'Swap', 'CAS'];
+        $('dc-ask').innerHTML = `<div class="box predict" style="margin:.4em 0">🤔 ${L('先看 DW0 最左邊的 8 bits（Fmt + Type），這是哪一種 TLP？', 'Look at the leftmost 8 bits of DW0 (Fmt + Type). What kind of TLP is this?')}
+          <select id="dc-guess">${opts.map(o => `<option>${o}</option>`).join('')}</select>
+          <button class="btn primary" id="dc-check">${L('檢查', 'Check')}</button></div>`;
+        $('dc-check').onclick = () => { quiz.guess = $('dc-guess').value; quiz.shown = true; render(); };
+      } else {
+        const ok = quiz.guess === quiz.ans;
+        $('dc-ask').innerHTML = `<div class="box ${ok ? 'ok' : 'warn'}" style="margin:.4em 0">${ok ? L('答對了 ✓', 'Correct ✓') : L(`你選了 ${quiz.guess}，答案是 ${quiz.ans}。`, `You chose ${quiz.guess}; it is ${quiz.ans}.`)} ${L(`Byte 0 = ${hx(dws[0] >>> 24, 2)}h → Fmt ${bin(fmt, 3)}、Type ${bin(type, 5)}。`, `Byte 0 = ${hx(dws[0] >>> 24, 2)}h → Fmt ${bin(fmt, 3)}, Type ${bin(type, 5)}.`)}</div>`;
+      }
+    } else $('dc-ask').innerHTML = '';
+
+    if (hide) { $('dc-sum').textContent = ''; $('dc-warn').innerHTML = ''; $('dc-table').innerHTML = ''; return; }
+
+    // ---- summary
+    const warns = [];
+    if (bad) warns.push(L('有欄位不是合法的 8 位十六進位數，已當作 0。', 'Some input is not valid hex (up to 8 digits); treated as 0.'));
+    let sum;
+    if (raw[0] === null) sum = L('請輸入 DW0。', 'Enter DW0.');
+    else if (!k) { sum = L(`Fmt ${bin(fmt, 3)} / Type ${bin(type, 5)}：保留或無效的組合`, `Fmt ${bin(fmt, 3)} / Type ${bin(type, 5)}: reserved or invalid combination`); warns.push(L('Table 2-3 沒有這個 Fmt/Type 組合，接收端會當作 Malformed TLP。', 'This Fmt/Type pair is not in Table 2-3; a receiver treats it as a Malformed TLP.')); }
+    else if (k.cat === 'prefix') sum = L(`${k.n}（Fmt 100）：後面還會接真正的 Header。`, `${k.n} (Fmt 100): the real header follows.`);
+    else {
+      const cls = k.np === 'P' ? L('Posted', 'posted') : k.np === 'NP' ? L('Non-Posted（會有 Completion）', 'non-posted (expects a completion)') : L('Completion', 'completion');
+      sum = `${k.n} · ${hdrLen}DW header · ${cls}`;
+      const len = (dws[0] & 0x3FF) || 1024;
+      if (k.cat === 'mem' || k.cat === 'io' || k.cat === 'atomic') {
+        const lo = hdrLen === 4 ? dws[3] : dws[2];
+        const hi = hdrLen === 4 ? dws[2] : 0;
+        const a = (hi ? hx(hi, 8) + '_' : '') + hx(lo & ~3, 8);
+        sum += ` · ${L('位址', 'address')} ${a}h · ${len} DW`;
+        if (hdrLen === 4 && hi === 0 && k.cat !== 'io') warns.push(L('位址低於 4 GB 卻用 4DW Header：必須改用 3DW（§2.2.4.1）。', 'Address below 4 GB in a 4DW header: the 3DW format is required (§2.2.4.1).'));
+        if (k.cat === 'mem' && ((lo & 0xFFC) + len * 4) > 4096) warns.push(L('這個請求跨越了 4 KB 邊界，不合規（§2.2.7）。', 'This request crosses a 4 KB boundary, which is not allowed (§2.2.7).'));
+      }
+      if (k.cat === 'cfg') sum += ` · ${L('目標', 'target')} ${hx(bits(dws[2], 31, 24), 2)}:${hx(bits(dws[2], 23, 19), 2)}.${bits(dws[2], 18, 16)} offset ${hx((bits(dws[2], 11, 8) << 8) | (bits(dws[2], 7, 2) << 2), 3)}h`;
+      if (k.cat === 'cpl') { const s = STATUS[bits(dws[1], 15, 13)]; sum += ` · ${s ? s[0] : 'reserved'} · ${L('回給', 'to')} ${bdf(bits(dws[2], 31, 16))} tag ${bits(dws[2], 15, 8)}`; }
+      if (k.cat === 'msg') { const r = type & 7; sum += ` · r=${bin(r, 3)} ${L(MSGR[r][0], MSGR[r][1])} · ${MSGC[dws[1] & 0xFF] || 'code ' + hx(dws[1] & 0xFF, 2) + 'h'}`; }
+      // rule checks
+      const tc = bits(dws[0], 22, 20), attr = bits(dws[0], 13, 12), th = bits(dws[0], 16, 16);
+      if ((k.cat === 'cfg' || k.cat === 'io') && (tc !== 0 || (dws[0] & 0x3FF) !== 1)) warns.push(L('Configuration／I/O 請求必須 TC0、Length = 1。', 'Configuration / I/O requests must use TC0 and Length = 1.'));
+      if ((k.cat === 'cfg' || k.cat === 'io' || k.cat === 'msg') && attr) warns.push(L('Configuration、I/O 與 Message 的 RO／NS 必須為 0。', 'RO/NS must be 0 for configuration, I/O and message requests.'));
+      if (['mem', 'io', 'cfg'].includes(k.cat) && !th) {
+        const fb = dws[1] & 15, lb = (dws[1] >>> 4) & 15, n = dws[0] & 0x3FF;
+        if (n === 1 && lb !== 0) warns.push(L('Length = 1 時 Last DW BE 必須是 0000b（§2.2.5）。', 'With Length = 1, Last DW BE must be 0000b (§2.2.5).'));
+        if (n !== 1 && (fb === 0 || lb === 0)) warns.push(L('Length > 1 時 First／Last DW BE 都不可為 0000b（§2.2.5）。', 'With Length > 1, neither First nor Last DW BE may be 0000b (§2.2.5).'));
+      }
+      if (k.cat === 'cpl') {
+        if (bits(dws[1], 12, 12)) warns.push(L('PCIe Completer 不可設定 BCM。', 'PCIe completers must not set BCM.'));
+        if (!STATUS[bits(dws[1], 15, 13)]) warns.push(L('保留的 Completion Status，接收端當作 UR。', 'Reserved completion status; receivers handle it as UR.'));
+        if (bits(dws[1], 15, 13) !== 0 && (fmt & 2)) warns.push(L('失敗的 Completion 應該用不帶資料的 Cpl。', 'An unsuccessful completion should be a Cpl without data.'));
+      }
+      if (hdrLen === 4 && raw[3] === null) warns.push(L('Fmt 說是 4DW Header，請填入 DW3。', 'Fmt says 4DW header; please fill in DW3.'));
+      if (hdrLen === 3 && raw[2] === null) warns.push(L('請填入 DW2。', 'Please fill in DW2.'));
+    }
+    $('dc-sum').textContent = sum;
+    $('dc-warn').innerHTML = warns.map(w => `<div class="box warn" style="margin:.3em 0; padding:.4em .8em">⚠ ${w}</div>`).join('');
+
+    // ---- table
+    let t = `<tr><th>DW</th><th><span>${L('欄位', 'Field')}</span></th><th>${L('位元', 'Bits')}</th><th>${L('值', 'Value')}</th><th>${L('意義', 'Meaning')}</th></tr>`;
+    lay.forEach((fields, d) => {
+      if (raw[d] === null && d > 0) return;
+      fields.forEach((f, fi) => {
+        if (f.c === 'rsv' && f.n !== 'PH' && f.n !== 'BCM' && !f.n.startsWith('Msg')) return;
+        const v = bits(dws[d], f.hi, f.lo);
+        const w = f.hi - f.lo + 1;
+        const m = f.c === 'data' ? ['', ''] : meaning(f, v, { k, fmt, dws });
+        const id = `${d}-${fi}`;
+        t += `<tr data-f="${id}" class="${sel === id ? 'dc-sel' : ''}"><td class="mono">${d}</td><td><span class="dc-sw tf-${f.c}"></span><b>${f.n}</b><br><span class="hint">${L(f.zh, f.en)}</span></td><td class="mono">${f.hi === f.lo ? f.hi : f.hi + ':' + f.lo}</td><td class="mono">${w <= 4 ? bin(v, w) + 'b' : hx(v, Math.ceil(w / 4)) + 'h'}</td><td>${L(m[0], m[1])}</td></tr>`;
+      });
+    });
+    $('dc-table').innerHTML = t;
+    $('dc-table').querySelectorAll('tr[data-f]').forEach(el => el.onclick = () => { sel = el.dataset.f; render(); });
+  }
+
+  // ---- random TLP for quiz
+  const R = n => Math.floor(Math.random() * n);
+  function dw0(fmt, type, len, o = {}) {
+    return ((fmt << 29) | (type << 24) | ((o.tc || 0) << 20) | (((o.attr || 0) & 3) << 12) | (len & 0x3FF)) >>> 0;
+  }
+  function randomTLP() {
+    const rid = ((1 + R(8)) << 8) | (R(2) << 3), tag = R(256);
+    const a32 = ((0x80000000 + R(0x7000000) * 64) >>> 0);
+    const gens = [
+      () => ['MRd', [dw0(0, 0, 1 + R(16)), (rid << 16) | (tag << 8) | 0xFF, a32]],
+      () => ['MRd', [dw0(1, 0, 16 * (1 + R(8)), { attr: 2 }), (rid << 16) | (tag << 8) | 0xFF, 1 + R(15), a32 & 0xFFFFF000]],
+      () => ['MWr', [dw0(2, 0, 1), (rid << 16) | 0x0F, 0xFEE00000 + R(16) * 0x1000, R(256)]],
+      () => ['MWr', [dw0(3, 0, 16, { attr: 1 }), (rid << 16) | 0xFF, 2 + R(14), a32 & 0xFFFFF000]],
+      () => ['CfgRd0', [dw0(0, 4, 1), (tag << 8) | 0x0F, ((1 + R(9)) << 24) | (R(4) << 2)]],
+      () => ['CfgWr1', [dw0(2, 5, 1), (tag << 8) | 0x0F, ((2 + R(9)) << 24) | (0x10 << 2), 0xFFFFFFFF]],
+      () => ['CplD', [dw0(2, 10, 1), (rid << 16) | 4, (tag << 8) | (a32 & 0x7C), R(0x7FFFFFFF)]],
+      () => ['Cpl', [dw0(0, 10, 0), (rid << 16) | (1 << 13) | 4, tag << 8]],
+      () => ['Msg', [dw0(1, 0x14, 0), (rid << 16) | (0x20 + R(4)), 0, 0]],
+      () => ['FetchAdd', [dw0(2, 12, 1), (rid << 16) | (tag << 8), a32 & ~7, 1]],
+      () => ['IORd', [dw0(0, 2, 1), (tag << 8) | 0x0F, 0x0CF8 + 4 * R(2)]],
+    ];
+    const [ans, d] = gens[R(gens.length)]();
+    for (let i = 0; i < 4; i++) $('dc-' + i).value = d[i] === undefined ? '' : hx(d[i], 8);
+    $('dc-preset').value = '';
+    quiz = { ans, shown: false }; sel = null; render();
+  }
+
+  function fillPresets() {
+    const cur = $('dc-preset').value;
+    $('dc-preset').innerHTML = `<option value="">${L('（自訂）', '(custom)')}</option>` + PRESETS.map((p, i) => `<option value="${i}">${L(p.zh, p.en)}</option>`).join('');
+    $('dc-preset').value = cur;
+  }
+  function load(i) { const p = PRESETS[i]; for (let j = 0; j < 4; j++) $('dc-' + j).value = p.dw[j]; quiz = null; sel = null; render(); }
+  $('dc-preset').onchange = () => { if ($('dc-preset').value !== '') load(+$('dc-preset').value); };
+  for (let j = 0; j < 4; j++) $('dc-' + j).oninput = () => { quiz = null; $('dc-preset').value = ''; render(); };
+  $('dc-quiz').onclick = randomTLP;
+  fillPresets();
+  $('dc-preset').value = '0';
+  for (let j = 0; j < 4; j++) $('dc-' + j).value = PRESETS[0].dw[j];
+  Site.onLang(() => { fillPresets(); render(); });
+})();
+
+/* =============================================================
+   Widget 2: read-completion splitter
+   ============================================================= */
+(function () {
+  const $ = id => document.getElementById(id);
+  const L = (zh, en) => (Site.lang === 'zh' ? zh : en);
+  const hx = (v, w) => v.toString(16).toUpperCase().padStart(w, '0');
+  const SIZES = [128, 256, 512, 1024, 2048, 4096];
+  const COLORS = ['tl', 'dll', 'phy', 'sw'];
+
+  function fillSelects() {
+    const keep = id => $(id).value;
+    const m = keep('sp-mps'), r = keep('sp-mrrs'), md = keep('sp-mode');
+    $('sp-mps').innerHTML = SIZES.map(s => `<option value="${s}">${s} B</option>`).join('');
+    $('sp-mrrs').innerHTML = SIZES.map(s => `<option value="${s}">${s} B</option>`).join('');
+    $('sp-mode').innerHTML = `<option value="greedy">${L('盡量塞滿 MPS（最少個數）', 'fill up to MPS (fewest completions)')}</option><option value="rcb">${L('每個 RCB 邊界都切（最多個數）', 'split at every RCB boundary (most completions)')}</option>`;
+    $('sp-mps').value = m || '128'; $('sp-mrrs').value = r || '512'; $('sp-mode').value = md || 'greedy';
+  }
+
+  const fdw = x => Math.floor(x / 4) * 4, cdw = x => Math.ceil(x / 4) * 4;
+  function beOf(s, e) { // byte enables for [s,e)
+    const first = fdw(s), lastDW = fdw(e - 1);
+    let fb = 0, lb = 0;
+    for (let b = 0; b < 4; b++) {
+      const a = first + b; if (a >= s && a < e) fb |= 1 << b;
+      const c = lastDW + b; if (c >= s && c < e) lb |= 1 << b;
+    }
+    if (first === lastDW) lb = 0;
+    return [fb, lb];
+  }
+
+  function compute() {
+    const addr = parseInt($('sp-addr').value.replace(/[_\s]/g, '').replace(/^0x/i, ''), 16);
+    const len = parseInt($('sp-len').value, 10);
+    const rcb = +$('sp-rcb').value, mps = +$('sp-mps').value, mrrs = +$('sp-mrrs').value, mode = $('sp-mode').value;
+    if (!Number.isFinite(addr) || addr < 0 || addr > 0xFFFFFFFFFFFF || !Number.isFinite(len) || len < 1 || len > 65536) return { err: true };
+    const end = addr + len;
+    const reqs = [];
+    let cur = addr;
+    while (cur < end) {
+      const lim = Math.min(end, (Math.floor(cur / 4096) + 1) * 4096, fdw(cur) + mrrs);
+      reqs.push({ s: cur, e: lim, cpl: [] }); cur = lim;
+    }
+    for (const q of reqs) {
+      let c = q.s;
+      while (c < q.e) {
+        let n;
+        if (mode === 'rcb') n = Math.min(q.e, (Math.floor(c / rcb) + 1) * rcb);
+        else if (cdw(q.e) - fdw(c) <= mps) n = q.e;
+        else n = Math.floor((fdw(c) + mps) / rcb) * rcb;
+        if (n <= c) n = Math.min(q.e, (Math.floor(c / rcb) + 1) * rcb);
+        q.cpl.push({ s: c, e: n, dw: (cdw(n) - fdw(c)) / 4, bc: q.e - c, la: c & 0x7F });
+        c = n;
+      }
+    }
+    return { addr, len, end, rcb, mps, mrrs, mode, reqs };
+  }
+
+  function render() {
+    const r = compute();
+    if (r.err) { $('sp-out').textContent = L('請輸入十六進位位址（最多 48 bits）與 1–65536 的長度。', 'Enter a hex address (up to 48 bits) and a length of 1–65536.'); $('sp-table').innerHTML = ''; $('sp-svg').innerHTML = ''; return; }
+    const { addr, end, rcb, reqs } = r;
+    const aw = end > 0xFFFFFFFF ? 12 : 8;
+    const A = v => hx(v, aw).replace(/(....)(?=(....)+$)/g, '$1_') + 'h';
+    // table
+    let t = `<tr><th>#</th><th>TLP</th><th>${L('範圍', 'Range')}</th><th>Length</th><th>Byte Count</th><th>Lower Addr</th></tr>`;
+    let n = 0, rows = 0, total = 0;
+    reqs.forEach((q, qi) => {
+      const [fb, lb] = beOf(q.s, q.e);
+      const ldw = (cdw(q.e) - fdw(q.s)) / 4;
+      if (rows < 120) t += `<tr style="background:var(--accent-soft)"><td>R${qi + 1}</td><td><b>MRd</b></td><td class="mono">${A(fdw(q.s))}</td><td class="mono">${ldw} DW</td><td colspan="2" class="mono">First BE ${fb.toString(2).padStart(4, '0')}b · Last BE ${lb.toString(2).padStart(4, '0')}b</td></tr>`;
+      rows++;
+      q.cpl.forEach(c => {
+        n++; total++;
+        if (rows < 120) t += `<tr><td>${n}</td><td>CplD</td><td class="mono">${A(c.s)} – ${A(c.e - 1)} <span class="hint">(${c.e - c.s} B)</span></td><td class="mono">${c.dw} DW</td><td class="mono">${c.bc} <span class="hint">(${hx(c.bc & 0xFFF, 3)}h)</span></td><td class="mono">${hx(c.la, 2)}h</td></tr>`;
+        rows++;
+      });
+    });
+    if (rows >= 120) t += `<tr><td colspan="6" class="hint">${L('…列數過多，只顯示前面部分', '…too many rows; showing the first part only')}</td></tr>`;
+    $('sp-table').innerHTML = t;
+    const crossNote = reqs.length > 1 ? L(`Requester 依 MRRS（${r.mrrs} B）與 4 KB 邊界拆成 ${reqs.length} 個 MRd。`, `The requester splits the read into ${reqs.length} MRds by MRRS (${r.mrrs} B) and 4 KB boundaries.`) : L('一個 MRd 就夠了（不超過 MRRS、不跨 4 KB）。', 'A single MRd suffices (within MRRS, no 4 KB crossing).');
+    $('sp-out').textContent = [
+      crossNote,
+      L(`共 ${total} 個 CplD；Completion Header 共 ${total * 12} bytes（每個 3 DW）。`, `${total} CplDs in total; ${total * 12} bytes of completion headers (3 DW each).`),
+      L('Byte Count = 從這個 CplD 的起點到該 MRd 結尾的 bytes；Lower Address = 起點 & 7Fh。', 'Byte Count = bytes from this CplD\'s start to the end of its MRd; Lower Address = start & 7Fh.'),
+    ].join('\n');
+    $('sp-hint').textContent = L(`${total} 個 CplD`, `${total} CplD${total > 1 ? 's' : ''}`);
+
+    // strip svg
+    const lo = Math.floor(addr / rcb) * rcb, hi = Math.ceil(end / rcb) * rcb;
+    const X = v => 20 + (v - lo) / (hi - lo) * 760;
+    let s = '';
+    const nb = (hi - lo) / rcb;
+    if (nb <= 96) for (let b = lo; b <= hi; b += rcb) s += `<line x1="${X(b).toFixed(1)}" y1="26" x2="${X(b).toFixed(1)}" y2="88" class="s-muted" stroke-width="1" stroke-dasharray="3 3"/>`;
+    let i = 0;
+    reqs.forEach(q => q.cpl.forEach(c => {
+      const x1 = X(c.s), x2 = X(c.e);
+      s += `<rect x="${x1.toFixed(1)}" y="34" width="${Math.max(1, x2 - x1 - 1).toFixed(1)}" height="44" rx="3" class="${COLORS[i % 4]}" stroke-width="1.2"/>`;
+      if (x2 - x1 > 26) s += `<text x="${((x1 + x2) / 2).toFixed(1)}" y="61" text-anchor="middle" class="txt" font-size="12">${i + 1}</text>`;
+      i++;
+    }));
+    reqs.forEach((q, qi) => { if (qi) s += `<line x1="${X(q.s).toFixed(1)}" y1="22" x2="${X(q.s).toFixed(1)}" y2="92" class="s-acc" stroke-width="3"/>`; });
+    for (let k = Math.ceil((lo + 1) / 4096) * 4096; k < hi; k += 4096) s += `<text x="${X(k).toFixed(1)}" y="18" text-anchor="middle" class="txt-muted" font-size="10">4K</text>`;
+    s += `<text x="20" y="110" class="txt-muted t-mono" font-size="11">${A(lo)}</text><text x="780" y="110" text-anchor="end" class="txt-muted t-mono" font-size="11">${A(hi)}</text>`;
+    s += `<text x="400" y="110" text-anchor="middle" class="txt-muted" font-size="11">${L(`虛線 = RCB（${rcb} B）邊界${reqs.length > 1 ? '；粗線 = MRd 分界' : ''}`, `dashed = RCB (${rcb} B) boundaries${reqs.length > 1 ? '; thick = MRd boundaries' : ''}`)}</text>`;
+    $('sp-svg').innerHTML = s;
+  }
+
+  ['sp-addr', 'sp-len'].forEach(id => $(id).oninput = render);
+  ['sp-rcb', 'sp-mps', 'sp-mrrs', 'sp-mode'].forEach(id => $(id).onchange = render);
+  Site.onLang(() => { fillSelects(); render(); });
+})();
+</script>
+<style>
+.tg { grid-template-columns: 40px repeat(32, minmax(0, 1fr)); gap: 2px; margin: 8px 0; }
+.tg .tg-lab { font-size: .72rem; color: var(--muted); align-self: center; }
+.tg .tg-bn { font-size: .6rem; color: var(--muted); text-align: center; }
+.tg .cell { padding: 3px 0; font-size: .68rem; }
+.tg .cell.bit { font-size: .72rem; margin-bottom: 6px; }
+.tg .bb { margin-left: 3px; }
+.tf-acc { background: var(--accent-soft); border-color: var(--accent) !important; }
+.tf-tl { background: var(--l-tl-soft); border-color: var(--l-tl) !important; }
+.tf-dll { background: var(--l-dll-soft); border-color: var(--l-dll) !important; }
+.tf-phy { background: var(--l-phy-soft); border-color: var(--l-phy) !important; }
+.tf-sw { background: var(--l-sw-soft); border-color: var(--l-sw) !important; }
+.tf-rsv { background: transparent; color: var(--muted); }
+.tf-data { background: var(--code-bg); }
+.tf-none { background: transparent; }
+.dc-sw { display: inline-block; width: 10px; height: 10px; border: 1px solid; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+#dc-table tr[data-f] { cursor: pointer; }
+#dc-table tr.dc-sel td { background: var(--accent-soft); }
+@media (max-width: 700px) { .tg { grid-template-columns: 30px repeat(32, minmax(0, 1fr)); } .tg .cell { font-size: .55rem; } }
+</style>
 </body>
 </html>

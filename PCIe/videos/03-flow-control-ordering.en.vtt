@@ -1,82 +1,429 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:03.519
-This chapter looks at flow control & ordering.
+1
+00:00:00.000 --> 00:00:01.563
+Welcome to chapter three.
 
-00:00:03.602 --> 00:00:14.930
-Credits (PH/PD/NPH/NPD/CplH/CplD), ordering rules, Relaxed Ordering and Virtual Channels.
+2
+00:00:01.563 --> 00:00:03.752
+Last time we met the kinds of TLPs.
 
-00:00:15.400 --> 00:00:21.278
-The receiver has room for one more posted header but advertises zero posted data credits.
+3
+00:00:03.752 --> 00:00:05.940
+This chapter answers two questions.
 
-00:00:21.362 --> 00:00:24.251
-Can a memory write with a payload go out?
+4
+00:00:05.940 --> 00:00:12.818
+First, receiver buffers are finite, so how does PCIe guarantee it never drops a packet because a buffer is ful
 
-00:00:24.800 --> 00:00:28.029
-A receiver advertises its own capacity.
+5
+00:00:12.818 --> 00:00:12.943
+l?
 
-00:00:28.112 --> 00:00:35.560
-Posted, non-posted, and completion traffic have separate header and data counts, so another class
+6
+00:00:12.943 --> 00:00:15.444
+The answer is credit-based flow control.
 
-00:00:35.644 --> 00:00:38.858
-may have room when one credit pool runs out.
+7
+00:00:15.444 --> 00:00:19.821
+Second, when one packet is stuck, may the packets behind it go around?
 
-00:00:39.400 --> 00:00:42.869
-Initialization establishes the starting limits.
+8
+00:00:19.821 --> 00:00:21.884
+The answer is the ordering rules.
 
-00:00:42.952 --> 00:00:49.630
-Later UpdateFC messages carry cumulative values and the sender compares them modulo the field width.
+9
+00:00:21.884 --> 00:00:26.136
+The two topics are tightly linked, so we will look at them together.
 
-00:00:49.714 --> 00:00:53.362
-A smaller displayed value can indicate wraparound.
+10
+00:00:26.836 --> 00:00:31.387
+Ethernet drops packets when a buffer fills and lets an upper layer resend.
 
-00:00:53.800 --> 00:00:58.804
-Read the ordering table with an earlier packet and a second packet that might pass it.
+11
+00:00:31.387 --> 00:00:32.249
+PCIe does not.
 
-00:00:58.887 --> 00:01:02.751
-Check traffic class, direction, and attributes.
+12
+00:00:32.249 --> 00:00:37.907
+The receiver first tells the transmitter how big each kind of buffer is, counted in credits.
 
-00:01:02.834 --> 00:01:07.018
-Relaxed Ordering changes the answer only where the rules allow it.
+13
+00:00:37.907 --> 00:00:42.520
+The transmitter deducts credits for every TLP and waits when it runs short.
 
-00:01:07.600 --> 00:01:12.178
-Traffic classes map to virtual channels according to configuration.
+14
+00:00:42.520 --> 00:00:48.732
+After the receiver processes packets and frees space, it returns credits with a DLLP called UpdateFC.
 
-00:01:12.262 --> 00:01:17.900
-VCs can manage scheduling and resources independently while sharing a physical link.
+15
+00:00:48.732 --> 00:00:52.300
+Remember two things: credits are per link, not end to end,
 
-00:01:17.983 --> 00:01:22.457
-Check the revision and configured credit mode when analyzing Flit Mode.
+16
+00:00:52.300 --> 00:00:56.236
+and a returned credit does not mean the transaction is complete.
 
-00:01:23.000 --> 00:01:27.828
-The write needs enough posted header and posted data credits at the same time.
+17
+00:00:56.936 --> 00:01:02.826
+Flow control sorts TLPs into three classes: posted, meaning memory writes and messages;
 
-00:01:27.912 --> 00:01:34.815
-After freeing receive capacity, the receiver advertises its new cumulative state in UpdateFC and
+18
+00:01:02.826 --> 00:01:08.444
+non-posted, which covers all reads, configuration writes, I/O writes and AtomicOps;
 
-00:01:34.898 --> 00:01:37.517
-the transmitter reevaluates.
+19
+00:01:08.444 --> 00:01:09.527
+and completions.
 
-00:01:38.000 --> 00:01:40.654
-Which decision belongs to ordering?
+20
+00:01:09.527 --> 00:01:15.146
+Each class has a header credit and a data credit, so every VC has six credit types.
 
-00:01:40.737 --> 00:01:43.461
-Credits track receive capacity.
+21
+00:01:15.146 --> 00:01:18.396
+One header credit holds one maximum-size header.
 
-00:01:43.545 --> 00:01:47.384
-Ordering rules decide which packets can pass each other.
+22
+00:01:18.396 --> 00:01:21.848
+One data credit is four DW, which is sixteen bytes.
 
-00:01:47.467 --> 00:01:50.941
-Both checks affect when transmission can proceed.
+23
+00:01:22.548 --> 00:01:24.228
+Let's work some examples.
 
-00:01:51.024 --> 00:01:54.778
-The answer is Whether one TLP can pass another.
+24
+00:01:24.228 --> 00:01:29.000
+A two hundred fifty-six byte memory write costs one PH plus sixteen PD.
 
-00:01:55.200 --> 00:02:00.264
-Read the ordering table, traffic classes, and flow-control rules first.
+25
+00:01:29.000 --> 00:01:34.780
+Reading four kilobytes costs just one NPH, because the data comes back in completions.
 
-00:02:00.347 --> 00:02:03.516
-Look up data-link support for flow control.
+26
+00:01:34.780 --> 00:01:38.006
+A configuration write costs one NPH and one NPD.
 
-00:02:03.599 --> 00:02:05.943
-Continue with Chapter 4.
+27
+00:01:38.006 --> 00:01:42.913
+A one hundred twenty-eight byte completion costs one CplH and eight CplD.
+
+28
+00:01:42.913 --> 00:01:49.903
+Also, endpoints must advertise infinite completion credits: the requester reserved space before reading,
+
+29
+00:01:49.903 --> 00:01:52.524
+so responses should never be throttled.
+
+30
+00:01:53.248 --> 00:01:58.282
+Initial credits are exchanged in the Data Link Layer's DL_Init state.
+
+31
+00:01:58.282 --> 00:02:04.482
+In the first phase, FC_INIT1, each side sends three InitFC1 DLLPs, for P, NP and Cpl,
+
+32
+00:02:04.482 --> 00:02:10.829
+carrying its initial credits, and repeats them at least every thirty-four microseconds.
+
+33
+00:02:10.829 --> 00:02:17.103
+Once it has all three of the partner's values it moves to FC_INIT2 and sends InitFC2s.
+
+34
+00:02:17.103 --> 00:02:22.355
+Receiving any InitFC2, or any TLP or UpdateFC, completes initialization.
+
+35
+00:02:22.355 --> 00:02:30.088
+From then on, the receiver reports its latest cumulative totals in UpdateFC DLLPs as it processes packets.
+
+36
+00:02:30.788 --> 00:02:33.301
+The spec doesn't track "credits left".
+
+37
+00:02:33.301 --> 00:02:40.179
+It uses two wrapping cumulative counters: credits consumed, and the credit limit granted by the partner.
+
+38
+00:02:40.179 --> 00:02:43.089
+Headers use eight bits and data uses twelve.
+
+39
+00:02:43.089 --> 00:02:50.099
+To send, compute the cumulative requirement after this TLP, then check whether the limit minus that value,
+
+40
+00:02:50.099 --> 00:02:52.876
+taken modulo, lands within half the range.
+
+41
+00:02:52.876 --> 00:02:59.357
+For example, a limit of 0x010 looks smaller than 0xFF8, but it has simply wrapped past zero first.
+
+42
+00:02:59.357 --> 00:03:01.606
+A TLP needing four credits may go;
+
+43
+00:03:01.606 --> 00:03:03.788
+one needing thirty-two must wait.
+
+44
+00:03:04.488 --> 00:03:07.704
+At higher speeds more data is in flight on the link,
+
+45
+00:03:07.704 --> 00:03:14.509
+and the old limits of one hundred twenty-seven headers and two thousand forty-seven data credits are not enoug
+
+46
+00:03:14.509 --> 00:03:14.632
+h.
+
+47
+00:03:14.632 --> 00:03:18.282
+Scaled Flow Control multiplies the unit by four or sixteen,
+
+48
+00:03:18.282 --> 00:03:22.117
+and ports that support sixteen GT/s or more must implement it.
+
+49
+00:03:22.117 --> 00:03:27.869
+Flit Mode adds sharing: each VC keeps a small dedicated allotment so it can never be starved,
+
+50
+00:03:27.869 --> 00:03:31.333
+while most credit sits in a shared pool used by all VCs.
+
+51
+00:03:31.333 --> 00:03:36.096
+A receiver may even merge its shared completion credits into the posted pool.
+
+52
+00:03:36.796 --> 00:03:38.446
+Here's a complete example.
+
+53
+00:03:38.446 --> 00:03:41.874
+The partner advertised two PH, sixteen PD and one NPH.
+
+54
+00:03:41.874 --> 00:03:45.936
+We send three one hundred twenty-eight byte writes, then a read.
+
+55
+00:03:45.936 --> 00:03:50.316
+The first two writes use up exactly the PH and PD credits and go out.
+
+56
+00:03:50.316 --> 00:03:53.236
+The third write runs out of credit and stalls.
+
+57
+00:03:53.236 --> 00:03:58.567
+The interesting one is the read: its NPH credit is available, yet it is still stuck,
+
+58
+00:03:58.567 --> 00:04:02.947
+because the ordering rules say a read must not pass an earlier write.
+
+59
+00:04:02.947 --> 00:04:08.596
+When an UpdateFC arrives, the third write goes first, and only then is the read released.
+
+60
+00:04:09.296 --> 00:04:11.675
+The ordering rules are in Table 2-42.
+
+61
+00:04:11.675 --> 00:04:16.497
+Read it like this: the row is the later TLP, the column is the earlier one,
+
+62
+00:04:16.497 --> 00:04:19.711
+and each cell says whether the later one may pass.
+
+63
+00:04:19.711 --> 00:04:23.311
+Yes means it must be allowed to pass, to avoid deadlock.
+
+64
+00:04:23.311 --> 00:04:25.497
+Y slash N means it may or may not.
+
+65
+00:04:25.497 --> 00:04:30.062
+No means it must not pass, to preserve the producer and consumer model.
+
+66
+00:04:30.062 --> 00:04:34.948
+Notice the first column is almost all No: nothing may pass an earlier write.
+
+67
+00:04:34.948 --> 00:04:39.320
+And posted requests and completions passing non-posted ones are Yes.
+
+68
+00:04:40.020 --> 00:04:40.433
+Why No?
+
+69
+00:04:40.433 --> 00:04:46.045
+Imagine a network card writes packet data into memory, then the driver reads a status register.
+
+70
+00:04:46.045 --> 00:04:50.003
+If the completion carrying DONE could pass the earlier data writes,
+
+71
+00:04:50.003 --> 00:04:52.838
+the driver would read data that isn't there yet.
+
+72
+00:04:52.838 --> 00:04:56.855
+An MSI interrupt is also a write, so it cannot pass the data either.
+
+73
+00:04:56.855 --> 00:04:57.327
+Why Yes?
+
+74
+00:04:57.327 --> 00:05:00.399
+Non-posted requests can be held off for a long time.
+
+75
+00:05:00.399 --> 00:05:03.352
+If writes or completions were trapped behind them,
+
+76
+00:05:03.352 --> 00:05:08.964
+while those requests waited for exactly those packets to move, the whole system would deadlock.
+
+77
+00:05:09.664 --> 00:05:12.779
+Two attribute bits in the TLP header relax ordering.
+
+78
+00:05:12.779 --> 00:05:17.452
+Relaxed Ordering lets writes pass each other and lets completions pass writes.
+
+79
+00:05:17.452 --> 00:05:22.784
+But note carefully: a read with Relaxed Ordering set still may not pass an earlier write.
+
+80
+00:05:22.784 --> 00:05:28.535
+ID-Based Ordering is based on the idea that traffic from different requesters has no dependency,
+
+81
+00:05:28.535 --> 00:05:32.489
+so a request may pass an earlier write whose Requester ID differs.
+
+82
+00:05:32.489 --> 00:05:37.581
+For a completion, its Completer ID is compared with the earlier write's Requester ID.
+
+83
+00:05:37.581 --> 00:05:40.696
+It is enabled through the Device Control 2 register.
+
+84
+00:05:41.396 --> 00:05:42.841
+Finally, TC and VC.
+
+85
+00:05:42.841 --> 00:05:48.699
+A TC is a three-bit label in the TLP, chosen by the sender and never changed.
+
+86
+00:05:48.699 --> 00:05:55.090
+A VC is a real hardware resource on a port, with its own queues and its own credits,
+
+87
+00:05:55.090 --> 00:05:58.209
+and a port supports one to eight of them.
+
+88
+00:05:58.209 --> 00:06:06.502
+Software maps TCs to VCs: TC0 always maps to VC0, several TCs may share a VC, but one TC maps to only one VC.
+
+89
+00:06:06.502 --> 00:06:12.283
+Each VC has its own flow control, so one congested VC doesn't block another,
+
+90
+00:06:12.283 --> 00:06:16.772
+and the egress port arbitrates which VC uses the link next.
+
+91
+00:06:17.496 --> 00:06:19.865
+Let's list some common misconceptions.
+
+92
+00:06:19.865 --> 00:06:23.856
+First, receiving an UpdateFC doesn't mean a write has completed;
+
+93
+00:06:23.856 --> 00:06:27.035
+it only means the buffer on the far port was freed.
+
+94
+00:06:27.035 --> 00:06:30.340
+Second, credits are counted per link, not end to end.
+
+95
+00:06:30.340 --> 00:06:33.395
+Third, reading four kilobytes costs only one NPH.
+
+96
+00:06:33.395 --> 00:06:38.009
+Fourth, a limit numerically smaller than consumed does not mean no credit,
+
+97
+00:06:38.009 --> 00:06:42.436
+because the counters wrap and must be compared with modular arithmetic.
+
+98
+00:06:42.436 --> 00:06:47.112
+Fifth, a read with Relaxed Ordering set still cannot pass an earlier write.
+
+99
+00:06:47.812 --> 00:06:50.185
+Now you're ready for the spec.
+
+100
+00:06:50.185 --> 00:06:56.752
+Start with the three tables in section 2.6.1: credit types, what each TLP consumes,
+
+101
+00:06:56.752 --> 00:06:59.205
+and the minimum advertisements.
+
+102
+00:06:59.205 --> 00:07:05.059
+Then read the counters and gate equations in sections 2.6.1.1 and 2.6.1.2,
+
+103
+00:07:05.059 --> 00:07:11.863
+followed by the initialization protocol in section 3.4 with the example in Figure 3-3.
+
+104
+00:07:11.863 --> 00:07:15.581
+For ordering, read Table 2-42 in section 2.4.1.
+
+105
+00:07:15.581 --> 00:07:18.429
+Skim TC, VC and arbitration for now.
+
+106
+00:07:18.429 --> 00:07:24.442
+Next chapter, we'll see how the Data Link Layer uses sequence numbers, LCRC,
+
+107
+00:07:24.442 --> 00:07:27.844
+ACK and NAK to deliver TLPs without errors.

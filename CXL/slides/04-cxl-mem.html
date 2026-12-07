@@ -3,62 +3,291 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CXL.mem：主機存取裝置記憶體</title>
+<title>04 Slides</title>
 <link rel="stylesheet" href="../assets/slides.css">
 </head>
 <body data-ch="04">
-
 <div class="deck">
+
 <section class="slide title-slide">
-  <div class="kicker">CXL · Rev 3.2 · 04</div>
-  <h1><span class="zh">CXL.mem：主機存取裝置記憶體</span><span class="en">CXL.mem: host access to device memory</span></h1>
-  <div class="sub"><span class="zh">M2S/S2M 訊息、MemRd/MemWr、MetaData、Back-Invalidate（BI）與典型交易流程。</span><span class="en">M2S/S2M messages, MemRd/MemWr, metadata, Back-Invalidate (BI) and typical flows.</span></div>
-  <aside class="notes"><p class="zh">這一章來看CXL.mem：主機存取裝置記憶體。M2S/S2M 訊息、MemRd/MemWr、MetaData、Back-Invalidate（BI）與典型交易流程。</p><p class="en">This chapter looks at cXL.mem: host access to device memory. M2S/S2M messages, MemRd/MemWr, metadata, Back-Invalidate (BI) and typical flows.</p></aside>
+  <div class="kicker">CXL · CHAPTER 04</div>
+  <h1><span class="zh">CXL.mem：<br>主機存取裝置記憶體</span><span class="en">CXL.mem:<br>Host Access to Device Memory</span></h1>
+  <div class="sub"><span class="zh">六個通道、MetaValue、HDM-H 讀寫與 Back-Invalidate</span><span class="en">Six channels, MetaValue, HDM-H flows and Back-Invalidate</span></div>
+  <div class="meta">Compute Express Link Specification Rev 3.2 · §3.3, §3.5–3.6, Appendix C</div>
+  <aside class="notes">
+    <p class="zh">歡迎來到 CXL 規格導讀第四章。這一章的主角是 CXL.mem，也就是讓主機用一般的讀寫，直接使用裝置上記憶體的協定。我們會看它的六個訊息通道、最常用的 Opcode、兩個小小的 Meta 欄位到底在記錄什麼，以及記憶體擴充卡的讀寫流程，最後再看 CXL 3.0 加入的 Back-Invalidate，裝置如何反過來要求主機交出快取。</p>
+    <p class="en">Welcome to chapter four of the CXL spec guide. Our topic is CXL.mem, the protocol that lets the host use device-attached memory with ordinary reads and writes. We'll cover its six message channels, the most common opcodes, what the two small metadata fields really record, and the read and write flows of a memory expander. Finally we'll look at Back-Invalidate, added in CXL 3.0, which lets the device ask the host to give a cache line back.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
-  <div class="card tl"><p class="zh">CPU 讀一個已映射的 CXL memory 位址。主機和裝置分別在交易中負責什麼？</p><p class="en">The CPU reads a mapped CXL memory address. What roles do the host and device play in the transaction?</p></div>
-  <aside class="notes"><p class="zh">CPU 讀一個已映射的 CXL memory 位址。主機和裝置分別在交易中負責什麼？</p><p class="en">The CPU reads a mapped CXL memory address. What roles do the host and device play in the transaction?</p></aside>
+  <h2><span class="zh">為什麼需要 CXL.mem</span><span class="en">Why CXL.mem exists</span></h2>
+  <div class="cols">
+    <div class="card warn">
+      <h3><span class="zh">PCIe MMIO</span><span class="en">PCIe MMIO</span></h3>
+      <ul class="zh"><li>裝置記憶體不可快取</li><li>延遲高，常需先複製到主機</li><li>一致性靠軟體</li></ul>
+      <ul class="en"><li>Device memory is uncacheable</li><li>High latency; data often copied to host</li><li>Coherency left to software</li></ul>
+    </div>
+    <div class="card phy">
+      <h3>CXL.mem</h3>
+      <ul class="zh"><li>裝置記憶體＝系統位址的一部分（<b>HDM</b>）</li><li>CPU 一致性引擎直接做 64 B 讀寫</li><li><b>Master</b>＝主機，<b>Subordinate</b>＝裝置</li></ul>
+      <ul class="en"><li>Device memory joins system address space (<b>HDM</b>)</li><li>The CPU coherency engine reads and writes 64 B lines</li><li><b>Master</b> = host, <b>Subordinate</b> = device</li></ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">在 PCIe 上，CPU 只能透過 MMIO 存取裝置的記憶體，不能快取、延遲高，資料常常得先搬到主機記憶體。CXL.mem 改變了這件事：裝置上的記憶體直接成為系統實體位址空間的一部分，叫做 HDM。CPU 的一致性引擎就像使用自己的 DRAM 一樣，以 64 位元組的 cacheline 為單位讀寫它。規格稱發出請求的主機為 Master，回應的裝置為 Subordinate。</p>
+    <p class="en">On PCIe, a CPU can only reach device memory through MMIO: uncacheable, high latency, and data often has to be copied to host memory first. CXL.mem changes that. The device's memory becomes part of the system physical address space, called HDM. The CPU's coherency engine reads and writes it in 64-byte cache lines, just like its own DRAM. The spec calls the requesting host the Master and the responding device the Subordinate.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">以 Master 和 Subordinate 辨認方向</span><span class="en">Roles explain message direction</span></h2>
-  <div class="card tl"><p class="zh">在主機存取裝置記憶體的例子中，通常由 Master 端發出 M2S 要求。Subordinate 端回覆 S2M，必要時帶回讀取資料。</p><p class="en">In a host access to device memory, the master normally issues an M2S request. The subordinate returns S2M responses and read data where appropriate.</p></div>
-  <aside class="notes"><p class="zh">在主機存取裝置記憶體的例子中，通常由 Master 端發出 M2S 要求。Subordinate 端回覆 S2M，必要時帶回讀取資料。</p><p class="en">In a host access to device memory, the master normally issues an M2S request. The subordinate returns S2M responses and read data where appropriate.</p></aside>
+  <h2><span class="zh">三種 HDM，一個協定</span><span class="en">Three kinds of HDM, one protocol</span></h2>
+  <table>
+    <tr><th><span class="zh">區域</span><span class="en">Region</span></th><th><span class="zh">誰會快取</span><span class="en">Who caches</span></th><th><span class="zh">一致性怎麼解決</span><span class="en">How coherence is resolved</span></th></tr>
+    <tr><td><b>HDM-H</b></td><td><span class="zh">只有主機（Type 3）</span><span class="en">Host only (Type 3)</span></td><td><span class="zh">主機自己管，裝置沒有 DCOH</span><span class="en">Host handles it; no DCOH in the device</span></td></tr>
+    <tr><td><b>HDM-D</b></td><td><span class="zh">主機＋裝置（舊式 Type 2）</span><span class="en">Host + device (legacy Type 2)</span></td><td><span class="zh">裝置走 CXL.cache；主機回 MemRdFwd / MemWrFwd</span><span class="en">Device uses CXL.cache; host answers MemRdFwd / MemWrFwd</span></td></tr>
+    <tr><td><b>HDM-DB</b></td><td><span class="zh">主機＋裝置（Type 2 或 3）</span><span class="en">Host + device (Type 2 or 3)</span></td><td><span class="zh">裝置走 CXL.mem 的 BISnp 通道</span><span class="en">Device uses the CXL.mem BISnp channel</span></td></tr>
+  </table>
+  <p class="small muted" style="margin-top:30px"><span class="zh">DCOH＝裝置一致性引擎：snoop 裝置快取、更新 Metadata（§3.3.1）</span><span class="en">DCOH = device coherency engine: snoops device caches, updates metadata (§3.3.1)</span></p>
+  <aside class="notes">
+    <p class="zh">同一個 CXL.mem 協定服務三種記憶體區域。HDM-H 只有主機會快取，是 Type 3 記憶體擴充卡的典型模式，裝置不需要管一致性。HDM-D 是舊式 Type 2 加速器用的，裝置自己也會快取，透過 CXL.cache 和主機協調。HDM-DB 則改用 CXL.mem 自己的 Back-Invalidate 通道。後兩種裝置內都有一個 DCOH，負責 snoop 裝置快取並更新 Metadata。</p>
+    <p class="en">One CXL.mem protocol serves three kinds of memory region. In HDM-H only the host caches the memory; it's the typical Type 3 expander and the device tracks no coherence. HDM-D is for legacy Type 2 accelerators that also cache the memory and coordinate with the host over CXL.cache. HDM-DB instead uses CXL.mem's own Back-Invalidate channel. Both of these device-coherent types contain a DCOH that snoops device caches and updates metadata.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">先區分讀要求與帶資料的寫要求</span><span class="en">Distinguish read requests from writes with data</span></h2>
-  <div class="card dll"><p class="zh">讀取先送出要求並等裝置回資料。寫入需將資料送往裝置並追蹤其要求的完成資訊。從訊息類別可縮小應查的 Opcode 表範圍。</p><p class="en">A read starts with a request and waits for device data. A write sends data and tracks its required completion information. The message class narrows the opcode tables to consult.</p></div>
-  <aside class="notes"><p class="zh">讀取先送出要求並等裝置回資料。寫入需將資料送往裝置並追蹤其要求的完成資訊。從訊息類別可縮小應查的 Opcode 表範圍。</p><p class="en">A read starts with a request and waits for device data. A write sends data and tracks its required completion information. The message class narrows the opcode tables to consult.</p></aside>
+  <h2><span class="zh">六個訊息通道</span><span class="en">Six message channels</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 640">
+    <defs>
+      <marker id="sa" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-phy"/></marker>
+      <marker id="sb" markerWidth="10" markerHeight="10" refX="1" refY="5" orient="auto"><path d="M10,0 L0,5 L10,10 z" class="c-phy"/></marker>
+    </defs>
+    <rect x="20" y="20" width="300" height="600" rx="24" class="acc" stroke-width="4"/>
+    <text x="170" y="290" text-anchor="middle" class="txt" font-size="48" font-weight="700">Host</text>
+    <text x="170" y="350" text-anchor="middle" class="txt-muted" font-size="36">Master</text>
+    <rect x="1280" y="20" width="300" height="600" rx="24" class="phy" stroke-width="4"/>
+    <text x="1430" y="290" text-anchor="middle" class="txt" font-size="48" font-weight="700">Device</text>
+    <text x="1430" y="350" text-anchor="middle" class="txt-muted" font-size="36">Subordinate</text>
+    <g stroke-width="7" class="s-phy">
+      <line x1="330" y1="100" x2="1265" y2="100" marker-end="url(#sa)"/>
+      <line x1="330" y1="195" x2="1265" y2="195" marker-end="url(#sa)"/>
+      <line x1="330" y1="290" x2="1265" y2="290" stroke-dasharray="20 12" marker-end="url(#sa)"/>
+      <line x1="335" y1="385" x2="1270" y2="385" marker-start="url(#sb)"/>
+      <line x1="335" y1="480" x2="1270" y2="480" marker-start="url(#sb)"/>
+      <line x1="335" y1="575" x2="1270" y2="575" stroke-dasharray="20 12" marker-start="url(#sb)"/>
+    </g>
+    <g font-size="38" text-anchor="middle" class="txt">
+      <text x="800" y="82"><tspan font-weight="700">M2S Req</tspan> — MemRd, MemInv, MemSpecRd</text>
+      <text x="800" y="177"><tspan font-weight="700">M2S RwD</tspan> — MemWr, MemWrPtl + 64 B</text>
+      <text x="800" y="272"><tspan font-weight="700">M2S BIRsp</tspan> — BIRspI / S / E</text>
+      <text x="800" y="367"><tspan font-weight="700">S2M NDR</tspan> — Cmp, Cmp-S, Cmp-E</text>
+      <text x="800" y="462"><tspan font-weight="700">S2M DRS</tspan> — MemData + 64 B</text>
+      <text x="800" y="557"><tspan font-weight="700">S2M BISnp</tspan> — BISnpCur / Data / Inv</text>
+    </g>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">CXL.mem 每個方向各有三個訊息類別。主機往裝置的 M2S 方向有：不帶資料的請求 Req，例如 MemRd；帶 64 位元組資料的 RwD，例如 MemWr；以及回應 Back-Invalidate 的 BIRsp。裝置往主機的 S2M 方向有：不帶資料的回應 NDR，例如 Cmp；帶資料的回應 DRS，也就是 MemData；以及裝置發出的 BISnp。虛線的兩個 BI 通道只存在於 256B 和 PBR Flit。</p>
+    <p class="en">CXL.mem has three message classes in each direction. From host to device, M2S, there are requests without data, called Req, such as MemRd; requests with 64 bytes of data, called RwD, such as MemWr; and BIRsp, which answers Back-Invalidate. From device to host, S2M, there are no-data responses, NDR, such as Cmp; data responses, DRS, carrying MemData; and BISnp, issued by the device. The two dashed BI channels exist only with 256B and PBR flits.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">HDM 類型影響一致性流程</span><span class="en">HDM type influences coherence flows</span></h2>
-  <div class="card phy"><p class="zh">讀 HDM-H、HDM-D、HDM-DB 的流程時，逐項標出誰擁有資料、誰管理快取，以及目前記憶體模式對相關訊息的要求。</p><p class="en">When comparing HDM-H, HDM-D, and HDM-DB flows, mark the data owner, coherence manager, and message requirements of the selected memory mode.</p></div>
-  <aside class="notes"><p class="zh">讀 HDM-H、HDM-D、HDM-DB 的流程時，逐項標出誰擁有資料、誰管理快取，以及目前記憶體模式對相關訊息的要求。</p><p class="en">When comparing HDM-H, HDM-D, and HDM-DB flows, mark the data owner, coherence manager, and message requirements of the selected memory mode.</p></aside>
+  <h2><span class="zh">常用 Opcode 與共通欄位</span><span class="en">Key opcodes and common fields</span></h2>
+  <div class="cols c73">
+    <table style="font-size:30px">
+      <tr><th><span class="zh">通道</span><span class="en">Channel</span></th><th>Opcodes</th></tr>
+      <tr><td>Req</td><td>MemRd 0001b · MemInv 0000b · MemRdData · MemSpecRd · MemClnEvct</td></tr>
+      <tr><td>RwD</td><td>MemWr 0001b · MemWrPtl 0010b · BIConflict</td></tr>
+      <tr><td>NDR</td><td>Cmp 000b · Cmp-S · Cmp-E · Cmp-M · BI-ConflictAck</td></tr>
+      <tr><td>DRS</td><td>MemData 000b · MemData-NXM</td></tr>
+      <tr><td>BISnp</td><td>BISnpCur · BISnpData · BISnpInv (+Blk)</td></tr>
+      <tr><td>BIRsp</td><td>BIRspI · BIRspS · BIRspE (+Blk)</td></tr>
+    </table>
+    <div class="card">
+      <p class="small"><b>Address[51:6]</b> <span class="zh">64 B 單位</span><span class="en">64 B units</span></p>
+      <p class="small"><b>Tag</b> 16b <span class="zh">回應原樣送回，不要求唯一</span><span class="en">reflected; need not be unique</span></p>
+      <p class="small"><b>Poison</b> <span class="zh">只在 RwD / DRS</span><span class="en">RwD / DRS only</span></p>
+      <p class="small"><b>DevLoad</b> <span class="zh">只在 NDR / DRS</span><span class="en">NDR / DRS only</span></p>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">每個通道有自己的 Opcode 表。最常用的是 Req 的 MemRd 和 MemInv、RwD 的 MemWr 和 MemWrPtl、NDR 的 Cmp 系列，以及 DRS 的 MemData。幾個欄位貫穿各通道：位址只有第 6 到 51 位元，因為單位是 64 位元組；16 位元的 Tag 會在回應中原樣送回，規格明說它不要求唯一；Poison 只出現在帶資料的 RwD 和 DRS；DevLoad 則放在每個 NDR 與 DRS 中。</p>
+    <p class="en">Each channel has its own opcode table. The ones you'll meet most are MemRd and MemInv on Req, MemWr and MemWrPtl on RwD, the Cmp family on NDR, and MemData on DRS. A few fields recur: the address carries only bits 6 to 51, because the unit is a 64-byte line. The 16-bit Tag is reflected in the response, and the spec says it need not be unique. Poison appears only in the data-carrying RwD and DRS, and DevLoad rides in every NDR and DRS.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">Back-Invalidate 有特定用途</span><span class="en">Back-invalidate has a specific role</span></h2>
-  <div class="card sw"><p class="zh">在支援的模式下，裝置可以主動要求主機處理其快取副本。閱讀交易圖時，用 BISnp 和 BIRsp 的方向及完成條件辨別這段流程。</p><p class="en">In supported modes the device can initiate handling of host cache copies. Use the direction and completion conditions of BISnp and BIRsp to identify this part of a trace.</p></div>
-  <aside class="notes"><p class="zh">在支援的模式下，裝置可以主動要求主機處理其快取副本。閱讀交易圖時，用 BISnp 和 BIRsp 的方向及完成條件辨別這段流程。</p><p class="en">In supported modes the device can initiate handling of host cache copies. Use the direction and completion conditions of BISnp and BIRsp to identify this part of a trace.</p></aside>
+  <h2><span class="zh">MetaValue：裝置替主機記帳</span><span class="en">MetaValue: the device keeps the host's books</span></h2>
+  <div class="cols c3">
+    <div class="card ok"><h3>I · 00b</h3><p class="small zh">主機沒有副本<br>裝置可直接取得獨佔</p><p class="small en">Host has no copy<br>device may take ownership</p></div>
+    <div class="card dll"><h3>S · 11b</h3><p class="small zh">主機最多 Shared<br>裝置要獨佔須先協調</p><p class="small en">Host at most Shared<br>device must resolve to own it</p></div>
+    <div class="card warn"><h3>A · 10b</h3><p class="small zh">主機可能 S / E / M<br>裝置取任何副本前都要協調</p><p class="small en">Host may hold S / E / M<br>resolve before any copy</p></div>
+  </div>
+  <p class="small" style="margin-top:34px"><span class="zh">MetaField：00b Meta0-State · 11b No-Op ｜ SnpType：No-Op · SnpData · SnpCur · SnpInv<br>HDM-H：這 2 位元由主機自訂，SnpType 永遠 No-Op</span><span class="en">MetaField: 00b Meta0-State · 11b No-Op | SnpType: No-Op · SnpData · SnpCur · SnpInv<br>HDM-H: the 2 bits are host-defined; SnpType is always No-Op</span></p>
+  <aside class="notes">
+    <p class="zh">請求裡有兩個 2 位元的欄位：MetaField 說要不要更新 Metadata，MetaValue 是新值。對 HDM-D 和 HDM-DB，MetaValue 的 I、S、A 描述的不是裝置快取，而是主機可能持有什麼副本。I 表示主機沒有副本，S 表示最多是 Shared，A 表示什麼都可能。這就像一個存在裝置記憶體旁邊的小目錄。另一個欄位 SnpType 告訴 DCOH 要不要 snoop 裝置快取。對 HDM-H，這 2 位元由主機自訂，SnpType 永遠是 No-Op。</p>
+    <p class="en">A request carries two 2-bit fields. MetaField says whether to update metadata, and MetaValue is the new value. For HDM-D and HDM-DB, MetaValue's I, S and A don't describe the device cache. They describe what copy the host may hold. I means no host copy, S means at most shared, and A means anything is possible. Think of it as a small directory stored next to device memory. SnpType tells the DCOH whether to snoop device caches. For HDM-H, the two bits are host-defined and SnpType is always No-Op.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
-  <div class="card ok"><p class="zh">Host 經 HDM 解碼把請求導至目標裝置，主機端在一般 host 存取案例中扮演 Master，Device 端處理請求並回傳適用的資料或回應。</p><p class="en">HDM decoding steers the host&#x27;s request to the target device. For ordinary host access, the host is the master and the device handles the request and returns the appropriate response or data.</p></div>
-  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">Host Master</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Host master</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">M2S 要求</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">M2S request</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">HDM 路由</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">HDM routing</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">選擇目標</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Select target</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">Device Subordinate</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Device subordinate</text></svg></div>
-  <aside class="notes"><p class="zh">Host 經 HDM 解碼把請求導至目標裝置，主機端在一般 host 存取案例中扮演 Master，Device 端處理請求並回傳適用的資料或回應。</p><p class="en">HDM decoding steers the host&#x27;s request to the target device. For ordinary host access, the host is the master and the device handles the request and returns the appropriate response or data.</p></aside>
+  <h2><span class="zh">HDM-H 的讀與寫（§3.6）</span><span class="en">HDM-H reads and writes (§3.6)</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 560">
+    <defs><marker id="sc" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-phy"/></marker></defs>
+    <text x="390" y="50" text-anchor="middle" class="txt" font-size="44" font-weight="700"><tspan class="zh">讀取</tspan><tspan class="en">Read</tspan> · Figure 3-42</text>
+    <text x="120" y="120" text-anchor="middle" class="txt" font-size="36">Host</text><text x="660" y="120" text-anchor="middle" class="txt" font-size="36">Device</text>
+    <line x1="120" y1="140" x2="120" y2="520" class="s-acc" stroke-width="5"/><line x1="660" y1="140" x2="660" y2="520" class="s-phy" stroke-width="5"/>
+    <line x1="120" y1="230" x2="650" y2="230" class="s-phy" stroke-width="6" marker-end="url(#sc)"/>
+    <text x="390" y="210" text-anchor="middle" class="txt t-mono" font-size="34">MemRd</text>
+    <line x1="660" y1="400" x2="130" y2="400" class="s-phy" stroke-width="6" marker-end="url(#sc)"/>
+    <text x="390" y="380" text-anchor="middle" class="txt t-mono" font-size="34">DRS MemData</text>
+    <text x="390" y="480" text-anchor="middle" class="txt-muted" font-size="32"><tspan class="zh">只有 1 個回應</tspan><tspan class="en">one response only</tspan></text>
+    <line x1="800" y1="40" x2="800" y2="530" class="stroke-line" stroke-width="3" stroke-dasharray="10 10"/>
+    <text x="1210" y="50" text-anchor="middle" class="txt" font-size="44" font-weight="700"><tspan class="zh">寫入</tspan><tspan class="en">Write</tspan> · Figure 3-43</text>
+    <text x="940" y="120" text-anchor="middle" class="txt" font-size="36">Host</text><text x="1480" y="120" text-anchor="middle" class="txt" font-size="36">Device</text>
+    <line x1="940" y1="140" x2="940" y2="520" class="s-acc" stroke-width="5"/><line x1="1480" y1="140" x2="1480" y2="520" class="s-phy" stroke-width="5"/>
+    <line x1="940" y1="230" x2="1470" y2="230" class="s-phy" stroke-width="6" marker-end="url(#sc)"/>
+    <text x="1210" y="210" text-anchor="middle" class="txt t-mono" font-size="34">MemWr + 64 B (RwD)</text>
+    <line x1="1480" y1="400" x2="950" y2="400" class="s-phy" stroke-width="6" marker-end="url(#sc)"/>
+    <text x="1210" y="380" text-anchor="middle" class="txt t-mono" font-size="34">NDR Cmp</text>
+    <text x="1210" y="480" text-anchor="middle" class="txt-muted" font-size="32"><tspan class="zh">寫入不是 Posted</tspan><tspan class="en">writes are not posted</tspan></text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">記憶體擴充卡的 HDM-H 區域沒有 DCOH，所以流程只剩讀和寫兩種。讀取時主機送 MemRd，裝置只回一個 DRS MemData，不需要 NDR，因為一致性完全由主機負責。寫入時主機在 RwD 通道送 MemWr 加 64 位元組資料，裝置回一個 NDR Cmp。注意這和 PCIe 的 Posted 寫入不同：規格說寫入的資料只保證在完成之後，對後續存取可見。</p>
+    <p class="en">The HDM-H region of a memory expander has no DCOH, so its flows reduce to reads and writes. For a read, the host sends MemRd and the device returns a single DRS MemData. No NDR is needed, because coherence is entirely the host's job. For a write, the host sends MemWr with 64 bytes on the RwD channel, and the device answers with an NDR Cmp. Unlike a posted PCIe write, the spec only guarantees the data is visible to later accesses after the write completes.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
-  <div class="card warn"><p class="zh">什麼應先用來判斷訊息的 Opcode 表？</p><p class="en">What should you check to locate the applicable opcode table?</p></div>
-  <p class="zh">確認記憶體的一致性類型後，再判斷 Metadata、Snoop 及 Back-Invalidate 的適用情境。</p><p class="en">Identify the memory coherence type before interpreting metadata, snoop behavior, or back-invalidate traffic.</p>
-  <aside class="notes"><p class="zh">什麼應先用來判斷訊息的 Opcode 表？確認記憶體的一致性類型後，再判斷 Metadata、Snoop 及 Back-Invalidate 的適用情境。這一題的答案是方向及訊息類別。</p><p class="en">What should you check to locate the applicable opcode table? Identify the memory coherence type before interpreting metadata, snoop behavior, or back-invalidate traffic. The answer is Direction and message class.</p></aside>
+  <h2><span class="zh">HDM-D/DB：請求組合決定回應</span><span class="en">HDM-D/DB: the combination sets the response</span></h2>
+  <table style="font-size:31px">
+    <tr><th>M2S Req</th><th>Meta</th><th>SnpType</th><th>S2M NDR</th><th>S2M DRS</th></tr>
+    <tr><td>MemRd</td><td>MS0 = A</td><td>SnpInv</td><td><b>Cmp-E</b></td><td>MemData</td></tr>
+    <tr><td>MemRd</td><td>MS0 = S</td><td>SnpData</td><td>Cmp-S / Cmp-E</td><td>MemData</td></tr>
+    <tr><td>MemRd</td><td>No-Op</td><td>SnpCur</td><td>Cmp</td><td>MemData</td></tr>
+    <tr><td>MemInv</td><td>MS0 = A</td><td>SnpInv</td><td>Cmp-E</td><td>—</td></tr>
+    <tr><td>MemInv</td><td>MS0 = I</td><td>SnpInv</td><td>Cmp</td><td>—</td></tr>
+    <tr><td>MemWr</td><td>MS0 = I</td><td>No-Op</td><td>Cmp</td><td>—</td></tr>
+  </table>
+  <p class="small muted" style="margin-top:24px"><span class="zh">Table 3-39、3-42；完整合法組合見 Appendix C Table C-3、C-7</span><span class="en">Tables 3-39, 3-42; complete legal set in Appendix C Tables C-3, C-7</span></p>
+  <aside class="notes">
+    <p class="zh">在裝置管理一致性的 HDM-D 和 HDM-DB，Opcode、MetaValue 和 SnpType 合起來決定預期的回應。例如主機要讀取並取得獨佔，就送 MemRd、MetaValue 等於 A、SnpInv，裝置回兩個訊息：NDR Cmp-E 和 DRS MemData。要共享副本就用 S 配 SnpData，回 Cmp-S 或 Cmp-E。只要所有權不要資料，就用 MemInv。這張表在規格的 Table 3-39，完整的合法組合請查 Appendix C。</p>
+    <p class="en">For device-coherent HDM-D and HDM-DB, the opcode, MetaValue and SnpType together set the expected response. To read with ownership, the host sends MemRd with MetaValue A and SnpInv, and the device returns two messages: an NDR Cmp-E and a DRS MemData. For a shared copy, it uses S with SnpData and gets Cmp-S or Cmp-E. For ownership without data, it uses MemInv. This is Table 3-39 in the spec; Appendix C lists every legal combination.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
-  <p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
-  <ul><li><span class="mono">§3.3</span> <span class="zh">先辨識 Master、Subordinate、訊息方向和 Opcode。</span><span class="en">Identify master and subordinate roles, message directions, and opcodes.</span></li><li><span class="mono">§3.5–3.6</span> <span class="zh">比較 device-attached memory 交易與 Type 3 HDM-H 流程。</span><span class="en">Compare flows to device-attached memory and Type 3 HDM-H.</span></li></ul>
-  <p class="zh">接著閱讀第 05 章。</p><p class="en">Continue with Chapter 5.</p>
-  <aside class="notes"><p class="zh">先辨識 Master、Subordinate、訊息方向和 Opcode。比較 device-attached memory 交易與 Type 3 HDM-H 流程。接著閱讀第 05 章。</p><p class="en">Identify master and subordinate roles, message directions, and opcodes. Compare flows to device-attached memory and Type 3 HDM-H. Continue with Chapter 5.</p></aside>
+  <h2><span class="zh">Back-Invalidate：裝置反過來 snoop 主機</span><span class="en">Back-Invalidate: the device snoops the host</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 600">
+    <defs><marker id="sd" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-phy"/></marker></defs>
+    <text x="200" y="45" text-anchor="middle" class="txt" font-size="38" font-weight="700">Host</text>
+    <text x="1300" y="45" text-anchor="middle" class="txt" font-size="38" font-weight="700">DCOH (snoop filter)</text>
+    <line x1="200" y1="65" x2="200" y2="590" class="s-acc" stroke-width="5"/><line x1="1300" y1="65" x2="1300" y2="590" class="s-phy" stroke-width="5"/>
+    <g stroke-width="6" class="s-phy" fill="none">
+      <line x1="200" y1="110" x2="1290" y2="110" marker-end="url(#sd)"/>
+      <line x1="1300" y1="200" x2="210" y2="200" stroke-dasharray="20 12" marker-end="url(#sd)"/>
+      <line x1="200" y1="290" x2="1290" y2="290" marker-end="url(#sd)"/>
+      <line x1="1300" y1="370" x2="210" y2="370" marker-end="url(#sd)"/>
+      <line x1="200" y1="450" x2="1290" y2="450" stroke-dasharray="20 12" marker-end="url(#sd)"/>
+      <line x1="1300" y1="540" x2="210" y2="540" marker-end="url(#sd)"/>
+    </g>
+    <g font-size="34" text-anchor="middle" class="txt t-mono">
+      <text x="745" y="95">① MemRd X  A  SnpInv</text>
+      <text x="745" y="185">② BISnpInv Y   (SF full → victim Y)</text>
+      <text x="745" y="275">③ MemWr Y  MV=I + data  (RwD)</text>
+      <text x="745" y="355">④ Cmp</text>
+      <text x="745" y="435">⑤ BIRspI Y</text>
+      <text x="745" y="525">⑥ Cmp-E + MemData for X</text>
+    </g>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">HDM-DB 的裝置用一個包含式的 snoop filter 記錄主機快取了哪些自家的線。這是規格 Figure 3-21 的例子：主機讀 X，但 snoop filter 滿了，裝置必須先淘汰 Y，於是送 BISnpInv Y。主機發現 Y 是 Modified，先在 RwD 通道寫回，拿到 Cmp 之後回 BIRspI。snoop filter 空出位置，X 的讀取才能以 Cmp-E 和 MemData 完成。關鍵規則是：Req 可以被 BISnp 擋住，但 RwD 絕對不行，否則會死結。</p>
+    <p class="en">An HDM-DB device keeps an inclusive snoop filter recording which of its lines the host has cached. Here is spec Figure 3-21. The host reads X, but the snoop filter is full, so the device must evict Y and sends BISnpInv Y. The host finds Y modified, writes it back on the RwD channel, and after the Cmp answers BIRspI. With a free entry, the read of X completes with Cmp-E and MemData. The key rule: Req may be blocked by a BISnp, but RwD never may, or the system could deadlock.</p>
+  </aside>
 </section>
+
+<section class="slide">
+  <h2><span class="zh">BISnp 的三種要求</span><span class="en">Three kinds of BISnp</span></h2>
+  <div class="cols c3">
+    <div class="card"><h3>BISnpCur</h3><p class="small zh">只要目前值<br>主機可回 I / S / E</p><p class="small en">Current value only<br>host may answer I / S / E</p></div>
+    <div class="card dll"><h3>BISnpData</h3><p class="small zh">要 Shared 或 Exclusive<br>主機回 I 或 S</p><p class="small en">Wants S or E<br>host answers I or S</p></div>
+    <div class="card warn"><h3>BISnpInv</h3><p class="small zh">要 Exclusive／SF 淘汰<br>主機只能回 BIRspI</p><p class="small en">Wants E / SF eviction<br>host answers BIRspI only</p></div>
+  </div>
+  <ul class="zh small" style="margin-top:34px"><li>*Blk 版本一次 snoop 2 或 4 條線，Address[7:6] 當 Block Enable</li><li>衝突：主機送 BIConflict，裝置回 BIConflictAck</li></ul>
+  <ul class="en small" style="margin-top:34px"><li>*Blk versions snoop 2 or 4 lines; Address[7:6] is the block enable</li><li>Conflicts: host sends BIConflict, device replies BIConflictAck</li></ul>
+  <aside class="notes">
+    <p class="zh">BISnp 有三種。BISnpCur 只要目前的值、裝置不打算快取，主機可以回 I、S 或 E。BISnpData 表示裝置要 Shared 或 Exclusive，主機回 I 或 S。BISnpInv 要獨佔，也用於 snoop filter 淘汰，主機只能回 BIRspI。每種都有 Block 版本，一次涵蓋兩條或四條相鄰的線。若主機發現 BISnp 和自己尚未完成的請求撞在同一個位址，就送 BIConflict，裝置回 BIConflictAck。</p>
+    <p class="en">There are three kinds of BISnp. BISnpCur wants only the current value without caching it, so the host may answer I, S or E. BISnpData means the device wants Shared or Exclusive, and the host answers I or S. BISnpInv wants exclusivity, and is also used for snoop-filter evictions; the host may answer only BIRspI. Each has a block version covering two or four adjacent lines. If the host finds a BISnp colliding with one of its pending requests, it sends BIConflict, and the device replies BIConflictAck.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">排序、QoS 與 Poison</span><span class="en">Ordering, QoS and poison</span></h2>
+  <ul class="zh">
+    <li>NDR / DRS 接收空間由請求方<b>預先配置</b>（§3.3.12）</li>
+    <li>寫入資料在 <b>Cmp 之後</b>才保證可見</li>
+    <li>NDR 與 DRS 彼此沒有排序；用 Tag 配對</li>
+    <li><b>DevLoad</b>：00b Light · 01b Optimal · 10b Moderate · 11b Severe（Table 3-51）</li>
+    <li><b>Poison</b>：只標記這 64 B 資料；NXM 讀取回全 1</li>
+  </ul>
+  <ul class="en">
+    <li>NDR / DRS space is <b>pre-allocated</b> by the requester (§3.3.12)</li>
+    <li>Write data is visible only <b>after the Cmp</b></li>
+    <li>NDR and DRS are unordered; pair them by Tag</li>
+    <li><b>DevLoad</b>: 00b Light · 01b Optimal · 10b Moderate · 11b Severe (Table 3-51)</li>
+    <li><b>Poison</b> marks only this 64 B; NXM reads return all 1s</li>
+  </ul>
+  <aside class="notes">
+    <p class="zh">幾個系統層面的規則。第一，NDR 和 DRS 的接收空間必須由請求方預先配置，保證回應一定能被吸收。第二，寫入的資料只在完成之後才保證可見。第三，NDR 與 DRS 走不同通道，沒有排序，主機用 Tag 配對。裝置還會在每個回應中帶 DevLoad，00b 代表輕負載，11b 代表嚴重過載，讓主機調整發送速度。最後，Poison 只標記這一筆資料有錯，若位址無法解碼，讀取會回全 1 的 MemData-NXM。</p>
+    <p class="en">A few system-level rules. First, space for NDR and DRS must be pre-allocated by the requester, so responses can always sink. Second, write data is only guaranteed visible after completion. Third, NDR and DRS travel on different channels with no ordering, and the host pairs them by Tag. The device also puts DevLoad in every response, from light load at zero zero to severe overload at one one, so the host can throttle. Finally, poison marks only that data as bad, and an undecodable address returns MemData-NXM filled with ones.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">常見誤解</span><span class="en">Common misconceptions</span></h2>
+  <ul class="zh">
+    <li>❌ CXL.mem 寫入是 Posted → ✅ 每個寫入都回 <b>Cmp</b></li>
+    <li>❌ 讀取一定回 Cmp + Data → ✅ HDM-H <b>只回 DRS</b></li>
+    <li>❌ MetaValue 是裝置快取狀態 → ✅ 是裝置記錄的<b>主機</b>狀態</li>
+    <li>❌ Tag 必須唯一 → ✅ 規格明說<b>不要求</b></li>
+    <li>❌ 68B Flit 也有 BISnp → ✅ 只有 <b>256B / PBR</b></li>
+  </ul>
+  <ul class="en">
+    <li>❌ CXL.mem writes are posted → ✅ every write gets a <b>Cmp</b></li>
+    <li>❌ Reads always get Cmp + data → ✅ HDM-H returns <b>DRS only</b></li>
+    <li>❌ MetaValue is the device cache state → ✅ it records the <b>host's</b> state</li>
+    <li>❌ Tags must be unique → ✅ the spec says they <b>need not be</b></li>
+    <li>❌ 68B flits have BISnp → ✅ <b>256B / PBR</b> only</li>
+  </ul>
+  <aside class="notes">
+    <p class="zh">整理幾個常見的誤解。第一，CXL.mem 的寫入不是 Posted，每個寫入都會收到 Cmp。第二，讀取不一定是 Cmp 加資料，HDM-H 的讀取只回 DRS。第三，MetaValue 不是裝置快取的狀態，而是裝置替主機記下的狀態。第四，Tag 不需要唯一，規格明確這樣寫。第五，Back-Invalidate 通道只存在於 256B 和 PBR Flit，68B Flit 的裝置只能用 HDM-D。</p>
+    <p class="en">Let's collect some common misconceptions. First, CXL.mem writes are not posted; every write receives a Cmp. Second, a read doesn't always return Cmp plus data; HDM-H reads return only a DRS. Third, MetaValue is not the device cache state but the device's record of the host's state. Fourth, Tags need not be unique; the spec says so explicitly. Fifth, the Back-Invalidate channels exist only with 256B and PBR flits, so 68B-flit devices can only use HDM-D.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">回到規格：該讀哪裡</span><span class="en">Back to the spec: what to read</span></h2>
+  <table>
+    <tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">重點</span><span class="en">Focus</span></th></tr>
+    <tr><td>§3.3.1–3.3.3</td><td><span class="zh">Master/Subordinate、六通道、BI 摘要</span><span class="en">Master/Subordinate, six channels, BI summary</span></td></tr>
+    <tr><td>§3.3.5–3.3.10</td><td><span class="zh">欄位與 Opcode 表（查閱）</span><span class="en">Field and opcode tables (look up)</span></td></tr>
+    <tr><td>§3.3.12</td><td><span class="zh">Forward progress 與排序</span><span class="en">Forward progress and ordering</span></td></tr>
+    <tr><td>§3.5.1, §3.6</td><td><span class="zh">BISnp 流程；HDM-H 讀寫</span><span class="en">BISnp flows; HDM-H reads and writes</span></td></tr>
+    <tr><td>Appendix C</td><td><span class="zh">所有合法組合</span><span class="en">Every legal combination</span></td></tr>
+  </table>
+  <p class="small muted" style="margin-top:30px"><span class="zh">下一章：HDM Decoder 與 Interleave →</span><span class="en">Next: HDM decoders &amp; interleaving →</span></p>
+  <aside class="notes">
+    <p class="zh">現在可以帶著地圖回到規格了。先讀第三點三點一到三點三點三節，建立通道與角色的概念；三點三點五到三點三點十節是欄位與 Opcode 表，需要時查閱；三點三點十二節講排序；接著讀三點五點一節的 BISnp 流程和三點六節的 HDM-H 讀寫；最後把 Appendix C 當作字典。下一章，我們要看主機位址如何經過多層 HDM Decoder，交錯對應到裝置位址。</p>
+    <p class="en">Now you can return to the spec with a map. Start with sections 3.3.1 through 3.3.3 for the roles and channels. Sections 3.3.5 through 3.3.10 hold the field and opcode tables; look them up as needed. Section 3.3.12 covers ordering. Then read the BISnp flows in 3.5.1 and the HDM-H flows in 3.6, and use Appendix C as a dictionary. In the next chapter, we'll see how a host address passes through several levels of HDM decoders and is interleaved onto device addresses.</p>
+  </aside>
+</section>
+
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/slides.js"></script>

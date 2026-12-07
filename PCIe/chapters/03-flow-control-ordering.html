@@ -174,17 +174,17 @@
   <!-- messages -->
   <g font-size="11">
     <line x1="230" y1="52" x2="550" y2="78" class="s-dll" stroke-width="2" marker-end="url(#f32a)"/>
-    <text x="390" y="56" text-anchor="middle" class="txt">InitFC1-P · InitFC1-NP · InitFC1-Cpl</text>
+    <text x="390" y="47" text-anchor="middle" class="txt">InitFC1-P · InitFC1-NP · InitFC1-Cpl</text>
     <line x1="550" y1="92" x2="230" y2="118" class="s-dll" stroke-width="2" marker-end="url(#f32a)"/>
-    <text x="390" y="98" text-anchor="middle" class="txt">InitFC1-P · NP · Cpl (HdrFC / DataFC values)</text>
+    <text x="390" y="88" text-anchor="middle" class="txt">InitFC1-P · NP · Cpl (HdrFC / DataFC values)</text>
     <text x="240" y="140" class="txt-muted">A has all 3 values → FI1 set → FC_INIT2</text>
     <line x1="230" y1="170" x2="550" y2="196" class="s-dll" stroke-width="2" marker-end="url(#f32a)"/>
-    <text x="390" y="174" text-anchor="middle" class="txt">InitFC2-P · InitFC2-NP · InitFC2-Cpl</text>
+    <text x="390" y="165" text-anchor="middle" class="txt">InitFC2-P · InitFC2-NP · InitFC2-Cpl</text>
     <line x1="550" y1="208" x2="230" y2="234" class="s-dll" stroke-width="2" marker-end="url(#f32a)"/>
-    <text x="390" y="214" text-anchor="middle" class="txt">InitFC2 (values ignored by the receiver)</text>
+    <text x="390" y="204" text-anchor="middle" class="txt">InitFC2 (values ignored by the receiver)</text>
     <text x="240" y="252" class="txt-muted">any InitFC2 / TLP / UpdateFC received → FI2 → done</text>
     <line x1="230" y1="278" x2="550" y2="296" class="s-tl" stroke-width="3" marker-end="url(#f32b)"/>
-    <text x="390" y="280" text-anchor="middle" class="txt">TLP (consumes credits)</text>
+    <text x="390" y="273" text-anchor="middle" class="txt">TLP (consumes credits)</text>
     <line x1="550" y1="312" x2="230" y2="330" class="s-dll" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f32a)"/>
     <text x="390" y="338" text-anchor="middle" class="txt">UpdateFC-P (credits returned)</text>
   </g>
@@ -223,8 +223,10 @@
 </ul>
 <p class="zh">要送一個 TLP 時，對它需要的<b>每一種</b> Credit 計算（Equation 2-12、2-13，無號整數運算）：</p>
 <p class="en">To send a TLP, the transmitter computes for <b>each</b> credit type it needs (Equations 2-12 and 2-13, unsigned arithmetic):</p>
-<pre><code>CUMULATIVE_CREDITS_REQUIRED = (CREDITS_CONSUMED + credits for this TLP) mod 2^[Field Size]
-send only if (CREDIT_LIMIT − CUMULATIVE_CREDITS_REQUIRED) mod 2^[Field Size]  ≤  2^[Field Size] / 2</code></pre>
+<pre><code>CUMULATIVE_CREDITS_REQUIRED =
+    (CREDITS_CONSUMED + credits for this TLP) mod 2^[Field Size]
+send only if
+    (CREDIT_LIMIT − CUMULATIVE_CREDITS_REQUIRED) mod 2^[Field Size]  ≤  2^[Field Size] / 2</code></pre>
 <p class="zh">[Field Size] 在不用 Scaled FC 時，Header 是 <b>8</b>、Data 是 <b>12</b>（Table 2-51）。為什麼要用「差值落在半圈之內」這種比法？因為計數器會繞回：CREDIT_LIMIT 可能數值上比 CREDITS_CONSUMED 還小（它先繞過 0 了）。只要規定「未使用的 Credit 永遠不超過半圈」——規格要求接收端累計發出的未用 Credit 不得超過 <b>127 個 Header、2047 個 Data</b>——差值就能無歧義地判斷「還夠不夠」。</p>
 <p class="en">Without Scaled FC, [Field Size] is <b>8</b> for headers and <b>12</b> for data (Table 2-51). Why compare "is the difference within half the circle"? Because the counters wrap: CREDIT_LIMIT may be numerically smaller than CREDITS_CONSUMED because it already wrapped past 0. As long as outstanding unused credit never exceeds half the range (the spec forbids a receiver from ever having more than <b>127 header or 2047 data</b> unused credits outstanding), the difference tells you unambiguously whether there is enough.</p>
 
@@ -241,10 +243,10 @@ send only if (CREDIT_LIMIT − CUMULATIVE_CREDITS_REQUIRED) mod 2^[Field Size]  
   <circle cx="275.3" cy="95" r="8" class="c-acc"/>
   <text x="288" y="80" class="txt t-mono" font-size="11">LIMIT</text>
   <text x="288" y="95" class="txt-muted t-mono" font-size="11">0x010</text>
-  <circle cx="142.4" cy="46.6" r="6" class="c-dll"/>
-  <text x="96" y="66" class="txt t-mono" font-size="10">A</text>
+  <circle cx="115.3" cy="61" r="6" class="c-dll"/>
+  <text x="104" y="50" class="txt t-mono" font-size="11" font-weight="700">A</text>
   <circle cx="288.3" cy="169.1" r="6" class="c-phy"/>
-  <text x="300" y="178" class="txt t-mono" font-size="10">B</text>
+  <text x="300" y="180" class="txt t-mono" font-size="11" font-weight="700">B</text>
   <text x="180" y="146" text-anchor="middle" class="txt" font-size="12" font-weight="700">PD counter</text>
   <text x="180" y="163" text-anchor="middle" class="txt-muted" font-size="11">12 bits, wraps at 4096</text>
   <text x="180" y="180" text-anchor="middle" class="txt-muted" font-size="11">(not to scale)</text>
@@ -404,14 +406,14 @@ send only if (CREDIT_LIMIT − CUMULATIVE_CREDITS_REQUIRED) mod 2^[Field Size]  
   <text x="690" y="118" text-anchor="middle" class="txt-muted" font-size="11">memory + CPU</text>
   <text x="690" y="134" text-anchor="middle" class="txt-muted" font-size="11">(consumer: driver)</text>
   <line x1="150" y1="110" x2="615" y2="110" class="s-tl" stroke-width="2.5" marker-end="url(#f35b)"/>
-  <text x="385" y="40" text-anchor="middle" class="txt" font-size="12" font-weight="700">upstream queue, oldest first →</text>
+  <text x="385" y="24" text-anchor="middle" class="txt" font-size="12" font-weight="700">upstream queue, oldest first →</text>
   <g font-size="11" text-anchor="middle">
     <rect x="470" y="94" width="110" height="32" rx="6" class="tl" stroke-width="1.5"/><text x="525" y="114" class="txt">① MWr data[0]</text>
     <rect x="350" y="94" width="110" height="32" rx="6" class="tl" stroke-width="1.5"/><text x="405" y="114" class="txt">② MWr data[1]</text>
     <rect x="200" y="94" width="130" height="32" rx="6" class="sw" stroke-width="1.5"/><text x="265" y="114" class="txt">④ CplD "DONE"</text>
   </g>
   <path d="M 265 92 C 300 50, 520 50, 560 88" fill="none" class="s-sw" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f35a)"/>
-  <text x="412" y="62" text-anchor="middle" class="txt" font-size="12">✗ overtaking forbidden (D2a)</text>
+  <text x="412" y="48" text-anchor="middle" class="txt" font-size="12">✗ overtaking forbidden (D2a)</text>
   <line x1="615" y1="180" x2="150" y2="180" class="s-tl" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#f35b)"/>
   <text x="385" y="172" text-anchor="middle" class="txt" font-size="11">③ driver reads the status register: MRd (downstream)</text>
   <text x="385" y="210" text-anchor="middle" class="txt-muted" font-size="11">If ④ could pass ① ②, the driver would see "DONE" and read memory before the data had arrived.</text>
@@ -432,11 +434,11 @@ send only if (CREDIT_LIMIT − CUMULATIVE_CREDITS_REQUIRED) mod 2^[Field Size]  
 <p class="en">The TLP header's Attr field (§2.2.6.3–2.2.6.4, Table 2-12) has two ordering-related bits:</p>
 <ul class="zh">
   <li><b>Relaxed Ordering（RO，Attr[1]）</b>：PCI-X 的寬鬆排序模型。設了 RO 的 Posted Request 可以超越先前的 Posted Request（A2b）；設了 RO 的 Completion 可以超越 Posted Request（D2b）；帶資料的 NPR 設 RO 也可（C2b）。但 <b>Read Request 設 RO 並不能超越 Posted Request</b>（B2b 只給 IDO 例外）。Configuration、I/O、MSI 與 Message 的 RO 必須為 0。Switch 必須原封不動轉送 RO 位元。</li>
-  <li><b>ID-Based Ordering（IDO，Attr[2]）</b>：不同 Requester（或同一 Requester 但不同 PASID）的流量彼此本來沒有依賴，所以設了 IDO 時，只要 ID 不同就可以互相超越（A2b、B2b、C2b、D2b）。須由 Device Control 2 的 IDO Request/Completion Enable 位元啟用；用法見 Appendix E。</li>
+  <li><b>ID-Based Ordering（IDO，Attr[2]）</b>：不同 Requester 的流量彼此本來沒有依賴。設了 IDO 的 Request，只要和前面 Posted Request 的 Requester ID 不同就可以超越它（A2b、B2b、C2b）；同一個 Requester ID 時，必須兩筆都帶 PASID 且 PASID 不同才行。Completion 則不同（D2b）：比對的是這個 Completion 的 <b>Completer ID</b> 與 Posted Request 的 Requester ID。須由 Device Control 2 的 IDO Request/Completion Enable 位元啟用；用法見 Appendix E。</li>
 </ul>
 <ul class="en">
   <li><b>Relaxed Ordering (RO, Attr[1])</b>: the PCI-X relaxed model. A posted request with RO may pass earlier posted requests (A2b); a completion with RO may pass posted requests (D2b); so may an NPR with data that has RO (C2b). But <b>a read request with RO still may not pass a posted request</b> (B2b grants only the IDO exception). RO must be 0 for configuration, I/O, MSI and message requests. Switches must forward the RO bit unmodified.</li>
-  <li><b>ID-Based Ordering (IDO, Attr[2])</b>: traffic from different requesters (or the same requester with different PASIDs) has no dependency, so with IDO set, TLPs with different IDs may pass each other (A2b, B2b, C2b, D2b). It is enabled through the IDO Request/Completion Enable bits in Device Control 2; Appendix E discusses usage.</li>
+  <li><b>ID-Based Ordering (IDO, Attr[2])</b>: traffic from different requesters has no dependency. A request with IDO set may pass an earlier posted request whose Requester ID differs (A2b, B2b, C2b); with the same Requester ID, both requests must carry a PASID and the PASIDs must differ. Completions are different (D2b): the completion's <b>Completer ID</b> is compared with the posted request's Requester ID. It is enabled through the IDO Request/Completion Enable bits in Device Control 2; Appendix E discusses usage.</li>
 </ul>
 
 <p class="zh">現在用下面的測驗把整張表走一遍。先選情境（預設屬性、後到者設 RO、後到者設 IDO 且 ID 不同），點一格，預測 Yes / Y/N / No，再看解答。</p>
@@ -479,13 +481,13 @@ send only if (CREDIT_LIMIT − CUMULATIVE_CREDITS_REQUIRED) mod 2^[Field Size]  
 <ul class="zh">
   <li>TC0/VC0 固定對映、所有元件都必須支援；不支援 VC Capability 的 Switch 必須把所有 TC 對到 VC0。</li>
   <li>多個 TC 可以共用一個 VC，但<b>一個 TC 不得同時對映到多個 VC</b>；Link 兩端的對映必須相同。</li>
-  <li>每個 VC 有獨立的 Flow Control，所以一個 VC 的 Credit 用完不會擋住另一個 VC——這就是 VC 存在的主要理由（避免 head-of-line blocking）。</li>
+  <li>在 Non-Flit Mode，每個 VC 有獨立的 Flow Control，所以一個 VC 的 Credit 用完不會擋住另一個 VC——這就是 VC 存在的主要理由（避免 head-of-line blocking）。在 Flit Mode，各 VC 會競爭同一個 Shared 池，靠每個 VC 的 Dedicated Credit 保證仍能前進（第 6 節）。</li>
   <li>不同 TC、不同 VC 之間<b>沒有排序關係</b>。DLLP 帶有 VC ID，TLP 只帶 TC。</li>
 </ul>
 <ul class="en">
   <li>TC0/VC0 is a fixed mapping that every component must support; a switch without VC capabilities must map all TCs to VC0.</li>
   <li>Several TCs may share a VC, but <b>one TC must not map to more than one VC</b>, and both ends of a link must use the same mapping.</li>
-  <li>Each VC has independent flow control, so running out of credits on one VC never blocks another. That is the main reason VCs exist (avoiding head-of-line blocking).</li>
+  <li>In Non-Flit Mode each VC has independent flow control, so running out of credits on one VC never blocks another. That is the main reason VCs exist (avoiding head-of-line blocking). In Flit Mode the VCs compete for a common shared pool, and each VC's dedicated credits guarantee it can still make progress (section 6).</li>
   <li>There is <b>no ordering relationship</b> between different TCs or VCs. DLLPs carry a VC ID; TLPs carry only a TC.</li>
 </ul>
 
@@ -599,7 +601,7 @@ send only if (CREDIT_LIMIT − CUMULATIVE_CREDITS_REQUIRED) mod 2^[Field Size]  
     <label><input type="radio" value="a"><span class="zh">可以，RO 就是為此而設</span><span class="en">Yes, that is what RO is for</span></label>
     <label><input type="radio" value="b"><span class="zh">不可以（B2a），RO 對此無效</span><span class="en">No (B2a); RO does not help here</span></label>
     <label><input type="radio" value="c"><span class="zh">必須超越以避免死結</span><span class="en">It must pass, to avoid deadlock</span></label>
-    <div class="explain"><span class="zh">B2b 只允許設了 IDO 且 Requester ID（或 PASID）不同的 Read 超越 Posted Request。RO 能放寬的是 Posted 之間（A2b）、Completion 對 Posted（D2b）與 NPR with Data（C2b）。</span><span class="en">B2b only lets a read with IDO set and a different Requester ID (or PASID) pass a posted request. RO relaxes posted vs posted (A2b), completion vs posted (D2b) and NPR with data (C2b).</span></div>
+    <div class="explain"><span class="zh">B2b 只允許設了 IDO 且 Requester ID 不同（或同 ID 但兩筆都帶 PASID 且不同）的 Read 超越 Posted Request。RO 能放寬的是 Posted 之間（A2b）、Completion 對 Posted（D2b）與 NPR with Data（C2b）。</span><span class="en">B2b only lets a read with IDO set pass a posted request if the Requester IDs differ (or, with the same ID, both carry different PASIDs). RO relaxes posted vs posted (A2b), completion vs posted (D2b) and NPR with data (C2b).</span></div>
   </div>
   <div class="q" data-answer="c">
     <div class="stem"><span class="zh">6. 為什麼 Endpoint 必須宣告「無限」的 CplH / CplD Credit？</span><span class="en">6. Why must an endpoint advertise "infinite" CplH / CplD credits?</span></div>
@@ -839,18 +841,18 @@ send only if (CREDIT_LIMIT − CUMULATIVE_CREDITS_REQUIRED) mod 2^[Field Size]  
     A2: {
       def: { a: 'No', zh: 'No（A2a）。寫入之間不可亂序，否則「先寫資料、再寫旗標（或送 MSI）」的生產者/消費者模型就會壞掉。', en: 'No (A2a). Writes must not reorder, otherwise "write the data, then write a flag (or send an MSI)" breaks the producer/consumer model.' },
       ro: { a: 'Y/N', zh: 'Y/N（A2b）。設了 RO 的 Posted Request 允許（但不要求）超越先前的 Posted Request。Switch 必須原封不動轉送 RO 位元。', en: 'Y/N (A2b). A posted request with RO set is permitted (not required) to pass an earlier posted request. Switches must forward the RO bit unmodified.' },
-      ido: { a: 'Y/N', zh: 'Y/N（A2b）。設了 IDO 且兩者 Requester ID 不同（或同 ID 但 PASID 不同）時允許超越：不同來源的寫入之間本來就沒有依賴。', en: 'Y/N (A2b). With IDO set and different Requester IDs (or the same ID but different PASIDs) it may pass: writes from different sources have no dependency.' } },
+      ido: { a: 'Y/N', zh: 'Y/N（A2b）。設了 IDO 且兩者 Requester ID 不同（或同 ID 但兩筆都帶 PASID 且不同）時允許超越：不同來源的寫入之間本來就沒有依賴。', en: 'Y/N (A2b). With IDO set and different Requester IDs (or the same ID with both carrying different PASIDs) it may pass: writes from different sources have no dependency.' } },
     A3: PNP, A4: PNP,
     A5: { a: 'Y/N', zh: 'Y/N（A5a）。Posted 可以超越 Completion，但不要求。例外 A5b：在 PCIe-to-PCI/PCI-X Bridge 內、往傳統 PCI 方向時，必須能超越以避免死結。', en: 'Y/N (A5a). A posted request may pass a completion but need not. Exception A5b: inside a PCIe-to-PCI/PCI-X bridge, in the PCIe-to-PCI direction, it must be able to pass to avoid deadlock.' },
     B2: {
       def: { a: 'No', zh: 'No（B2a）。讀取不能超越先前的寫入，讀到的必須是寫入後的值。這也是驅動程式「寫完讀一次」能把寫入沖刷（flush）出去的原因。', en: 'No (B2a). A read must not pass an earlier write; it must return the written value. This is why a driver can "read back" to flush earlier writes.' },
       ro: { a: 'No', zh: '仍然是 No！B2b 只給 IDO 例外；Read Request 設 RO 不能超越 Posted Request（對照 C2b：帶資料的 NPR 設 RO 才可以）。', en: 'Still No! B2b grants only the IDO exception; a read request with RO set may not pass a posted request (compare C2b, where an NPR with data and RO may).' },
-      ido: { a: 'Y/N', zh: 'Y/N（B2b）。設了 IDO 且 Requester ID 不同（或 PASID 不同）時允許超越。', en: 'Y/N (B2b). With IDO set and a different Requester ID (or PASID) it may pass.' } },
+      ido: { a: 'Y/N', zh: 'Y/N（B2b）。設了 IDO 且 Requester ID 不同（或同 ID 但兩筆都帶 PASID 且不同）時允許超越。', en: 'Y/N (B2b). With IDO set and a different Requester ID (or the same ID with both carrying different PASIDs) it may pass.' } },
     B3: NPNP, B4: NPNP, B5: NPCPL,
     C2: {
       def: { a: 'No', zh: 'No（C2a）。CfgWr、IOWr、AtomicOp 這類帶資料的 Non-Posted 一樣不能超越先前的寫入。', en: 'No (C2a). Non-posted requests with data (CfgWr, IOWr, AtomicOp…) may not pass an earlier write either.' },
       ro: { a: 'Y/N', zh: 'Y/N（C2b）。帶資料的 NPR 設了 RO 可以超越 Posted Request。注意並非所有 NPR with Data 都能設 RO：Configuration 與 I/O Request 的 RO 必須為 0。', en: 'Y/N (C2b). An NPR with data and RO set may pass posted requests. Not every NPR with data may set RO: configuration and I/O requests must have RO clear.' },
-      ido: { a: 'Y/N', zh: 'Y/N（C2b）。設了 IDO 且 Requester ID（或 PASID）不同時允許超越。', en: 'Y/N (C2b). With IDO set and a different Requester ID (or PASID) it may pass.' } },
+      ido: { a: 'Y/N', zh: 'Y/N（C2b）。設了 IDO 且 Requester ID 不同（或同 ID 但兩筆都帶 PASID 且不同）時允許超越。', en: 'Y/N (C2b). With IDO set and a different Requester ID (or the same ID with both carrying different PASIDs) it may pass.' } },
     C3: NPNP, C4: NPNP, C5: NPCPL,
     D2: {
       def: { a: 'No', zh: 'No（D2a）。這是生產者/消費者模型的核心：裝置先 DMA 寫資料、CPU 再讀狀態暫存器，狀態的 Completion 不能比資料先到。', en: 'No (D2a). This is the heart of producer/consumer: the device DMA-writes data, the CPU reads a status register, and the status completion must not arrive before the data.' },

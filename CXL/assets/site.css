@@ -279,3 +279,6 @@ dl.gloss dd { margin: 2px 0 0 0; }
   .topbar, .sidebar, .toc, .pager, .complete-row, .media { display: none !important; }
   .layout { display: block; }
 }
+
+/* long slash-joined terms (A/B/C) must wrap on phones */
+.content p, .content li, .content td, .content figcaption { overflow-wrap: break-word; }

@@ -3,62 +3,326 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>拓樸、BDF 與列舉</title>
+<title>01 Slides</title>
 <link rel="stylesheet" href="../assets/slides.css">
 </head>
 <body data-ch="01">
-
 <div class="deck">
+
 <section class="slide title-slide">
-  <div class="kicker">PCIe · Base 6.4 · 01</div>
-  <h1><span class="zh">拓樸、BDF 與列舉</span><span class="en">Topology, BDF &amp; enumeration</span></h1>
-  <div class="sub"><span class="zh">Root Complex、Switch、Endpoint；Bus/Device/Function、ECAM、Type 0/1 Header 與 BAR sizing。</span><span class="en">Root Complex, Switch, Endpoint; Bus/Device/Function, ECAM, Type 0/1 headers and BAR sizing.</span></div>
-  <aside class="notes"><p class="zh">這一章來看拓樸、BDF 與列舉。Root Complex、Switch、Endpoint；Bus/Device/Function、ECAM、Type 0/1 Header 與 BAR sizing。</p><p class="en">This chapter looks at topology, BDF &amp; enumeration. Root Complex, Switch, Endpoint; Bus/Device/Function, ECAM, Type 0/1 headers and BAR sizing.</p></aside>
+  <div class="kicker">PCIe · CHAPTER 01</div>
+  <h1><span class="zh">拓樸、BDF 與列舉</span><span class="en">Topology, BDF &amp; Enumeration</span></h1>
+  <div class="sub"><span class="zh">開機時，軟體如何找到每一個 PCIe 裝置？</span><span class="en">How does software find every PCIe device at boot?</span></div>
+  <div class="meta">PCI Express Base Specification 6.4 · §1.3–1.4, §7.1–7.6</div>
+  <aside class="notes">
+    <p class="zh">歡迎來到第一章。上一章我們追蹤了一次 MMIO 讀取，但當時有個前提沒說：Switch 怎麼知道哪個位址要往哪裡送？Endpoint 的 bus 號又是誰給的？這一章就來回答這些問題。我們會認識拓樸中的五種角色、BDF 與設定空間、ECAM 位址計算、Type 0 與 Type 1 Header，然後親手跑一次深度優先列舉，最後學會用 BAR 問出裝置需要多少位址空間。</p>
+    <p class="en">Welcome to chapter one. Last time we traced an MMIO read, but we skipped a question: how does the switch know where an address goes, and who gave the endpoint its bus number? This chapter answers that. We'll meet the five roles in the topology, BDFs and configuration space, ECAM address calculation, and Type 0 and Type 1 headers. Then we'll run a depth-first enumeration by hand, and finally learn how BARs tell software how much address space a device needs.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
-  <div class="card tl"><p class="zh">韌體在橋接器後面看到一張網卡。它怎麼知道在哪裡讀取網卡的設定空間？</p><p class="en">Firmware finds a NIC behind a bridge. How does it locate the NIC&#x27;s configuration space?</p></div>
-  <aside class="notes"><p class="zh">韌體在橋接器後面看到一張網卡。它怎麼知道在哪裡讀取網卡的設定空間？</p><p class="en">Firmware finds a NIC behind a bridge. How does it locate the NIC&#x27;s configuration space?</p></aside>
+  <h2><span class="zh">問題：開機時軟體一無所知</span><span class="en">The problem: at boot, software knows nothing</span></h2>
+  <div class="cols c73">
+    <div>
+      <ul class="zh">
+        <li>插了哪些卡？中間有沒有 Switch？</li>
+        <li>每個裝置要多少 MMIO 位址？</li>
+        <li>PCIe 的答案：沿用 PCI 的<b>設定空間</b>模型（§1.4）</li>
+        <li>每條 Link 都被「偽裝」成一條 PCI bus</li>
+        <li>軟體用 Configuration Read 逐一探測</li>
+      </ul>
+      <ul class="en">
+        <li>Which cards are plugged in? Is there a switch?</li>
+        <li>How much MMIO space does each device need?</li>
+        <li>PCIe's answer: keep PCI's <b>configuration space</b> model (§1.4)</li>
+        <li>Every link is dressed up as a PCI bus</li>
+        <li>Software probes with configuration reads</li>
+      </ul>
+    </div>
+    <div class="card sw"><h3><span class="zh">列舉的產出</span><span class="en">Enumeration yields</span></h3>
+      <p class="small"><span class="zh">每個 Bridge 的 bus 範圍</span><span class="en">Each bridge's bus range</span></p>
+      <p class="small"><span class="zh">每個 BAR 的位址</span><span class="en">Each BAR's address</span></p>
+      <p class="small"><span class="zh">每個 Bridge 的轉送視窗</span><span class="en">Each bridge's windows</span></p>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">開機的那一刻，韌體和作業系統完全不知道機器裡插了哪些卡、中間有沒有 Switch，也不知道每個裝置要多少位址空間。PCIe 的做法是沿用 PCI 的設定空間模型：每條 Link 都被當成一條 PCI 匯流排，軟體用 Configuration Read 一個一個去探測。列舉完成後，我們會得到每個 Bridge 負責的 bus 範圍、每個 BAR 的位址，以及每個 Bridge 的轉送視窗。</p>
+    <p class="en">At the moment of boot, firmware and the OS have no idea which cards are installed, whether there's a switch, or how much address space each device needs. PCIe reuses PCI's configuration-space model: every link is treated as a PCI bus, and software probes it with configuration reads, one location at a time. When enumeration finishes, we know each bridge's bus range, each BAR's address, and each bridge's forwarding windows.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">用埠畫出拓樸</span><span class="en">Draw the topology as ports</span></h2>
-  <div class="card tl"><p class="zh">Root Port 是 Root Complex 對外的連結端口。Switch 的 Upstream Port 面向根端，Downstream Port 面向裝置。每段連結兩端各有一個埠。</p><p class="en">A root port faces outward from the root complex. A switch upstream port faces the root and downstream ports face devices. Each link connects two ports.</p></div>
-  <aside class="notes"><p class="zh">Root Port 是 Root Complex 對外的連結端口。Switch 的 Upstream Port 面向根端，Downstream Port 面向裝置。每段連結兩端各有一個埠。</p><p class="en">A root port faces outward from the root complex. A switch upstream port faces the root and downstream ports face devices. Each link connects two ports.</p></aside>
+  <h2><span class="zh">拓樸的五種角色</span><span class="en">Five roles in the topology</span></h2>
+  <table style="font-size:38px">
+    <tr><th><span class="zh">角色</span><span class="en">Role</span></th><th>Header</th><th><span class="zh">重點</span><span class="en">Key point</span></th></tr>
+    <tr><td>Root Complex</td><td>—</td><td><span class="zh">樹根；唯一能發出 Configuration Request 的地方</span><span class="en">The root; the only source of configuration requests</span></td></tr>
+    <tr><td>Root Port</td><td>Type 1</td><td><span class="zh">虛擬 PCI-PCI Bridge，帶出一個階層</span><span class="en">Virtual PCI-PCI bridge; starts one hierarchy</span></td></tr>
+    <tr><td>Switch</td><td>Type 1 × N</td><td><span class="zh">USP + 內部 bus + 多個 DSP</span><span class="en">USP + internal bus + several DSPs</span></td></tr>
+    <tr><td>Endpoint</td><td>Type 0</td><td><span class="zh">網卡、SSD、GPU：樹葉</span><span class="en">NIC, SSD, GPU: the leaves</span></td></tr>
+    <tr><td>RCiEP</td><td>Type 0</td><td><span class="zh">在 RC 內、與 Root Port 並列；沒有 Link</span><span class="en">Inside the RC, peer of root ports; no link</span></td></tr>
+  </table>
+  <aside class="notes">
+    <p class="zh">拓樸裡有五種角色。Root Complex 是樹根，也是唯一能發出 Configuration Request 的地方。Root Port 在軟體眼中是一個 Type 1 的虛擬 PCI-PCI Bridge，往下帶出一個階層。Switch 由好幾個 Type 1 Bridge 組成。Endpoint 是樹葉，使用 Type 0 Header。最後是 RCiEP，也就是整合在 Root Complex 裡的 Endpoint，它位在 Root Complex 內部的 bus 上，例如本例的 bus 0，沒有 Link，也不能單獨熱插拔。</p>
+    <p class="en">There are five roles. The Root Complex is the root, and the only place configuration requests come from. A root port looks to software like a Type 1 virtual PCI-PCI bridge that starts one hierarchy. A switch is made of several Type 1 bridges. Endpoints are the leaves and use Type 0 headers. Finally, an RCiEP is an endpoint integrated into the Root Complex. It sits inside the Root Complex, on a Root Complex bus such as bus zero in our example, has no link, and can't be hot-plugged on its own.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">BDF 選取功能</span><span class="en">BDF selects a function</span></h2>
-  <div class="card dll"><p class="zh">把 03:00.0 拆成 Bus 3、Device 0 與 Function 0。在含 ECAM 的平台上，軟體可用映射視窗把這組識別及暫存器 offset 轉成位址。</p><p class="en">Decode 03:00.0 as bus 3, device 0, function 0. On a platform with ECAM, software can use the mapped window to turn this identity and a register offset into an address.</p></div>
-  <aside class="notes"><p class="zh">把 03:00.0 拆成 Bus 3、Device 0 與 Function 0。在含 ECAM 的平台上，軟體可用映射視窗把這組識別及暫存器 offset 轉成位址。</p><p class="en">Decode 03:00.0 as bus 3, device 0, function 0. On a platform with ECAM, software can use the mapped window to turn this identity and a register offset into an address.</p></aside>
+  <h2><span class="zh">Switch＝一組虛擬 PCI-PCI Bridge</span><span class="en">A switch is a set of virtual PCI-PCI bridges</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 600">
+    <line x1="800" y1="20" x2="800" y2="90" class="s-phy" stroke-width="12"/>
+    <text x="830" y="68" class="txt-muted t-mono" font-size="34">bus N · upstream link</text>
+    <rect x="590" y="90" width="420" height="110" rx="16" class="sw" stroke-width="4"/>
+    <text x="800" y="140" text-anchor="middle" class="txt" font-size="40" font-weight="700">USP · Type 1</text>
+    <text x="800" y="182" text-anchor="middle" class="txt-muted t-mono" font-size="32">N:00.0</text>
+    <line x1="800" y1="200" x2="800" y2="260" class="s-sw" stroke-width="5"/>
+    <line x1="260" y1="260" x2="1340" y2="260" class="s-sw" stroke-width="7" stroke-dasharray="20 12"/>
+    <text x="1360" y="272" class="txt t-mono" font-size="34" font-weight="700">bus N+1</text>
+    <text x="260" y="240" class="txt-muted" font-size="32">internal virtual bus</text>
+    <line x1="480" y1="260" x2="480" y2="310" class="s-sw" stroke-width="5"/><line x1="1120" y1="260" x2="1120" y2="310" class="s-sw" stroke-width="5"/>
+    <rect x="270" y="310" width="420" height="110" rx="16" class="sw" stroke-width="4"/>
+    <text x="480" y="360" text-anchor="middle" class="txt" font-size="40" font-weight="700">DSP · Type 1</text>
+    <text x="480" y="402" text-anchor="middle" class="txt-muted t-mono" font-size="32">(N+1):00.0</text>
+    <rect x="910" y="310" width="420" height="110" rx="16" class="sw" stroke-width="4"/>
+    <text x="1120" y="360" text-anchor="middle" class="txt" font-size="40" font-weight="700">DSP · Type 1</text>
+    <text x="1120" y="402" text-anchor="middle" class="txt-muted t-mono" font-size="32">(N+1):01.0</text>
+    <line x1="480" y1="420" x2="480" y2="500" class="s-phy" stroke-width="12"/><line x1="1120" y1="420" x2="1120" y2="500" class="s-phy" stroke-width="12"/>
+    <text x="480" y="550" text-anchor="middle" class="txt t-mono" font-size="34">bus N+2 → Device 0</text>
+    <text x="1120" y="550" text-anchor="middle" class="txt t-mono" font-size="34">bus N+3 → Device 0</text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">Switch 在軟體眼中不是一個裝置，而是一組虛擬的 PCI-PCI Bridge。Upstream Port 是一個 Bridge，它的 Secondary bus 代表 Switch 內部的路由邏輯。每個 Downstream Port 又是一個 Bridge，從內部 bus 接到各自的 Link。規格規定內部 bus 上只能有 Downstream Port，不能直接掛 Endpoint。另外，一條 Link 只有一個對端，所以 Downstream Port 只把 Device 0 交給下游，其他 Device 號碼一律回 Unsupported Request。</p>
+    <p class="en">To software, a switch isn't one device but a set of virtual PCI-PCI bridges. The upstream port is one bridge, and its secondary bus represents the switch's internal routing logic. Each downstream port is another bridge, from that internal bus to its own link. The spec allows only downstream-port bridges on the internal bus, never endpoints. And since a link has just one partner, a downstream port passes only Device 0 downstream; every other device number gets an Unsupported Request.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">橋接器管理匯流排範圍</span><span class="en">Bridges manage bus ranges</span></h2>
-  <div class="card phy"><p class="zh">Type 0 Header 用於端點功能，Type 1 Header 用於橋接器功能。Secondary 與 Subordinate Bus Number 界定橋接器下游的匯流排範圍。</p><p class="en">A Type 0 header serves an endpoint function and a Type 1 header serves a bridge. The secondary and subordinate bus numbers bound the buses downstream of a bridge.</p></div>
-  <aside class="notes"><p class="zh">Type 0 Header 用於端點功能，Type 1 Header 用於橋接器功能。Secondary 與 Subordinate Bus Number 界定橋接器下游的匯流排範圍。</p><p class="en">A Type 0 header serves an endpoint function and a Type 1 header serves a bridge. The secondary and subordinate bus numbers bound the buses downstream of a bridge.</p></aside>
+  <h2><span class="zh">BDF 與設定空間</span><span class="en">BDF and configuration space</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 520">
+    <text x="800" y="50" text-anchor="middle" class="txt" font-size="40" font-weight="700">Routing ID · 16 bits</text>
+    <rect x="200" y="80" width="560" height="100" class="acc" stroke-width="4"/><text x="480" y="145" text-anchor="middle" class="txt" font-size="40">Bus [15:8]</text>
+    <rect x="760" y="80" width="350" height="100" class="sw" stroke-width="4"/><text x="935" y="145" text-anchor="middle" class="txt" font-size="40">Device [7:3]</text>
+    <rect x="1110" y="80" width="290" height="100" class="tl" stroke-width="4"/><text x="1255" y="145" text-anchor="middle" class="txt" font-size="40">Fn [2:0]</text>
+    <rect x="760" y="190" width="640" height="70" class="tl" stroke-width="3"/><text x="1080" y="238" text-anchor="middle" class="txt" font-size="34">ARI: 8-bit Function [7:0]</text>
+    <text x="800" y="330" text-anchor="middle" class="txt" font-size="40" font-weight="700">Configuration space per function</text>
+    <rect x="200" y="360" width="120" height="90" class="phy" stroke-width="3"/><text x="260" y="415" text-anchor="middle" class="txt" font-size="28">Header</text>
+    <rect x="320" y="360" width="260" height="90" class="fill-soft stroke-line" stroke-width="3"/><text x="450" y="415" text-anchor="middle" class="txt" font-size="28">PCI Caps</text>
+    <rect x="580" y="360" width="820" height="90" class="dll" stroke-width="3"/><text x="990" y="415" text-anchor="middle" class="txt" font-size="30">Extended Capabilities (ECAM only)</text>
+    <g class="txt-muted t-mono" font-size="28"><text x="200" y="490">000h</text><text x="320" y="490">040h</text><text x="580" y="490">100h</text><text x="1400" y="490" text-anchor="end">FFFh</text></g>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">每個 Function 都有一個 16 位元的身分證，叫 Routing ID，也就是 BDF：8 位元的 Bus、5 位元的 Device、3 位元的 Function。如果下游 Port 開啟了 ARI，Device 欄位會併入 Function，變成 8 位元，一個裝置最多 256 個 Function。每個 Function 有 4 KB 設定空間：前 64 bytes 是 Header，接著到 FFh 是 PCI Capability，100h 以上是 Extended Capability，而這個區域只能用 ECAM 存取。</p>
+    <p class="en">Every function has a sixteen-bit identity called its Routing ID, better known as its BDF: eight bits of bus, five bits of device, three bits of function. If the downstream port has ARI enabled, the device field merges into the function field, giving eight bits and up to 256 functions per device. Each function owns 4 KB of configuration space: the first 64 bytes are the header, PCI capabilities follow up to FFh, and extended capabilities live from 100h up, a region reachable only through ECAM.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">BAR 建立 MMIO 視窗</span><span class="en">BARs establish MMIO windows</span></h2>
-  <div class="card sw"><p class="zh">軟體查出 BAR 的類型與大小，從上層橋接器的可用資源內分配對齊的範圍，接著驅動程式才啟用相關解碼與映射。</p><p class="en">Software determines the BAR type and size, assigns an aligned range within available bridge resources, and enables the decoding and mapping that the driver needs.</p></div>
-  <aside class="notes"><p class="zh">軟體查出 BAR 的類型與大小，從上層橋接器的可用資源內分配對齊的範圍，接著驅動程式才啟用相關解碼與映射。</p><p class="en">Software determines the BAR type and size, assigns an aligned range within available bridge resources, and enables the decoding and mapping that the driver needs.</p></aside>
+  <h2><span class="zh">ECAM：位址就是 BDF＋offset</span><span class="en">ECAM: the address is BDF + offset</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 500">
+    <g font-size="34" text-anchor="middle">
+      <rect x="40" y="40" width="300" height="110" class="fill-soft stroke-line" stroke-width="3"/><text x="190" y="108" class="txt">base</text>
+      <rect x="340" y="40" width="320" height="110" class="acc" stroke-width="3"/><text x="500" y="108" class="txt">Bus</text>
+      <rect x="660" y="40" width="240" height="110" class="sw" stroke-width="3"/><text x="780" y="108" class="txt">Device</text>
+      <rect x="900" y="40" width="200" height="110" class="tl" stroke-width="3"/><text x="1000" y="108" class="txt">Fn</text>
+      <rect x="1100" y="40" width="460" height="110" class="dll" stroke-width="3"/><text x="1330" y="108" class="txt">offset (12 bits)</text>
+    </g>
+    <g font-size="30" text-anchor="middle" class="txt-muted t-mono">
+      <text x="190" y="195">A[63:28]</text><text x="500" y="195">A[27:20]</text><text x="780" y="195">A[19:15]</text><text x="1000" y="195">A[14:12]</text><text x="1330" y="195">A[11:0]</text>
+    </g>
+    <text x="800" y="290" text-anchor="middle" class="txt t-mono" font-size="38">E000_0000h + (03h&lt;&lt;20) + (0&lt;&lt;15) + (1&lt;&lt;12) + 100h</text>
+    <text x="800" y="360" text-anchor="middle" class="txt t-mono" font-size="46" font-weight="700">= E030_1100h  →  03:00.1 [100h]</text>
+    <text x="800" y="450" text-anchor="middle" class="txt-muted" font-size="32">§7.2.2 Table 7-1 · n = 8 bus bits → 256 MB window</text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">CPU 要怎麼讀某個 Function 的暫存器？主要靠 ECAM。ECAM 把所有 Function 的 4 KB 設定空間排成一大段連續的記憶體位址：位址 27 到 20 是 Bus，19 到 15 是 Device，14 到 12 是 Function，最低 12 位元是暫存器 offset。舉例來說，基底 E000_0000，要讀 03:00.1 的 offset 100h，算出來就是 E030_1100。Root Complex 看到這段位址的讀寫，就把它轉成 Configuration Request。</p>
+    <p class="en">How does a CPU read a function's registers? Mainly through ECAM. ECAM lays out every function's 4 KB of configuration space as one big contiguous memory range. Address bits 27 to 20 select the bus, 19 to 15 the device, 14 to 12 the function, and the low twelve bits are the register offset. For example, with base E000_0000, offset 100h of 03:00.1 lives at E030_1100. The Root Complex turns loads and stores in this range into configuration requests.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
-  <div class="card ok"><p class="zh">先經由橋接器的 Bus Number 範圍將設定請求送到次級匯流排，再用 BDF 選出網卡功能。分配 BAR 後，驅動程式才能用指派的位址存取 MMIO。</p><p class="en">The bridge&#x27;s bus number range steers configuration requests downstream, then the BDF selects the NIC function. After BAR assignment, the driver can reach its MMIO registers at the assigned address.</p></div>
-  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">Root Port</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Root Port</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">設定請求</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Config request</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">Switch 橋接器</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Switch bridge</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">依 Bus 路由</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Route by bus</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">網卡 03:00.0</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">NIC 03:00.0</text></svg></div>
-  <aside class="notes"><p class="zh">先經由橋接器的 Bus Number 範圍將設定請求送到次級匯流排，再用 BDF 選出網卡功能。分配 BAR 後，驅動程式才能用指派的位址存取 MMIO。</p><p class="en">The bridge&#x27;s bus number range steers configuration requests downstream, then the BDF selects the NIC function. After BAR assignment, the driver can reach its MMIO registers at the assigned address.</p></aside>
+  <h2><span class="zh">Type 0 與 Type 1 Header</span><span class="en">Type 0 and Type 1 headers</span></h2>
+  <div class="cols">
+    <div class="card tl"><h3>Type 0 · Endpoint</h3>
+      <p class="small mono" style="font-size:36px">00h Vendor / Device ID</p>
+      <p class="small mono" style="font-size:36px">0Eh Header Type = 00h</p>
+      <p class="small mono" style="font-size:36px">10h–24h BAR0 … BAR5</p>
+      <p class="small mono" style="font-size:36px">34h Capabilities Pointer</p>
+    </div>
+    <div class="card sw"><h3>Type 1 · Bridge</h3>
+      <p class="small mono" style="font-size:36px">0Eh Header Type[6:0] = 01h</p>
+      <p class="small mono" style="font-size:36px">18h Primary · 19h Secondary</p>
+      <p class="small mono" style="font-size:36px">1Ah Subordinate Bus Number</p>
+      <p class="small mono" style="font-size:36px">20h Memory Base / Limit</p>
+      <p class="small mono" style="font-size:36px">24h 64-bit Memory Base / Limit</p>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">每個 Function 的前 64 bytes 是 Header。兩種 Header 都有 Vendor ID、Device ID、Command、Status、Class Code，以及 0Eh 的 Header Type。Header Type 的低七位元是 00h 的是 Type 0，給 Endpoint 用，有 6 個 BAR；是 01h 的是 Type 1，最高位元則表示是否為多功能裝置。Type 1 給 Root Port 與 Switch Port 用，重點是 Primary、Secondary、Subordinate 三個 Bus Number，以及 Memory Base 和 Limit 轉送視窗。注意：6.4 版把舊稱 Prefetchable 的視窗改名為 64-bit Memory Base 和 Limit。</p>
+    <p class="en">The first 64 bytes of every function are its header. Both kinds have Vendor ID, Device ID, Command, Status, Class Code and the Header Type at 0Eh. If the low seven bits of Header Type are 00h it is Type 0, used by endpoints, with six BARs. If they are 01h it is Type 1, and the top bit only says whether the device is multi-function. Type 1 is used by root ports and switch ports. Its key fields are the primary, secondary and subordinate bus numbers, plus the memory base and limit forwarding windows. Note that revision 6.4 renamed the old Prefetchable window to 64-bit Memory Base and Limit.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
-  <div class="card warn"><p class="zh">哪一種標頭有下游匯流排範圍？</p><p class="en">Which header holds downstream bus bounds?</p></div>
-  <p class="zh">BDF 是設定空間中的功能識別。BAR 描述功能所需的位址資源，兩者都需要在列舉時建立關聯。</p><p class="en">The BDF identifies a function in configuration space. A BAR describes an address resource that enumeration associates with the function.</p>
-  <aside class="notes"><p class="zh">哪一種標頭有下游匯流排範圍？BDF 是設定空間中的功能識別。BAR 描述功能所需的位址資源，兩者都需要在列舉時建立關聯。這一題的答案是Type 1 Header。</p><p class="en">Which header holds downstream bus bounds? The BDF identifies a function in configuration space. A BAR describes an address resource that enumeration associates with the function. The answer is Type 1 header.</p></aside>
+  <h2><span class="zh">深度優先列舉</span><span class="en">Depth-first enumeration</span></h2>
+  <ul class="zh">
+    <li>讀 Vendor ID：<code>FFFFh</code> → 沒有 Function（UR，RC 合成全 1）</li>
+    <li>Header Type[6:0] = 01h → Bridge：P = 目前 bus，S = 下一個號碼，Sub 暫設 FFh</li>
+    <li>立刻鑽進 Secondary bus；回程把 Sub 改成實際最大的 bus 號</li>
+    <li>Type 1 請求：bus = Secondary → 轉成 Type 0；在 (S, Sub] → 原樣轉送</li>
+    <li>裝置未就緒回 <b>RRS</b>；開啟 SW Visibility 時 Vendor ID 讀到 <code>0001h</code></li>
+  </ul>
+  <ul class="en">
+    <li>Read Vendor ID: <code>FFFFh</code> → no function (UR; the RC synthesizes all 1s)</li>
+    <li>Header Type[6:0] = 01h → bridge: P = this bus, S = next number, Sub = FFh for now</li>
+    <li>Dive into the secondary bus at once; on return set Sub to the highest bus found</li>
+    <li>Type 1 request: bus = Secondary → convert to Type 0; in (S, Sub] → forward as is</li>
+    <li>A device not ready returns <b>RRS</b>; with SW Visibility the Vendor ID reads <code>0001h</code></li>
+  </ul>
+  <aside class="notes">
+    <p class="zh">列舉的演算法是深度優先。軟體對每個位置讀 Vendor ID，讀到 FFFFh 就代表沒有 Function，其實是請求以 Unsupported Request 結束，Root Complex 把結果合成為全 1。如果 Header Type 的低七位元是 01h，就是一個 Bridge：設定 Primary 為目前的 bus，Secondary 為下一個可用號碼，Subordinate 先暫設 FFh，然後立刻鑽進去；回程再把 Subordinate 改成實際最大的 bus 號。如果裝置剛重置還沒準備好，會回 Request Retry Status，也就是 RRS。</p>
+    <p class="en">Enumeration is depth-first. Software reads the Vendor ID at each location. FFFFh means no function: the request really ended with an Unsupported Request, and the Root Complex synthesized all ones. If the low seven bits of the Header Type are 01h, it's a bridge. Software sets Primary to the current bus, Secondary to the next free number, and Subordinate to FFh for now, then dives in at once. On the way back it sets Subordinate to the highest bus actually found. A device still initializing after reset answers with Request Retry Status, or RRS.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
-  <p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
-  <ul><li><span class="mono">§1.3</span> <span class="zh">先畫 Root Complex、Switch 與 Endpoint 的樹狀關係。</span><span class="en">Sketch the tree of root complex, switch, and endpoint.</span></li><li><span class="mono">§7.1–7.5</span> <span class="zh">查 Configuration Space、兩種標頭與 BAR。</span><span class="en">Find configuration space, both header types, and BARs.</span></li></ul>
-  <p class="zh">接著閱讀第 02 章。</p><p class="en">Continue with Chapter 2.</p>
-  <aside class="notes"><p class="zh">先畫 Root Complex、Switch 與 Endpoint 的樹狀關係。查 Configuration Space、兩種標頭與 BAR。接著閱讀第 02 章。</p><p class="en">Sketch the tree of root complex, switch, and endpoint. Find configuration space, both header types, and BARs. Continue with Chapter 2.</p></aside>
+  <h2><span class="zh">範例：bus 號如何分配</span><span class="en">Worked example: assigning bus numbers</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 640">
+    <rect x="20" y="10" width="1560" height="150" rx="20" class="acc" stroke-width="3"/>
+    <text x="50" y="58" class="txt" font-size="34" font-weight="700">Root Complex · bus 0</text>
+    <rect x="560" y="60" width="380" height="88" rx="14" class="sw" stroke-width="3"/>
+    <text x="750" y="98" text-anchor="middle" class="txt" font-size="32" font-weight="700">Root Port A</text>
+    <text x="750" y="136" text-anchor="middle" class="txt t-mono" font-size="30">P 0 · S 1 · Sub 4</text>
+    <rect x="1140" y="60" width="380" height="88" rx="14" class="sw" stroke-width="3"/>
+    <text x="1330" y="98" text-anchor="middle" class="txt" font-size="32" font-weight="700">Root Port B</text>
+    <text x="1330" y="136" text-anchor="middle" class="txt t-mono" font-size="30">P 0 · S 5 · Sub 5</text>
+    <line x1="750" y1="148" x2="750" y2="220" class="s-phy" stroke-width="10"/><text x="770" y="196" class="txt-muted t-mono" font-size="28">bus 1</text>
+    <rect x="320" y="220" width="860" height="250" rx="20" class="sw" stroke-width="2" opacity=".5"/>
+    <rect x="560" y="230" width="380" height="88" rx="14" class="sw" stroke-width="3"/>
+    <text x="750" y="268" text-anchor="middle" class="txt" font-size="32" font-weight="700">Switch USP</text>
+    <text x="750" y="306" text-anchor="middle" class="txt t-mono" font-size="30">P 1 · S 2 · Sub 4</text>
+    <line x1="450" y1="345" x2="1100" y2="345" class="s-sw" stroke-width="5" stroke-dasharray="16 10"/><text x="340" y="355" class="txt-muted t-mono" font-size="26">bus 2</text>
+    <rect x="360" y="370" width="360" height="88" rx="14" class="sw" stroke-width="3"/>
+    <text x="540" y="408" text-anchor="middle" class="txt" font-size="32" font-weight="700">DSP 0</text>
+    <text x="540" y="446" text-anchor="middle" class="txt t-mono" font-size="30">P 2 · S 3 · Sub 3</text>
+    <rect x="780" y="370" width="360" height="88" rx="14" class="sw" stroke-width="3"/>
+    <text x="960" y="408" text-anchor="middle" class="txt" font-size="32" font-weight="700">DSP 1</text>
+    <text x="960" y="446" text-anchor="middle" class="txt t-mono" font-size="30">P 2 · S 4 · Sub 4</text>
+    <line x1="540" y1="458" x2="540" y2="540" class="s-phy" stroke-width="10"/><text x="560" y="510" class="txt-muted t-mono" font-size="28">bus 3</text>
+    <line x1="960" y1="458" x2="960" y2="540" class="s-phy" stroke-width="10"/><text x="980" y="510" class="txt-muted t-mono" font-size="28">bus 4</text>
+    <line x1="1330" y1="148" x2="1330" y2="540" class="s-phy" stroke-width="10"/><text x="1350" y="350" class="txt-muted t-mono" font-size="28">bus 5</text>
+    <g font-size="30" text-anchor="middle">
+      <rect x="400" y="540" width="280" height="80" rx="14" class="fill-soft stroke-line" stroke-width="3"/><text x="540" y="592" class="txt">NIC 03:00.0</text>
+      <rect x="820" y="540" width="280" height="80" rx="14" class="fill-soft stroke-line" stroke-width="3"/><text x="960" y="592" class="txt">SSD 04:00.0</text>
+      <rect x="1190" y="540" width="280" height="80" rx="14" class="fill-soft stroke-line" stroke-width="3"/><text x="1330" y="592" class="txt">GPU 05:00.0</text>
+    </g>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">來看一個例子。Root Port A 先被找到，拿到 Secondary 1，往下發現 Switch 的 Upstream Port，拿到 Secondary 2，也就是內部 bus。內部 bus 上的 DSP 0 拿到 3，網卡在 bus 3；DSP 1 拿到 4，SSD 在 bus 4。回程時逐層修正 Subordinate：DSP 0 是 3，DSP 1 是 4，USP 和 Root Port A 都是 4。最後 Root Port B 拿到的是 5，而不是 2，因為 1 到 4 已經被 Root Port A 的子樹用掉了。</p>
+    <p class="en">Here's an example. Root Port A is found first and gets Secondary 1. Below it is the switch upstream port, which gets Secondary 2, the internal bus. On that internal bus, DSP 0 gets 3, where the NIC lives, and DSP 1 gets 4, where the SSD lives. On the way back each Subordinate is fixed: 3 for DSP 0, 4 for DSP 1, and 4 for both the USP and Root Port A. Root Port B then gets 5, not 2, because Root Port A's subtree already used 1 through 4.</p>
+  </aside>
 </section>
+
+<section class="slide">
+  <h2><span class="zh">BAR sizing：寫全 1、讀回</span><span class="en">BAR sizing: write all 1s, read back</span></h2>
+  <div class="cols c73">
+    <div>
+      <table style="font-size:36px">
+        <tr><td><span class="zh">讀回</span><span class="en">Read back</span></td><td class="mono">FFFF_C00Ch</td></tr>
+        <tr><td>bit 0 = 0</td><td><span class="zh">Memory BAR</span><span class="en">Memory BAR</span></td></tr>
+        <tr><td>bits 2:1 = 10b</td><td><span class="zh">64-bit，併用下一個 BAR</span><span class="en">64-bit, uses the next BAR</span></td></tr>
+        <tr><td>bit 3 = 1</td><td><span class="zh">舊稱 Prefetchable（6.4 已廢棄）</span><span class="en">Formerly Prefetchable (deprecated in 6.4)</span></td></tr>
+        <tr><td><span class="zh">遮低 4 bits</span><span class="en">Mask low 4 bits</span></td><td class="mono">FFFF_FFFF_FFFF_C000h</td></tr>
+        <tr><td><span class="zh">取反 + 1</span><span class="en">Invert + 1</span></td><td class="mono"><b>4000h = 16 KB</b></td></tr>
+      </table>
+    </div>
+    <div class="card ok"><h3><span class="zh">規則</span><span class="en">Rules</span></h3>
+      <p class="small"><span class="zh">大小必為 2 的冪次</span><span class="en">Always a power of two</span></p>
+      <p class="small"><span class="zh">自然對齊</span><span class="en">Naturally aligned</span></p>
+      <p class="small"><span class="zh">Memory BAR ≥ 128 B</span><span class="en">Memory BAR ≥ 128 B</span></p>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">bus 號排好後，軟體要問每個 Function 需要多少位址空間。方法是對 BAR 寫入全 1 再讀回。裝置只實作夠用的高位元，低位元硬接為 0。例如讀回 FFFF_C00C：bit 0 是 0，代表 Memory；bits 2 到 1 是 10，代表 64 位元，要和下一個 BAR 一起看；bit 3 在 6.4 版已經廢棄舊定義。遮掉低 4 位元、和高 32 位元合併、取反加一，得到 4000h，也就是 16 KB。</p>
+    <p class="en">With bus numbers in place, software asks each function how much address space it needs. It writes all ones to a BAR and reads it back. The device implements only the upper bits it needs and hard-wires the low ones to zero. Say we read back FFFF_C00C. Bit zero is zero, so it's memory. Bits two to one are one-zero, so it's 64-bit and pairs with the next BAR. Bit three's old meaning is deprecated in 6.4. Mask the low four bits, combine with the upper half, invert and add one: 4000h, which is 16 KB.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">Capability 鏈結串列</span><span class="en">Capability linked lists</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 470">
+    <defs><marker id="ar" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-acc"/></marker></defs>
+    <text x="40" y="50" class="txt" font-size="36" font-weight="700">PCI list · starts at 34h</text>
+    <g font-size="30" text-anchor="middle">
+      <rect x="40" y="80" width="260" height="110" rx="14" class="dll" stroke-width="3"/><text x="170" y="130" class="txt t-mono">34h</text><text x="170" y="172" class="txt">→ 40h</text>
+      <rect x="400" y="80" width="300" height="110" rx="14" class="fill-soft stroke-line" stroke-width="3"/><text x="550" y="130" class="txt t-mono">ID 01h PM</text><text x="550" y="172" class="txt">next 50h</text>
+      <rect x="800" y="80" width="300" height="110" rx="14" class="fill-soft stroke-line" stroke-width="3"/><text x="950" y="130" class="txt t-mono">ID 05h MSI</text><text x="950" y="172" class="txt">next 70h</text>
+      <rect x="1200" y="80" width="360" height="110" rx="14" class="tl" stroke-width="3"/><text x="1380" y="130" class="txt t-mono">ID 10h PCIe</text><text x="1380" y="172" class="txt">next 00h (end)</text>
+    </g>
+    <g class="s-acc" stroke-width="5" fill="none" marker-end="url(#ar)"><path d="M300 135 H392"/><path d="M700 135 H792"/><path d="M1100 135 H1192"/></g>
+    <text x="40" y="290" class="txt" font-size="36" font-weight="700">Extended list · always starts at 100h (ECAM only)</text>
+    <g font-size="30" text-anchor="middle">
+      <rect x="40" y="320" width="440" height="110" rx="14" class="fill-soft stroke-line" stroke-width="3"/><text x="260" y="370" class="txt t-mono">100h · ID 0001h AER</text><text x="260" y="412" class="txt">next 150h</text>
+      <rect x="580" y="320" width="440" height="110" rx="14" class="fill-soft stroke-line" stroke-width="3"/><text x="800" y="370" class="txt t-mono">150h · ID …</text><text x="800" y="412" class="txt">next 000h (end)</text>
+    </g>
+    <g class="s-acc" stroke-width="5" fill="none" marker-end="url(#ar)"><path d="M480 375 H572"/></g>
+    <text x="1080" y="370" class="txt-muted" font-size="28">[15:0] ID · [19:16] Version</text>
+    <text x="1080" y="412" class="txt-muted" font-size="28">[31:20] Next Offset</text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">Header 只有 64 bytes，放不下所有功能，所以其他功能用 Capability 鏈結串列描述。第一條串列從 34h 的 Capabilities Pointer 開始，每一項有 8 位元的 ID 和下一項的指標，例如電源管理是 01h、MSI 是 05h，而每個 PCIe Function 都必須有 ID 為 10h 的 PCI Express Capability。第二條是 Extended Capability 串列，固定從 100h 開始，每項的 Header 有 16 位元 ID、4 位元版本和 12 位元的下一項 offset。軟體一定要沿著指標走，不能假設固定位置。</p>
+    <p class="en">A 64-byte header can't hold everything, so other features are described by capability linked lists. The first list starts at the Capabilities Pointer at 34h. Each entry has an eight-bit ID and a pointer to the next one; power management is 01h, MSI is 05h, and every PCIe function must have the PCI Express Capability with ID 10h. The second, the extended list, always starts at 100h. Each header has a sixteen-bit ID, a four-bit version and a twelve-bit next offset. Software must walk the pointers, never assume fixed offsets.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">常見誤解</span><span class="en">Common misconceptions</span></h2>
+  <ul class="zh">
+    <li>❌ Bus 號是硬體決定的 → ✅ 列舉時由軟體分配</li>
+    <li>❌ Switch 是一個 Device → ✅ 每個 Port 都是一個 Type 1 Bridge</li>
+    <li>❌ FFFFh 是裝置回傳的 → ✅ 沒人回應，RC 把 UR 合成為全 1</li>
+    <li>❌ 讀回值就是 BAR 大小 → ✅ 遮低位、取反、加 1</li>
+    <li>❌ CF8h/CFCh 能讀 AER → ✅ 100h 以上只能用 ECAM</li>
+  </ul>
+  <ul class="en">
+    <li>❌ Bus numbers are fixed in hardware → ✅ software assigns them</li>
+    <li>❌ A switch is one device → ✅ every port is a Type 1 bridge</li>
+    <li>❌ The device returns FFFFh → ✅ nobody answers; the RC turns UR into all 1s</li>
+    <li>❌ The read-back is the BAR size → ✅ mask, invert, add 1</li>
+    <li>❌ CF8h/CFCh can reach AER → ✅ above 100h needs ECAM</li>
+  </ul>
+  <aside class="notes">
+    <p class="zh">整理幾個常見誤解。第一，bus 號不是硬體決定的，而是列舉時由軟體分配，多插一張卡，後面的號碼就可能全部位移。第二，Switch 在軟體眼中是好幾個 Bridge。第三，讀到 FFFFh 時其實沒有任何裝置回應，是 Root Complex 把 Unsupported Request 合成為全 1。第四，BAR 讀回值要遮掉低位、取反、加一才是大小。第五，傳統的 CF8 和 CFC 存取方式只碰得到前 256 bytes。</p>
+    <p class="en">Let's review some common misconceptions. First, bus numbers aren't fixed in hardware; software assigns them, so adding a card can shift every later number. Second, to software a switch is several bridges. Third, when you read FFFFh, no device answered at all; the Root Complex turned an Unsupported Request into all ones. Fourth, a BAR's read-back must be masked, inverted and incremented to get the size. Fifth, the legacy CF8 and CFC mechanism only reaches the first 256 bytes.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">回到規格：該讀哪裡</span><span class="en">Back to the spec: what to read</span></h2>
+  <table>
+    <tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">重點</span><span class="en">Focus</span></th></tr>
+    <tr><td>§1.3–1.4, §7.1</td><td><span class="zh">角色規則；Figure 1-2、1-3、7-2</span><span class="en">Role rules; Figures 1-2, 1-3, 7-2</span></td></tr>
+    <tr><td>§7.2.2 Table 7-1</td><td><span class="zh">ECAM 位址對應</span><span class="en">ECAM address mapping</span></td></tr>
+    <tr><td>§7.3.1–7.3.3</td><td><span class="zh">Device 0 規則、Type 1→Type 0</span><span class="en">Device 0 rule, Type 1 → Type 0</span></td></tr>
+    <tr><td>§7.5.1</td><td><span class="zh">Header、BAR（Table 7-9）、Type 1 欄位</span><span class="en">Headers, BARs (Table 7-9), Type 1 fields</span></td></tr>
+    <tr><td>§7.6</td><td><span class="zh">Extended Capability Header</span><span class="en">Extended capability header</span></td></tr>
+  </table>
+  <p class="small muted" style="margin-top:30px"><span class="zh">下一章：TLP——交易層封包 →</span><span class="en">Next: TLPs — Transaction Layer Packets →</span></p>
+  <aside class="notes">
+    <p class="zh">現在帶著這些概念回到規格。先讀第一點三到一點四節，以及第七點一節，看懂拓樸圖。接著讀第七點二點二節的 Table 7-1，也就是 ECAM 對應表；第七點三節的 Device 0 規則和 Type 1 轉 Type 0；第七點五點一節的 Header 與 BAR；以及第七點六節的 Extended Capability。下一章，我們會打開 TLP，看看 Configuration Request 和 Memory Request 的封包長什麼樣子。</p>
+    <p class="en">Now take these ideas back to the spec. Start with sections 1.3 and 1.4 and section 7.1 to understand the topology figures. Then read Table 7-1 in section 7.2.2, the ECAM mapping; section 7.3 for the Device 0 rule and Type 1 to Type 0 conversion; section 7.5.1 for headers and BARs; and section 7.6 for extended capabilities. In the next chapter, we'll open up TLPs and see what configuration and memory requests look like on the wire.</p>
+  </aside>
+</section>
+
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/slides.js"></script>

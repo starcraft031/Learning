@@ -3,62 +3,302 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>三種裝置、三個協定</title>
+<title>01 Slides</title>
 <link rel="stylesheet" href="../assets/slides.css">
 </head>
 <body data-ch="01">
-
 <div class="deck">
+
 <section class="slide title-slide">
-  <div class="kicker">CXL · Rev 3.2 · 01</div>
-  <h1><span class="zh">三種裝置、三個協定</span><span class="en">Three device types, three protocols</span></h1>
-  <div class="sub"><span class="zh">Type 1/2/3 與 CXL.io/.cache/.mem 的對應；HDM-H、HDM-D、HDM-DB 是什麼。</span><span class="en">How Type 1/2/3 map to CXL.io/.cache/.mem; what HDM-H, HDM-D and HDM-DB mean.</span></div>
-  <aside class="notes"><p class="zh">這一章來看三種裝置、三個協定。Type 1/2/3 與 CXL.io/.cache/.mem 的對應；HDM-H、HDM-D、HDM-DB 是什麼。</p><p class="en">This chapter looks at three device types, three protocols. How Type 1/2/3 map to CXL.io/.cache/.mem; what HDM-H, HDM-D and HDM-DB mean.</p></aside>
+  <div class="kicker">CXL · CHAPTER 01</div>
+  <h1><span class="zh">三種裝置、<br>三個協定</span><span class="en">Three Device Types,<br>Three Protocols</span></h1>
+  <div class="sub"><span class="zh">Type 1/2/3、CXL.io/.cache/.mem，以及 HDM-H/D/DB</span><span class="en">Type 1/2/3, CXL.io/.cache/.mem, and HDM-H/D/DB</span></div>
+  <div class="meta">Compute Express Link Specification 3.2 · §2.1–2.4, §3.1–3.3</div>
+  <aside class="notes">
+    <p class="zh">歡迎來到 CXL 規格導讀的第一章。上一章我們知道 CXL 在 PCIe 的實體層上跑三個協定。這一章要回答兩個實際的問題：一個裝置該協商哪些協定，也就是它屬於 Type 1、Type 2 還是 Type 3；以及裝置上的記憶體開放給主機時，一致性由誰負責，也就是 HDM-H、HDM-D 和 HDM-DB 的差別。</p>
+    <p class="en">Welcome to chapter one of the CXL spec guide. In the last chapter we saw that CXL runs three protocols on top of the PCIe physical layer. This chapter answers two practical questions. Which protocols should a device negotiate, in other words, is it Type 1, Type 2 or Type 3? And when a device exposes its memory to the host, who is responsible for coherency? That is the difference between HDM-H, HDM-D and HDM-DB.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
-  <div class="card tl"><p class="zh">加速器要快取主機資料，又有本地記憶體要供主機存取。應先研究哪一類 CXL 裝置？</p><p class="en">An accelerator caches host data and has local memory the host must access. Which type is the starting point?</p></div>
-  <aside class="notes"><p class="zh">加速器要快取主機資料，又有本地記憶體要供主機存取。應先研究哪一類 CXL 裝置？</p><p class="en">An accelerator caches host data and has local memory the host must access. Which type is the starting point?</p></aside>
+  <h2><span class="zh">關鍵：誰發起請求？</span><span class="en">The key question: who initiates?</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 620">
+    <defs>
+      <marker id="s-tl" markerWidth="24" markerHeight="24" refX="20" refY="12" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L24,12 L0,24 z" class="c-tl"/></marker>
+      <marker id="s-dll" markerWidth="24" markerHeight="24" refX="20" refY="12" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L24,12 L0,24 z" class="c-dll"/></marker>
+      <marker id="s-phy" markerWidth="24" markerHeight="24" refX="20" refY="12" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L24,12 L0,24 z" class="c-phy"/></marker>
+    </defs>
+    <rect x="20" y="20" width="400" height="580" rx="24" class="acc" stroke-width="5"/>
+    <text x="220" y="80" text-anchor="middle" class="txt" font-size="44" font-weight="700">Host</text>
+    <rect x="60" y="140" width="320" height="110" rx="16" class="fill-panel stroke-line" stroke-width="4"/>
+    <text x="220" y="190" text-anchor="middle" class="txt" font-size="32">CPU caches</text>
+    <text x="220" y="230" text-anchor="middle" class="txt-muted" font-size="28">+ Home Agent</text>
+    <rect x="60" y="420" width="320" height="140" rx="16" class="fill-soft stroke-line" stroke-width="4"/>
+    <text x="220" y="500" text-anchor="middle" class="txt" font-size="36">Host DDR</text>
+    <rect x="1180" y="20" width="400" height="580" rx="24" class="fill-soft stroke-line" stroke-width="5"/>
+    <text x="1380" y="80" text-anchor="middle" class="txt" font-size="44" font-weight="700">Device</text>
+    <rect x="1220" y="140" width="320" height="110" rx="16" class="dll" stroke-width="4"/>
+    <text x="1380" y="208" text-anchor="middle" class="txt" font-size="36">Cache</text>
+    <rect x="1220" y="420" width="320" height="140" rx="16" class="phy" stroke-width="4"/>
+    <text x="1380" y="500" text-anchor="middle" class="txt" font-size="36">HDM</text>
+    <line x1="440" y1="150" x2="1160" y2="150" class="s-tl" stroke-width="8" marker-end="url(#s-tl)" marker-start="url(#s-tl)"/>
+    <text x="800" y="125" text-anchor="middle" class="txt" font-size="38" font-weight="700">CXL.io · both directions</text>
+    <line x1="1160" y1="300" x2="440" y2="300" class="s-dll" stroke-width="12" marker-end="url(#s-dll)"/>
+    <text x="800" y="275" text-anchor="middle" class="txt" font-size="38" font-weight="700">CXL.cache · device asks (D2H)</text>
+    <text x="800" y="350" text-anchor="middle" class="txt-muted" font-size="32">target: host memory</text>
+    <line x1="440" y1="470" x2="1160" y2="470" class="s-phy" stroke-width="12" marker-end="url(#s-phy)"/>
+    <text x="800" y="445" text-anchor="middle" class="txt" font-size="38" font-weight="700">CXL.mem · host asks (M2S)</text>
+    <text x="800" y="520" text-anchor="middle" class="txt-muted" font-size="32">target: device memory (HDM)</text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">CXL.cache 和 CXL.mem 都跟記憶體有關，最容易搞混。分辨的方法是問：誰發起請求，存取的是誰的記憶體？CXL.cache 是裝置發起，向主機要主機記憶體的快取行，通道叫 D2H 和 H2D。CXL.mem 則是主機發起，讀寫裝置上的記憶體，規格稱主機為 Master、裝置為 Subordinate，所以通道叫 M2S 和 S2M。CXL.io 就像 PCIe，兩邊都能發起。</p>
+    <p class="en">CXL.cache and CXL.mem are both about memory, so they are easy to confuse. Ask two questions: who initiates, and whose memory is accessed? In CXL.cache the device initiates and asks the host for lines of host memory; the channels are D2H and H2D. In CXL.mem the host initiates and reads or writes memory on the device. The spec calls the host the master and the device the subordinate, hence M2S and S2M. CXL.io works like PCIe, in both directions.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">每種類型都有 CXL.io</span><span class="en">Every device type uses CXL.io</span></h2>
-  <div class="card tl"><p class="zh">主機以 CXL.io 探索及配置裝置，包含讀設定空間與使用其資源。接著再依應用選擇需要的一致性與記憶體協定。</p><p class="en">The host uses CXL.io to discover and configure devices, including configuration reads and access to their resources. Coherence and memory protocols follow the use case.</p></div>
-  <aside class="notes"><p class="zh">主機以 CXL.io 探索及配置裝置，包含讀設定空間與使用其資源。接著再依應用選擇需要的一致性與記憶體協定。</p><p class="en">The host uses CXL.io to discover and configure devices, including configuration reads and access to their resources. Coherence and memory protocols follow the use case.</p></aside>
+  <h2><span class="zh">CXL.io 永遠必備</span><span class="en">CXL.io is always required</span></h2>
+  <div class="cols c73">
+    <div>
+      <ul class="zh">
+        <li>§1.4.1：裝置發現、列舉、錯誤回報、HPA 查詢都靠 CXL.io</li>
+        <li>CXL.io 封包＝PCIe TLP（§3.1）：MRd、MWr、CplD、Cfg…</li>
+        <li>CXL.cache、CXL.mem 依用途選配</li>
+        <li>所以「只有 cache」或「只有 mem」＝<b>無效</b></li>
+      </ul>
+      <ul class="en">
+        <li>§1.4.1: discovery, enumeration, error reporting and HPA lookup all need CXL.io</li>
+        <li>CXL.io packets are PCIe TLPs (§3.1): MRd, MWr, CplD, Cfg…</li>
+        <li>CXL.cache and CXL.mem are optional per usage</li>
+        <li>So "cache only" or "mem only" is <b>invalid</b></li>
+      </ul>
+    </div>
+    <div class="card tl"><h3>CXL.io</h3>
+      <p class="small"><span class="zh">= PCIe Transaction Layer<br>＋ CXL 增強</span><span class="en">= PCIe transaction layer<br>+ CXL enhancements</span></p>
+      <p class="small muted"><span class="zh">見 PCIe 第 02 章</span><span class="en">See PCIe chapter 02</span></p>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">在看三種裝置之前，先記住一條規則：CXL.io 永遠必備。規格第一點四點一節說，裝置發現、列舉、錯誤回報和主機實體位址查詢，都需要 CXL.io。它的封包就是 PCIe 第二章學過的 TLP。CXL.cache 和 CXL.mem 則依用途選配。因此一個只有 CXL.cache、或只有 CXL.mem 的裝置是無效的，因為軟體根本找不到它。</p>
+    <p class="en">Before the three device types, remember one rule: CXL.io is always required. Section 1.4.1 says discovery, enumeration, error reporting and host physical address lookup all need CXL.io. Its packets are the TLPs from PCIe chapter two. CXL.cache and CXL.mem are optional, depending on the usage. So a device with only CXL.cache, or only CXL.mem, is invalid, because software could not even find it.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">Type 1 從主機記憶體取資料</span><span class="en">Type 1 works with host memory</span></h2>
-  <div class="card dll"><p class="zh">沒有需要透過 CXL.mem 暴露給主機的本地記憶體時，支援 CXL.cache 的加速器仍可以一致地快取主機資料。</p><p class="en">An accelerator can cache host data coherently through CXL.cache without exposing local memory to the host through CXL.mem.</p></div>
-  <aside class="notes"><p class="zh">沒有需要透過 CXL.mem 暴露給主機的本地記憶體時，支援 CXL.cache 的加速器仍可以一致地快取主機資料。</p><p class="en">An accelerator can cache host data coherently through CXL.cache without exposing local memory to the host through CXL.mem.</p></aside>
+  <h2><span class="zh">Type 1：有快取，沒有主機可用的記憶體</span><span class="en">Type 1: a cache, no host-usable memory</span></h2>
+  <div class="cols c73">
+    <div>
+      <ul class="zh">
+        <li>協定：<span class="lt tl">CXL.io</span> + <span class="lt dll">CXL.cache</span></li>
+        <li>用途：Producer-Consumer 不好用時，例如複雜原子操作（§2.1）</li>
+        <li>裝置發 <code>RdShared</code>／<code>RdOwn</code>，主機回 <code>GO</code> + 64B 資料</li>
+        <li>快取大小受主機 snoop filter 容量限制</li>
+        <li>自己的記憶體（若有）是 PDM</li>
+      </ul>
+      <ul class="en">
+        <li>Protocols: <span class="lt tl">CXL.io</span> + <span class="lt dll">CXL.cache</span></li>
+        <li>When producer-consumer fits poorly, e.g. complex atomics (§2.1)</li>
+        <li>Device sends <code>RdShared</code> / <code>RdOwn</code>; host returns <code>GO</code> + 64B data</li>
+        <li>Cache size bounded by the host snoop filter</li>
+        <li>Any local memory is PDM</li>
+      </ul>
+    </div>
+    <div class="card dll"><h3><span class="zh">例</span><span class="en">Examples</span></h3>
+      <p class="small">SmartNIC</p>
+      <p class="small"><span class="zh">自訂原子操作的加速器</span><span class="en">Accelerators with custom atomics</span></p>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">Type 1 裝置只協商 CXL.io 和 CXL.cache。規格第二點一節說，這類裝置用傳統的生產者消費者模型不順手，例如需要 PCIe 標準以外的複雜原子操作。有了一致性快取，裝置可以發出 RdShared 或 RdOwn，主機回應 GO 訊息和一整條六十四位元組的資料。它的快取通常不大，上限取決於主機 snoop filter 的容量。Type 1 也可能有自己的記憶體，但那是主機無法使用的私有記憶體，也就是 PDM。</p>
+    <p class="en">A Type 1 device negotiates only CXL.io and CXL.cache. Section 2.1 says these devices fit the producer-consumer model poorly, for example when they need complex atomics beyond standard PCIe. With a coherent cache the device sends RdShared or RdOwn, and the host answers with a GO message and a full sixty-four-byte line. Its cache is usually small, bounded by the host's snoop filter capacity. A Type 1 device may have its own memory, but that is private device memory the host cannot use.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">Type 2 也有裝置記憶體</span><span class="en">Type 2 also provides device memory</span></h2>
-  <div class="card phy"><p class="zh">Type 2 加速器可同時使用主機資料及自己的本地記憶體。設計時分開主機快取一致性和主機對裝置記憶體的存取。</p><p class="en">A Type 2 accelerator can work with host data and its own local memory. Treat coherence for host memory and host access to device memory as separate system paths.</p></div>
-  <aside class="notes"><p class="zh">Type 2 加速器可同時使用主機資料及自己的本地記憶體。設計時分開主機快取一致性和主機對裝置記憶體的存取。</p><p class="en">A Type 2 accelerator can work with host data and its own local memory. Treat coherence for host memory and host access to device memory as separate system paths.</p></aside>
+  <h2><span class="zh">Type 2：快取＋給主機用的記憶體</span><span class="en">Type 2: cache plus host-usable memory</span></h2>
+  <div class="cols c73">
+    <div>
+      <ul class="zh">
+        <li>協定：<span class="lt tl">.io</span> + <span class="lt dll">.cache</span> + <span class="lt phy">.mem</span>（§2.2）</li>
+        <li>裝置上的 DDR／HBM 以 <b>HDM</b> 映射到系統位址空間</li>
+        <li>PDM 要來回複製；HDM 讓主機直接 Load/Store</li>
+        <li>同一塊 HDM 有<b>兩個使用者</b> → 需要 DCOH</li>
+        <li>模型：HDM-D 或 HDM-DB</li>
+      </ul>
+      <ul class="en">
+        <li>Protocols: <span class="lt tl">.io</span> + <span class="lt dll">.cache</span> + <span class="lt phy">.mem</span> (§2.2)</li>
+        <li>On-device DDR/HBM is mapped into system address space as <b>HDM</b></li>
+        <li>PDM needs copies; HDM allows direct host load/store</li>
+        <li>One HDM, <b>two users</b> → a DCOH is needed</li>
+        <li>Model: HDM-D or HDM-DB</li>
+      </ul>
+    </div>
+    <div class="card phy"><h3><span class="zh">例</span><span class="en">Examples</span></h3>
+      <p class="small"><span class="zh">帶 HBM 的 GPU</span><span class="en">GPU with HBM</span></p>
+      <p class="small"><span class="zh">帶 DDR 的 FPGA</span><span class="en">FPGA with DDR</span></p>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">Type 2 協商全部三個協定。它除了快取，還有 DDR 或 HBM 這類記憶體。傳統 GPU 的記憶體是私有的 PDM，資料必須在主機記憶體和裝置記憶體之間來回複製。Type 2 則把裝置記憶體以 HDM 的形式映射到系統位址空間，主機可以直接讀寫。但這也帶來新問題：同一塊記憶體有主機和裝置兩個使用者，所以裝置需要一個叫 DCOH 的一致性代理，搭配 HDM-D 或 HDM-DB 其中一種模型。</p>
+    <p class="en">Type 2 negotiates all three protocols. Besides a cache it has memory such as DDR or HBM. A traditional GPU's memory is private, so data must be copied back and forth between host and device memory. Type 2 instead maps device memory into system address space as HDM, so the host can load and store it directly. That creates a new problem: one memory now has two users, the host and the device. So the device needs a coherency agent called the DCOH, using either the HDM-D or the HDM-DB model.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">Type 3 提供主機記憶體容量</span><span class="en">Type 3 provides host memory capacity</span></h2>
-  <div class="card sw"><p class="zh">Type 3 通常用於記憶體擴充。主機透過 CXL.io 做管理及透過 CXL.mem 存取已映射容量。容量可能依裝置設計為 volatile 或 persistent。</p><p class="en">Type 3 commonly serves memory expansion. The host manages it through CXL.io and accesses mapped capacity through CXL.mem. Capacity may be volatile or persistent, depending on the device.</p></div>
-  <aside class="notes"><p class="zh">Type 3 通常用於記憶體擴充。主機透過 CXL.io 做管理及透過 CXL.mem 存取已映射容量。容量可能依裝置設計為 volatile 或 persistent。</p><p class="en">Type 3 commonly serves memory expansion. The host manages it through CXL.io and accesses mapped capacity through CXL.mem. Capacity may be volatile or persistent, depending on the device.</p></aside>
+  <h2><span class="zh">Type 3：記憶體擴充</span><span class="en">Type 3: memory expansion</span></h2>
+  <div class="cols c73">
+    <div>
+      <ul class="zh">
+        <li>協定：<span class="lt tl">CXL.io</span> + <span class="lt phy">CXL.mem</span>（§2.3）</li>
+        <li><b>不經 CXL.cache 發任何請求</b></li>
+        <li>讀 HDM-H：<code>MemRd</code> → 只回 <code>MemData</code></li>
+        <li>寫：<code>MemWr</code> → <code>Cmp</code></li>
+        <li>也可做 HDM-DB（內含 DCOH）；MLD 只限 Type 3</li>
+      </ul>
+      <ul class="en">
+        <li>Protocols: <span class="lt tl">CXL.io</span> + <span class="lt phy">CXL.mem</span> (§2.3)</li>
+        <li><b>Makes no requests over CXL.cache</b></li>
+        <li>HDM-H read: <code>MemRd</code> → only <code>MemData</code></li>
+        <li>Write: <code>MemWr</code> → <code>Cmp</code></li>
+        <li>May be HDM-DB (with a DCOH); MLDs are Type 3 only</li>
+      </ul>
+    </div>
+    <div class="card phy"><h3><span class="zh">例</span><span class="en">Example</span></h3>
+      <p class="small"><span class="zh">DDR 記憶體擴充卡</span><span class="en">DDR memory-expansion card</span></p>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">Type 3 只有 CXL.io 和 CXL.mem，是記憶體擴充裝置。它不是在主機記憶體上運算的加速器，所以不會透過 CXL.cache 發出任何請求。主機讀取 HDM-H 時送 MemRd，裝置只回一個 MemData 資料訊息；寫入時送 MemWr，裝置回 Cmp。Type 3 也可以把記憶體設成 HDM-DB，這時裝置內要有 DCOH。另外，能切成多個邏輯裝置分給多台主機的 MLD，目前只限 Type 3，第七章會再談。</p>
+    <p class="en">Type 3 has only CXL.io and CXL.mem: it is a memory expander. It is not an accelerator working on host memory, so it makes no requests over CXL.cache. When the host reads HDM-H it sends MemRd and the device returns just one MemData message. For a write the host sends MemWr and the device answers Cmp. A Type 3 device can also expose HDM-DB, which requires an internal DCOH. And MLDs, split into logical devices for several hosts, are Type 3 only; that is chapter seven.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
-  <div class="card ok"><p class="zh">Type 2 同時有 CXL.io、CXL.cache 和 CXL.mem 的角色，符合這個加速器案例。類型確認後仍要檢查實際裝置及主機支援的功能。</p><p class="en">Type 2 combines the roles of CXL.io, CXL.cache, and CXL.mem for this accelerator example. Verify what the actual device and host implement after identifying the type.</p></div>
-  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">主機</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Host</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">CXL.cache</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">CXL.cache</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">Type 2 加速器</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Type 2 accelerator</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">本地存取</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Local access</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">裝置記憶體</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Device memory</text></svg></div>
-  <aside class="notes"><p class="zh">Type 2 同時有 CXL.io、CXL.cache 和 CXL.mem 的角色，符合這個加速器案例。類型確認後仍要檢查實際裝置及主機支援的功能。</p><p class="en">Type 2 combines the roles of CXL.io, CXL.cache, and CXL.mem for this accelerator example. Verify what the actual device and host implement after identifying the type.</p></aside>
+  <h2><span class="zh">一張表記住三種裝置</span><span class="en">One table for all three types</span></h2>
+  <table>
+    <tr><th></th><th><span class="lt tl">CXL.io</span></th><th><span class="lt dll">CXL.cache</span></th><th><span class="lt phy">CXL.mem</span></th><th><span class="zh">HDM 模型</span><span class="en">HDM model</span></th></tr>
+    <tr><td><b>Type 1</b></td><td>✓</td><td>✓</td><td>—</td><td><span class="zh">無（只有 PDM）</span><span class="en">none (PDM only)</span></td></tr>
+    <tr><td><b>Type 2</b></td><td>✓</td><td>✓</td><td>✓</td><td>HDM-D / HDM-DB</td></tr>
+    <tr><td><b>Type 3</b></td><td>✓</td><td>—</td><td>✓</td><td>HDM-H / HDM-DB</td></tr>
+  </table>
+  <p class="small muted" style="margin-top:40px"><span class="zh">只有 CXL.io → 不屬於任何 Type；§2.0：傳統 Producer-Consumer 裝置用 PCIe 就夠了。</span><span class="en">CXL.io alone → no CXL type; §2.0: traditional producer-consumer devices are fine with PCIe.</span></p>
+  <aside class="notes">
+    <p class="zh">把三種裝置放在一張表裡。三者都有 CXL.io。Type 1 加上 CXL.cache，沒有 HDM；Type 2 三個都有，HDM 可以是 HDM-D 或 HDM-DB；Type 3 加上 CXL.mem，HDM 可以是 HDM-H 或 HDM-DB。如果一個裝置只有 CXL.io，它不屬於任何類型。規格第二章開頭甚至直接說，傳統生產者消費者模式的裝置，用一般 PCIe 就足夠了。</p>
+    <p class="en">Here are the three types in one table. All of them have CXL.io. Type 1 adds CXL.cache and has no HDM. Type 2 has all three, with HDM-D or HDM-DB memory. Type 3 adds CXL.mem, with HDM-H or HDM-DB memory. A device with only CXL.io is none of these types. In fact, the start of spec chapter two says that traditional producer-consumer devices are well served by plain PCIe.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
-  <div class="card warn"><p class="zh">哪個協定提供組態存取？</p><p class="en">Which protocol carries configuration accesses?</p></div>
-  <p class="zh">裝置 Type 提供架構分類。部署時仍要檢查協商功能、支援的記憶體模式與軟體政策。</p><p class="en">The device type is an architectural classification. A deployment still needs negotiated feature, memory mode, and software-policy checks.</p>
-  <aside class="notes"><p class="zh">哪個協定提供組態存取？裝置 Type 提供架構分類。部署時仍要檢查協商功能、支援的記憶體模式與軟體政策。這一題的答案是CXL.io。</p><p class="en">Which protocol carries configuration accesses? The device type is an architectural classification. A deployment still needs negotiated feature, memory mode, and software-policy checks. The answer is CXL.io.</p></aside>
+  <h2><span class="zh">HDM 的三種一致性模型</span><span class="en">Three HDM coherence models</span></h2>
+  <table>
+    <tr><th></th><th><span class="zh">誰能用</span><span class="en">Used by</span></th><th><span class="zh">一致性</span><span class="en">Coherence</span></th></tr>
+    <tr><td><b>HDM-H</b><br><span class="small muted">Host-only Coherent</span></td><td><span class="zh">只有 Type 3</span><span class="en">Type 3 only</span></td><td><span class="zh">只有主機快取；裝置不追蹤</span><span class="en">Only the host caches; device tracks nothing</span></td></tr>
+    <tr><td><b>HDM-D</b><br><span class="small muted">Device Coherent</span></td><td><span class="zh">只有舊式 Type 2</span><span class="en">Legacy Type 2 only</span></td><td><span class="zh">靠 <span class="lt dll">CXL.cache</span> + Bias</span><span class="en">Via <span class="lt dll">CXL.cache</span> + Bias</span></td></tr>
+    <tr><td><b>HDM-DB</b><br><span class="small muted">… using Back-Invalidate</span></td><td>Type 2 / Type 3</td><td><span class="zh">靠 <span class="lt phy">CXL.mem</span> 的 BISnp／BIRsp</span><span class="en">Via <span class="lt phy">CXL.mem</span> BISnp / BIRsp</span></td></tr>
+  </table>
+  <aside class="notes">
+    <p class="zh">裝置記憶體開放給主機就叫 HDM，一致性有三種模型，定義在規格一點二節的術語表和三點三點一節。HDM-H 是只有主機會快取，只給 Type 3 用，裝置不必追蹤任何東西。HDM-D 是裝置一致性，只給舊式的 Type 2，它靠 CXL.cache 和 Bias 機制。HDM-DB 是用 Back-Invalidate 的裝置一致性，Type 2 和 Type 3 都能用，靠的是 CXL.mem 裡的 BISnp 和 BIRsp。主機和裝置對每個位址區域屬於哪一種，必須有一致的認知。</p>
+    <p class="en">Device memory exposed to the host is HDM, and it has three coherence models, defined in the terms table of section 1.2 and in section 3.3.1. HDM-H is host-only coherent, for Type 3 only; the device tracks nothing. HDM-D is device coherent, only for legacy Type 2 devices, and relies on CXL.cache and the Bias mechanism. HDM-DB is device coherent using back-invalidate, for Type 2 or Type 3, and relies on BISnp and BIRsp inside CXL.mem. Host and device must agree on the model of every address region.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
-  <p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
-  <ul><li><span class="mono">§2.1–2.3</span> <span class="zh">比較 Type 1、Type 2、Type 3。</span><span class="en">Compare Type 1, Type 2, and Type 3 devices.</span></li><li><span class="mono">§3.1–3.3</span> <span class="zh">依流量方向選讀 CXL.io、CXL.cache、CXL.mem。</span><span class="en">Use traffic direction to pick CXL.io, CXL.cache, or CXL.mem.</span></li></ul>
-  <p class="zh">接著閱讀第 02 章。</p><p class="en">Continue with Chapter 2.</p>
-  <aside class="notes"><p class="zh">比較 Type 1、Type 2、Type 3。依流量方向選讀 CXL.io、CXL.cache、CXL.mem。接著閱讀第 02 章。</p><p class="en">Compare Type 1, Type 2, and Type 3 devices. Use traffic direction to pick CXL.io, CXL.cache, or CXL.mem. Continue with Chapter 2.</p></aside>
+  <h2><span class="zh">HDM-D 的 Bias：Host vs Device</span><span class="en">HDM-D Bias: Host vs Device</span></h2>
+  <div class="cols">
+    <div class="card acc">
+      <h3>Host Bias</h3>
+      <p class="small zh">主機可能快取這些行<br>裝置讀自己的記憶體：<br><code>RdAny</code>（D2H）→ <code>MemRdFwd</code>（M2S）<br>時機：提交工作、讀結果</p>
+      <p class="small en">The host may cache the lines<br>Device reading its own memory:<br><code>RdAny</code> (D2H) → <code>MemRdFwd</code> (M2S)<br>When: submitting work, reading results</p>
+    </div>
+    <div class="card ok">
+      <h3>Device Bias</h3>
+      <p class="small zh">保證主機快取沒有這些行<br>裝置直接讀寫<br>Link 上沒有任何訊息<br>時機：裝置執行工作期間</p>
+      <p class="small en">Guaranteed: no host cache has the lines<br>Device reads/writes directly<br>Nothing on the link<br>When: while the device executes</p>
+    </div>
+  </div>
+  <p class="small muted" style="margin-top:24px"><span class="zh">主機看到的永遠一致（§2.2.2）；Bias Flip ＝ 讓主機快取失效後轉成 Device Bias</span><span class="en">The host always sees a coherent view (§2.2.2); Bias Flip = invalidate host copies, then Device Bias</span></p>
+  <aside class="notes">
+    <p class="zh">HDM-D 用 Bias 模型。Host Bias 時，主機可能快取了這些行，所以裝置即使讀自己的記憶體，也要先用 CXL.cache 送 RdAny 給主機，主機解決一致性後用 CXL.mem 回 MemRdFwd，裝置才能讀。Device Bias 時，裝置被保證主機快取沒有這些行，可以直接存取，Link 上完全沒有訊息。重點是，主機看到的記憶體永遠是一致的，Bias 只決定誰走快速路徑。從 Host Bias 切到 Device Bias 的過程叫 Bias Flip。</p>
+    <p class="en">HDM-D uses the Bias model. In Host Bias, the host may have cached the lines, so even to read its own memory the device first sends RdAny over CXL.cache. The host resolves coherency and answers with a MemRdFwd over CXL.mem, and only then does the device read. In Device Bias, the device is guaranteed that no host cache holds the lines, so it accesses them directly with nothing on the link. The host always sees a coherent view; Bias only decides who gets the fast path. Switching to Device Bias is called a bias flip.</p>
+  </aside>
 </section>
+
+<section class="slide">
+  <h2><span class="zh">為什麼要有 Back-Invalidate？</span><span class="en">Why Back-Invalidate?</span></h2>
+  <div class="cols">
+    <div class="card warn">
+      <h3><span class="zh">HDM-D 的限制</span><span class="en">HDM-D's limits</span></h3>
+      <ul class="small zh"><li>D2H Req 可能被卡住，要等 M2S Req 前進（§3.3.3）</li><li>→ 無法用 inclusive snoop filter</li><li>每個 Host Bridge 只能一個（§2.6）</li></ul>
+      <ul class="small en"><li>D2H Req can be blocked behind M2S Req (§3.3.3)</li><li>→ no inclusive snoop filter</li><li>One device per host bridge (§2.6)</li></ul>
+    </div>
+    <div class="card ok">
+      <h3><span class="zh">HDM-DB 的解法</span><span class="en">HDM-DB's fix</span></h3>
+      <ul class="small zh"><li>CXL.mem 專屬通道：S2M <code>BISnp</code> / M2S <code>BIRsp</code></li><li>每個 VH 最多 16 個 Type 1/2</li><li>256B Flit 裝置必須支援</li></ul>
+      <ul class="small en"><li>Dedicated CXL.mem channels: S2M <code>BISnp</code> / M2S <code>BIRsp</code></li><li>Up to 16 Type 1/2 per VH</li><li>Required for 256B-flit devices</li></ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">為什麼 CXL 3.0 要加入 Back-Invalidate？規格三點三點三節指出 HDM-D 的主要限制：D2H 請求通道可能被卡住，要等 M2S 請求通道前進，所以裝置無法採用 inclusive snoop filter。另外，用 HDM-D 的 Type 2 每個 Host Bridge 只能接一個。HDM-DB 在 CXL.mem 裡新增專屬的 BISnp 與 BIRsp 通道，讓裝置能主動叫主機交回快取行。結果是一個虛擬階層下最多可接十六個 Type 1 或 Type 2，而且所有支援 256B Flit 的裝置都必須支援 HDM-DB。</p>
+    <p class="en">Why did CXL 3.0 add back-invalidate? Section 3.3.3 names HDM-D's main limit: the D2H request channel can be blocked waiting on the M2S request channel, so the device cannot use an inclusive snoop filter. Also, Type 2 devices using HDM-D are limited to one per host bridge. HDM-DB adds dedicated BISnp and BIRsp channels inside CXL.mem, so the device can actively make the host give lines back. As a result, up to sixteen Type 1 or Type 2 devices can sit below one virtual hierarchy, and every device supporting 256-byte flits must support HDM-DB.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">練習：這次存取走哪個協定？</span><span class="en">Practice: which protocol?</span></h2>
+  <table>
+    <tr><th><span class="zh">存取</span><span class="en">Access</span></th><th><span class="zh">協定</span><span class="en">Protocol</span></th><th><span class="zh">訊息</span><span class="en">Messages</span></th></tr>
+    <tr><td><span class="zh">主機讀 Type 3 的 HDM-H</span><span class="en">Host reads Type 3 HDM-H</span></td><td><span class="lt phy">CXL.mem</span></td><td><code>MemRd</code> → <code>MemData</code></td></tr>
+    <tr><td><span class="zh">Type 1 讀主機記憶體</span><span class="en">Type 1 reads host memory</span></td><td><span class="lt dll">CXL.cache</span></td><td><code>RdShared</code> → <code>GO</code> + Data</td></tr>
+    <tr><td><span class="zh">主機讀裝置暫存器</span><span class="en">Host reads a device register</span></td><td><span class="lt tl">CXL.io</span></td><td><code>MRd</code> → <code>CplD</code></td></tr>
+    <tr><td><span class="zh">Type 2 讀自己 HDM-DB（SF 命中）</span><span class="en">Type 2 reads own HDM-DB (SF hit)</span></td><td><span class="lt phy">CXL.mem</span></td><td><code>BISnpData</code> → <code>BIRspI</code> / <code>BIRspS</code></td></tr>
+    <tr><td><span class="zh">Type 3 想快取主機記憶體</span><span class="en">Type 3 wants to cache host memory</span></td><td><span class="zh">不可能</span><span class="en">Not possible</span></td><td><span class="zh">（只能 CXL.io DMA）</span><span class="en">(CXL.io DMA only)</span></td></tr>
+  </table>
+  <aside class="notes">
+    <p class="zh">來練習一下。主機讀 Type 3 的 HDM-H，走 CXL.mem，送 MemRd、只回 MemData。Type 1 讀主機記憶體，走 CXL.cache，送 RdShared，主機回 GO 和資料。主機讀裝置暫存器，跟 PCIe 一樣走 CXL.io，MRd 加上 CplD。Type 2 讀自己的 HDM-DB 而 snoop filter 命中，用 CXL.mem 的 BISnpData；主機若把這條線收成無效，就回 BIRspI，若保留共享副本則回 BIRspS。最後，Type 3 想快取主機記憶體是不可能的，它最多只能用 CXL.io 做一般 DMA。網頁上的互動工具可以讓你試更多組合。</p>
+    <p class="en">Let's practise. The host reading Type 3 HDM-H uses CXL.mem: MemRd, answered by MemData only. A Type 1 device reading host memory uses CXL.cache: RdShared, answered by GO and data. The host reading a device register uses CXL.io, just like PCIe: MRd and CplD. A Type 2 device reading its own HDM-DB with a snoop filter hit uses CXL.mem: BISnpData, answered by BIRspI if the host ends up invalid, or BIRspS if it keeps a shared copy. And a Type 3 device cannot cache host memory at all; at most it does ordinary DMA over CXL.io. The web page's interactive tool lets you try more combinations.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">常見誤解</span><span class="en">Common misconceptions</span></h2>
+  <ul class="zh">
+    <li>❌ CXL.mem 是裝置讀主機記憶體 → ✅ 主機讀裝置記憶體</li>
+    <li>❌ Type 3 可以快取主機記憶體 → ✅ 不用 CXL.cache</li>
+    <li>❌ HDM-H 的 H 是 Host Bias → ✅ Host-only Coherent</li>
+    <li>❌ Device Bias 時主機不能存取 → ✅ 可以，只是較慢</li>
+    <li>❌ BISnp 屬於 CXL.cache → ✅ 屬於 CXL.mem（S2M）</li>
+  </ul>
+  <ul class="en">
+    <li>❌ CXL.mem = device reads host memory → ✅ host reads device memory</li>
+    <li>❌ Type 3 can cache host memory → ✅ no CXL.cache at all</li>
+    <li>❌ The H in HDM-H is Host Bias → ✅ Host-only Coherent</li>
+    <li>❌ In Device Bias the host is locked out → ✅ allowed, just slower</li>
+    <li>❌ BISnp is part of CXL.cache → ✅ it is CXL.mem (S2M)</li>
+  </ul>
+  <aside class="notes">
+    <p class="zh">整理幾個常見誤解。第一，CXL.mem 不是裝置讀主機記憶體，而是主機讀裝置記憶體。第二，Type 3 不使用 CXL.cache，不能快取主機記憶體。第三，HDM-H 的 H 代表只有主機一致，跟 Bias 無關。第四，Device Bias 時主機依然可以存取，只是可能較慢。第五，BISnp 雖然名字裡有 snoop，卻是 CXL.mem 的 S2M 訊息，不屬於 CXL.cache。</p>
+    <p class="en">Let's clear up some common misconceptions. First, CXL.mem is not the device reading host memory; it is the host reading device memory. Second, Type 3 devices do not use CXL.cache and cannot cache host memory. Third, the H in HDM-H means host-only coherent; it has nothing to do with bias. Fourth, in Device Bias the host can still access the memory, just possibly more slowly. Fifth, although BISnp has snoop in its name, it is an S2M message of CXL.mem, not part of CXL.cache.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">回到規格：該讀哪裡</span><span class="en">Back to the spec: what to read</span></h2>
+  <table>
+    <tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">重點</span><span class="en">Focus</span></th></tr>
+    <tr><td>§2.0 + Figure 2-1</td><td><span class="zh">三種裝置、三種 HDM</span><span class="en">Three device types, three HDM kinds</span></td></tr>
+    <tr><td>§2.1 – §2.3</td><td><span class="zh">Type 1／2／3；Bias 模型（§2.2.2）</span><span class="en">Type 1/2/3; the Bias model (§2.2.2)</span></td></tr>
+    <tr><td>§3.3.1 – §3.3.3</td><td><span class="zh">Master／Subordinate、M2S／S2M、BISnp</span><span class="en">Master/subordinate, M2S/S2M, BISnp</span></td></tr>
+    <tr><td>§1.2 Table 1-1</td><td><span class="zh">HDM、PDM、DCOH 的定義</span><span class="en">Definitions of HDM, PDM, DCOH</span></td></tr>
+  </table>
+  <p class="small muted" style="margin-top:30px"><span class="zh">下一章：CXL.io、列舉與暫存器 →</span><span class="en">Next: CXL.io, enumeration &amp; registers →</span></p>
+  <aside class="notes">
+    <p class="zh">現在可以回到規格了。先讀第二章開頭和 Figure 2-1，掌握三種裝置和三種 HDM；接著讀二點一到二點三節，特別是二點二點二節的 Bias 模型；然後讀三點三點一到三點三點三節，了解 Master 和 Subordinate、M2S 和 S2M，以及 BISnp 的動機。遇到 HDM、PDM、DCOH 這些名詞，就查一點二節的術語表。下一章，我們會看軟體如何透過 CXL.io 找到 CXL 裝置與它的暫存器。</p>
+    <p class="en">Now you can go back to the spec. Start with the opening of chapter two and Figure 2-1 for the three device types and three HDM kinds. Then read sections 2.1 to 2.3, especially the Bias model in 2.2.2. Next, read sections 3.3.1 to 3.3.3 for master and subordinate, M2S and S2M, and the motivation for BISnp. Look up terms like HDM, PDM and DCOH in the section 1.2 table. In the next chapter, we'll see how software finds CXL devices and their registers through CXL.io.</p>
+  </aside>
+</section>
+
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/slides.js"></script>

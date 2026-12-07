@@ -3,114 +3,581 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CXL.cache：裝置快取主機記憶體</title>
+<title>03 CXL.cache</title>
 <link rel="stylesheet" href="../assets/site.css">
 </head>
 <body data-root="../" data-page="chapter" data-ch="03">
-
 <div class="layout">
 <aside class="sidebar"></aside>
 <main class="content">
+
 <header class="ch-head">
-  <div class="kicker">CXL · CHAPTER 03</div>
+  <span class="kicker">CHAPTER 03</span>
   <h1><span class="zh">CXL.cache：裝置快取主機記憶體</span><span class="en">CXL.cache: devices caching host memory</span></h1>
-  <div class="ch-meta"><span class="pill">Rev 3.2</span><span class="pill spec">§3.2, 3.4</span></div>
+  <div class="ch-meta">
+    <span class="pill spec">CXL Spec Rev 3.2 · §3.2, §3.4</span>
+    <span class="pill">⏱ 50 min</span>
+    <span class="pill"><span class="zh">先備：第 01 章（Type 1/2）、快取與 MESI 的基本概念</span><span class="en">Prereq: Ch 01 (Type 1/2), basic caches and MESI</span></span>
+  </div>
 </header>
+
 <div class="box goals">
-  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
-  <ul>
-    <li><span class="zh">解釋「Device 可以請求主機資料」與「Host 可以 Snoop Device」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
-    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
-    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  <div class="box-title">🎯 <span class="zh">學完本章，你能夠…</span><span class="en">After this chapter you can…</span></div>
+  <ul class="zh">
+    <li>畫出 CXL.cache 的六個通道（D2H／H2D × Request／Response／Data），並說出各自承載什麼、誰的 tag（CQID 或 UQID）跟著走。</li>
+    <li>說明 GO（Global Observation）訊息的意義，以及它如何把 MESI 狀態交給裝置。</li>
+    <li>依 Table 3-22/3-23 為常見 D2H 請求（RdShared、RdOwn、DirtyEvict、ItoMWr…）預測主機的回應。</li>
+    <li>給定裝置快取狀態與一個 Snoop（SnpData／SnpInv／SnpCur），預測裝置的回應與下一個狀態。</li>
+    <li>在 §3.2.5 與 §3.4 找到「Snoop 不可超越 GO」等關鍵排序規則。</li>
+  </ul>
+  <ul class="en">
+    <li>Draw CXL.cache's six channels (D2H/H2D × request/response/data) and say what each carries and which tag (CQID or UQID) travels with it.</li>
+    <li>Explain the GO (Global Observation) message and how it hands a MESI state to the device.</li>
+    <li>Predict the host's responses to common D2H requests (RdShared, RdOwn, DirtyEvict, ItoMWr…) using Tables 3-22/3-23.</li>
+    <li>Given a device cache state and a snoop (SnpData/SnpInv/SnpCur), predict the device's response and next state.</li>
+    <li>Find key ordering rules such as "snoops must not pass GO" in §3.2.5 and §3.4.</li>
   </ul>
 </div>
-<div class="box tldr"><p class="zh">D2H/H2D 通道、MESI、Snoop；裝置如何一致地快取主機記憶體。</p><p class="en">D2H/H2D channels, MESI and snoops: how a device coherently caches host memory.</p></div>
+
+<div class="box tldr">
+  <div class="box-title">💡 <span class="zh">一句話總結</span><span class="en">In one sentence</span></div>
+  <p class="zh">CXL.cache 讓裝置像另一顆 CPU 一樣用 MESI 快取<b>主機記憶體</b>：裝置用 D2H Request 要資料或交回資料，主機（Home Agent）用 GO 告訴它可以用什麼狀態保存，並在其他人需要時用 H2D Snoop 把資料要回來。</p>
+  <p class="en">CXL.cache lets a device cache <b>host memory</b> with MESI, like another CPU: the device asks for or returns lines with D2H requests, the host (home agent) tells it which state it may keep with a GO message, and takes lines back with H2D snoops when someone else needs them.</p>
+</div>
+
 <div class="box predict">
-  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
-  <p class="zh">加速器快取了一條主機的 Cache Line。CPU 接著要改寫同一條資料，誰要協調兩邊的副本？</p><p class="en">An accelerator has a cached copy of a host cache line. The CPU wants to write it. Who coordinates the copies?</p>
+  <div class="box-title">🤔 <span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">一張 SmartNIC（<span class="g">Type 1</span>）用 CXL.cache 讀了一條主機記憶體的 cacheline 並修改它，現在它的快取裡這條線是 Modified。接著主機上的某顆 CPU 核心想要寫同一條線。<b>主機會送什麼訊息給裝置？裝置回什麼？資料最後怎麼回到主機？裝置的快取狀態會變成什麼？</b>寫下來，在第 6 節的互動模型（情境 c）對照。</p>
+  <p class="en">A SmartNIC (<span class="g">Type 1</span>) read a host-memory cacheline over CXL.cache and modified it; the line is Modified in its cache. Now a CPU core on the host wants to write the same line. <b>What does the host send the device? What does the device reply? How does the data get back to the host? What state does the device end in?</b> Write it down and compare with scenario (c) of the interactive model in section 6.</p>
 </div>
-<h2 id="concept-1"><span class="zh">1. Device 可以請求主機資料</span><span class="en">1. A device can request host data</span></h2>
-<p class="zh">加速器對 host memory 送出 Device-to-Host request。Host 依需求授予讀取、寫入或暫存的適當權限，並安排回應或資料。</p><p class="en">An accelerator sends a device-to-host request to host memory. The host arranges the response and data and grants permissions appropriate to the operation.</p>
-<h2 id="concept-2"><span class="zh">2. Host 可以 Snoop Device</span><span class="en">2. The host can snoop a device</span></h2>
-<p class="zh">Host 偵測到其他代理對該位址的操作時，可透過 Host-to-Device Request 查詢或收回裝置的副本。裝置回覆狀態，必要時也送資料。</p><p class="en">When another agent acts on a cached address, the host can send a request to query or revoke the device&#x27;s copy. The device responds with state and, if required, data.</p>
-<h2 id="concept-3"><span class="zh">3. 請求、回應和資料分開</span><span class="en">3. Requests, responses, and data travel separately</span></h2>
-<p class="zh">讀 trace 時先用方向及訊息類別定位，接著用相關識別值跟上 request、response 和 data。資料到達與權限成立涉及各自的協定條件。</p><p class="en">Start a trace with direction and message class, then use the protocol identifiers to follow requests, responses, and data. Data arrival and permission grant each have protocol conditions.</p>
-<h2 id="concept-4"><span class="zh">4. 把一致性畫成狀態變動</span><span class="en">4. Draw coherence as a sequence of states</span></h2>
-<p class="zh">對照每個代理的 cache 狀態、目前權限和資料來源。如果流程需要失效或回寫，將其與下一個代理取得權限的時間點分開標註。</p><p class="en">Track each agent&#x27;s cache state, current permissions, and data source. Mark required invalidations or writebacks separately from the point when the next agent receives permission.</p>
-<h3><span class="zh">用 MESI 名稱追蹤一條 Cache Line</span><span class="en">Track a cache line using MESI names</span></h3>
-<p class="zh">在教學圖上用 Modified、Exclusive、Shared、Invalid 標出每一端的副本狀態。CPU 準備寫入時，確認舊副本何時失效、資料由哪一端回傳。實際訊息及允許的狀態轉換查 §3.2.4。</p><p class="en">On a teaching diagram, mark each copy as modified, exclusive, shared, or invalid. Before a CPU write, identify when the earlier copy becomes invalid and which agent supplies data. Read §3.2.4 for actual messages and allowed transitions.</p>
-<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
-<div class="widget lesson-trace" data-lesson-trace>
-  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
-  <div class="w-body">
-    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
-    <div class="w-controls">
-      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
-      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
-      <span class="hint" data-trace-progress aria-live="polite"></span>
-    </div>
-    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">Device 可以請求主機資料</span><span class="en">A device can request host data</span></span></h3><p class="zh">加速器對 host memory 送出 Device-to-Host request。Host 依需求授予讀取、寫入或暫存的適當權限，並安排回應或資料。</p><p class="en">An accelerator sends a device-to-host request to host memory. The host arranges the response and data and grants permissions appropriate to the operation.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">Host 可以 Snoop Device</span><span class="en">The host can snoop a device</span></span></h3><p class="zh">Host 偵測到其他代理對該位址的操作時，可透過 Host-to-Device Request 查詢或收回裝置的副本。裝置回覆狀態，必要時也送資料。</p><p class="en">When another agent acts on a cached address, the host can send a request to query or revoke the device&#x27;s copy. The device responds with state and, if required, data.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">請求、回應和資料分開</span><span class="en">Requests, responses, and data travel separately</span></span></h3><p class="zh">讀 trace 時先用方向及訊息類別定位，接著用相關識別值跟上 request、response 和 data。資料到達與權限成立涉及各自的協定條件。</p><p class="en">Start a trace with direction and message class, then use the protocol identifiers to follow requests, responses, and data. Data arrival and permission grant each have protocol conditions.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">把一致性畫成狀態變動</span><span class="en">Draw coherence as a sequence of states</span></span></h3><p class="zh">對照每個代理的 cache 狀態、目前權限和資料來源。如果流程需要失效或回寫，將其與下一個代理取得權限的時間點分開標註。</p><p class="en">Track each agent&#x27;s cache state, current permissions, and data source. Mark required invalidations or writebacks separately from the point when the next agent receives permission.</p></div>
-    <div data-trace-step class="lesson-step" hidden><p class="zh">Host 的一致性邏輯協調該位址的權限及副本，必要時透過 CXL.cache 向裝置發出 Snoop，使裝置回覆、失效或交回資料。</p><p class="en">Host coherence logic coordinates ownership and copies for the address. When needed, it issues a CXL.cache snoop so the device can respond, invalidate, or return data.</p></div>
-  </div>
+
+<h2 id="why"><span class="zh">1. CXL.cache 要做什麼</span><span class="en">1. What CXL.cache is for</span></h2>
+<p class="zh">加速器常常要反覆讀寫主機記憶體裡的資料結構（佇列、描述子、共享的工作集）。用 CXL.io（也就是 PCIe DMA）的話，單次存取在多數平台上會 snoop CPU 快取，但裝置不是一致性協定的參與者；它不能安全地把資料「留在自己身邊」，因為 CPU 可能同時在改它。CXL.cache 讓裝置加入主機的<span class="g">Coherency</span>（快取一致性）網域：裝置可以快取主機記憶體的 64-byte cacheline，硬體保證它和 CPU 的快取看到一致的值。</p>
+<p class="en">Accelerators often read and write data structures in host memory over and over (queues, descriptors, shared working sets). Over CXL.io (PCIe DMA), a single access may well be snooped against CPU caches on the platform, but the device is not a participant in the coherency protocol, so it cannot safely keep data close to itself because a CPU may be changing it at the same time. CXL.cache brings the device into the host's <span class="g">coherency</span> domain: the device may cache 64-byte cachelines of host memory, and hardware keeps its copy consistent with the CPU caches.</p>
+<ul class="zh">
+  <li><b>主機是 Home</b>：每個位址由主機上的 <b>Home Agent</b>（HA）負責解決整個系統的一致性（Table 1-1）。裝置永遠是 Requester，主機決定裝置可以拿到什麼狀態。</li>
+  <li><b>裝置那一端</b>：裝置內負責一致性的邏輯在規格中稱為 DCOH（Device Coherency agent）。</li>
+  <li><b>誰用 CXL.cache</b>：<span class="g">Type 1</span> 與 <span class="g">Type 2</span> 裝置。Type 3 沒有 CXL.cache（Cache_Capable = 0）。</li>
+  <li><b>位址從哪來</b>：裝置要先用 CXL.io 上的 ATS 取得 Host Physical Address；如果 ATS 回應的 CXL.io 位元為 1，該頁就不准走 CXL.cache（§3.2.5.13、§3.1.6，見第 02 章）。</li>
+</ul>
+<ul class="en">
+  <li><b>The host is home</b>: for each address, the <b>home agent</b> (HA) on the host resolves system-wide coherency (Table 1-1). The device is always the requester, and the host decides which state the device gets.</li>
+  <li><b>On the device side</b>: the device's coherency logic is called the DCOH (Device Coherency agent) in the spec.</li>
+  <li><b>Who uses CXL.cache</b>: <span class="g">Type 1</span> and <span class="g">Type 2</span> devices. Type 3 has no CXL.cache (Cache_Capable = 0).</li>
+  <li><b>Where addresses come from</b>: the device first obtains host physical addresses with ATS over CXL.io; if the ATS completion's CXL.io bit is 1, that page must not be accessed over CXL.cache (§3.2.5.13, §3.1.6, see Chapter 02).</li>
+</ul>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 320" role="img" aria-label="CXL.cache device and host with six channels">
+  <rect x="20" y="20" width="230" height="280" rx="12" class="fill-panel stroke-line" stroke-width="1.5"/>
+  <text x="135" y="46" text-anchor="middle" class="txt" font-weight="700" font-size="15">CXL device (Type 1/2)</text>
+  <rect x="45" y="70" width="180" height="60" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/><text x="135" y="105" text-anchor="middle" class="txt" font-size="13">Accelerator logic</text>
+  <rect x="45" y="150" width="180" height="60" rx="8" class="dll" stroke-width="2"/><text x="135" y="176" text-anchor="middle" class="txt" font-size="13" font-weight="700">Device cache</text><text x="135" y="196" text-anchor="middle" class="txt-muted" font-size="11">MESI, 64 B lines</text>
+  <rect x="45" y="225" width="180" height="55" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/><text x="135" y="250" text-anchor="middle" class="txt" font-size="12">DCOH</text><text x="135" y="267" text-anchor="middle" class="txt-muted" font-size="11">tracks CQIDs</text>
+
+  <rect x="530" y="20" width="230" height="280" rx="12" class="acc" stroke-width="1.5"/>
+  <text x="645" y="46" text-anchor="middle" class="txt" font-weight="700" font-size="15">Host</text>
+  <rect x="555" y="70" width="180" height="50" rx="8" class="fill-panel stroke-line" stroke-width="1.5"/><text x="645" y="100" text-anchor="middle" class="txt" font-size="12">CPU cores + caches</text>
+  <rect x="555" y="135" width="180" height="70" rx="8" class="fill-panel stroke-line" stroke-width="2"/><text x="645" y="162" text-anchor="middle" class="txt" font-size="13" font-weight="700">Home Agent</text><text x="645" y="181" text-anchor="middle" class="txt-muted" font-size="11">resolves coherency</text><text x="645" y="196" text-anchor="middle" class="txt-muted" font-size="11">tracks UQIDs</text>
+  <rect x="555" y="220" width="180" height="60" rx="8" class="fill-panel stroke-line" stroke-width="1.5"/><text x="645" y="255" text-anchor="middle" class="txt" font-size="12">Host memory (DRAM)</text>
+
+  <defs>
+    <marker id="c3a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="c-dll"/></marker>
+    <marker id="c3b" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="c-sw"/></marker>
+  </defs>
+  <g stroke-width="3" fill="none">
+    <line x1="255" y1="80" x2="522" y2="80" class="s-dll" marker-end="url(#c3a)"/>
+    <line x1="255" y1="112" x2="522" y2="112" class="s-dll" marker-end="url(#c3a)" stroke-dasharray="7 4"/>
+    <line x1="255" y1="144" x2="522" y2="144" class="s-dll" marker-end="url(#c3a)" stroke-width="5"/>
+    <line x1="525" y1="196" x2="258" y2="196" class="s-sw" marker-end="url(#c3b)"/>
+    <line x1="525" y1="228" x2="258" y2="228" class="s-sw" marker-end="url(#c3b)" stroke-dasharray="7 4"/>
+    <line x1="525" y1="260" x2="258" y2="260" class="s-sw" marker-end="url(#c3b)" stroke-width="5"/>
+  </g>
+  <g font-size="12" text-anchor="middle">
+    <text x="390" y="74" class="txt">D2H Request · RdShared, RdOwn, DirtyEvict…</text>
+    <text x="390" y="106" class="txt">D2H Response · snoop responses (RspIFwdM…)</text>
+    <text x="390" y="138" class="txt">D2H Data · write-backs, snoop data</text>
+    <text x="390" y="190" class="txt">H2D Request · snoops (SnpData/Inv/Cur)</text>
+    <text x="390" y="222" class="txt">H2D Response · GO, WritePull, ExtCmp</text>
+    <text x="390" y="254" class="txt">H2D Data · read data (64 B)</text>
+  </g>
+  <text x="390" y="300" text-anchor="middle" class="txt-muted" font-size="11.5">solid = request · dashed = response · thick = data</text>
+</svg>
 </div>
-<div class="box ok">
-  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
-  <p class="zh">Host 的一致性邏輯協調該位址的權限及副本，必要時透過 CXL.cache 向裝置發出 Snoop，使裝置回覆、失效或交回資料。</p><p class="en">Host coherence logic coordinates ownership and copies for the address. When needed, it issues a CXL.cache snoop so the device can respond, invalidate, or return data.</p>
-</div>
-<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
-<div class="box warn"><p class="zh">Coherence 管的是每個記憶體位址的副本與擁有權。讀寫的跨位址順序還要看各自的 Ordering 規則。</p><p class="en">Coherence governs copies and ownership for a memory address. Ordering across addresses has its own rules.</p></div>
-<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
-<p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
-<div class="table-wrap"><table class="specmap">
-  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
-  <tbody>
-<tr><th scope="row">§3.2</th><td><span class="zh">先讀 Device-to-Host 與 Host-to-Device 的訊息方向。</span><span class="en">Start with device-to-host and host-to-device message directions.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
-<tr><th scope="row">§3.4</th><td><span class="zh">查不同交易組合的排序需求。</span><span class="en">Look up ordering requirements for different transaction pairs.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
-  </tbody>
+<figcaption><span class="zh">圖 3-1　CXL.cache 每個方向三個通道（§3.2.1，Figure 3-10）。裝置的請求由主機的 Home Agent 處理；主機的 Snoop 由裝置的 DCOH 處理。</span><span class="en">Figure 3-1. CXL.cache has three channels per direction (§3.2.1, Figure 3-10). Device requests are handled by the host's home agent; host snoops are handled by the device's DCOH.</span></figcaption>
+</figure>
+
+<h2 id="channels"><span class="zh">2. 六個通道與兩種 Tag</span><span class="en">2. Six channels and two tags</span></h2>
+<p class="zh">§3.2.1 把介面分成每個方向三個獨立通道：Request、Response、Data。獨立的通道讓不同種類的訊息不會互相卡住；事實上 §3.2.2.1 要求它們<b>彼此獨立運作</b>，否則會死結（例如主機要收齊某位址的所有 Snoop 回應才會處理裝置對同一位址的請求）。資料一律以完整 64-byte cacheline 傳送（可以分兩個 32B 訊息）。</p>
+<p class="en">§3.2.1 splits the interface into three independent channels per direction: request, response and data. Independent channels keep different kinds of messages from blocking each other; in fact §3.2.2.1 requires them to <b>work independently</b>, or deadlocks follow (for example, the host holds a device request to address X until it has collected every snoop response for X). Data always moves as a full 64-byte cacheline (possibly as two 32B messages).</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">通道</span><span class="en">Channel</span></th><th><span class="zh">承載</span><span class="en">Carries</span></th><th>Tag</th><th><span class="zh">前進條件（Table 3-12）</span><span class="en">Forward progress (Table 3-12)</span></th></tr>
+<tr><td><span class="lt dll">D2H Req</span></td><td><span class="zh">裝置的新請求（讀、寫、Evict），帶 Address[51:6]</span><span class="en">New device requests (reads, writes, evicts) with Address[51:6]</span></td><td><b>CQID</b> 12b</td><td><span class="zh">向主機要 Credit；可被其他所有訊息類別擋住</span><span class="en">Credited to host; may be blocked by every other message class</span></td></tr>
+<tr><td><span class="lt dll">D2H Rsp</span></td><td><span class="zh">對 Snoop 的回應：線留在什麼狀態、是否附資料</span><span class="en">Snoop responses: the state left behind and whether data follows</span></td><td>UQID 12b</td><td><span class="zh">預先配置；只能被 Link 層暫時背壓</span><span class="en">Pre-allocated; only temporary link-layer back-pressure</span></td></tr>
+<tr><td><span class="lt dll">D2H Data</span></td><td><span class="zh">寫回資料、Snoop 回傳的資料、Byte Enable、Bogus、Poison</span><span class="en">Write-back data, snoop data, byte enables, Bogus, Poison</span></td><td>UQID 12b</td><td><span class="zh">預先配置；必須前進</span><span class="en">Pre-allocated; must make progress</span></td></tr>
+<tr><td><span class="lt sw">H2D Req</span></td><td><span class="zh">Snoop（SnpData／SnpInv／SnpCur），帶 Address[51:6]</span><span class="en">Snoops (SnpData/SnpInv/SnpCur) with Address[51:6]</span></td><td><b>UQID</b> 12b</td><td><span class="zh">向裝置要 Credit；必須前進，不得依賴 D2H Req</span><span class="en">Credited to device; must progress without needing D2H requests</span></td></tr>
+<tr><td><span class="lt sw">H2D Rsp</span></td><td><span class="zh">GO（帶 MESI 狀態）、WritePull（帶主機 UQID）、ExtCmp…</span><span class="en">GO (with MESI state), WritePull (with host UQID), ExtCmp…</span></td><td>CQID 12b</td><td><span class="zh">預先配置；只受 Link 層影響，必須前進</span><span class="en">Pre-allocated; link layer only, must progress</span></td></tr>
+<tr><td><span class="lt sw">H2D Data</span></td><td><span class="zh">裝置讀取請求的資料（64B）、Poison、GO-Err 位元</span><span class="en">Data for device reads (64B), Poison, GO-Err bit</span></td><td>CQID 12b</td><td><span class="zh">預先配置；必須前進</span><span class="en">Pre-allocated; must progress</span></td></tr>
 </table></div>
-<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
-<div class="quiz">
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">1. 誰可以對裝置的 Host memory 快取副本發出 Snoop？</span><span class="en">1. Who can snoop a device&#x27;s cached copy of host memory?</span></div>
-    <label><input type="radio" value="a"><span class="zh">Host 一致性邏輯</span><span class="en">Host coherence logic</span></label>
-    <label><input type="radio" value="b"><span class="zh">負責解碼 host memory 的 MSI-X Table</span><span class="en">The MSI-X table</span></label>
-    <div class="explain"><span class="zh">答案為「Host 一致性邏輯」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Host coherence logic.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">2. 分析跨位址的先後順序應去查哪一節？</span><span class="en">2. What should you consult for ordering across addresses?</span></div>
-    <label><input type="radio" value="a"><span class="zh">裝置的 PCI BAR 大小</span><span class="en">PCI BAR size</span></label>
-    <label><input type="radio" value="b"><span class="zh">Transaction Ordering</span><span class="en">Transaction ordering</span></label>
-    <div class="explain"><span class="zh">答案為「Transaction Ordering」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Transaction ordering.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
-  </div>
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？加速器對 host memory 送出 Device-to-Host request。Host 依需求授予讀取、寫入或暫存的適當權限，並安排回應或資料。</span><span class="en">3. Which concept explains the following? An accelerator sends a device-to-host request to host memory. The host arranges the response and data and grants permissions appropriate to the operation.</span></div>
-    <label><input type="radio" value="a"><span class="zh">Device 可以請求主機資料</span><span class="en">A device can request host data</span></label>
-    <label><input type="radio" value="b"><span class="zh">請求、回應和資料分開</span><span class="en">Requests, responses, and data travel separately</span></label>
-    <div class="explain"><span class="zh">加速器對 host memory 送出 Device-to-Host request。Host 依需求授予讀取、寫入或暫存的適當權限，並安排回應或資料。</span><span class="en">An accelerator sends a device-to-host request to host memory. The host arranges the response and data and grants permissions appropriate to the operation.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？讀 trace 時先用方向及訊息類別定位，接著用相關識別值跟上 request、response 和 data。資料到達與權限成立涉及各自的協定條件。</span><span class="en">4. Which concept explains the following? Start a trace with direction and message class, then use the protocol identifiers to follow requests, responses, and data. Data arrival and permission grant each have protocol conditions.</span></div>
-    <label><input type="radio" value="a"><span class="zh">Host 可以 Snoop Device</span><span class="en">The host can snoop a device</span></label>
-    <label><input type="radio" value="b"><span class="zh">請求、回應和資料分開</span><span class="en">Requests, responses, and data travel separately</span></label>
-    <div class="explain"><span class="zh">讀 trace 時先用方向及訊息類別定位，接著用相關識別值跟上 request、response 和 data。資料到達與權限成立涉及各自的協定條件。</span><span class="en">Start a trace with direction and message class, then use the protocol identifiers to follow requests, responses, and data. Data arrival and permission grant each have protocol conditions.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. CXL 3.2 §3.2 的哪一節專講協定 Channel 的角色？</span><span class="en">5. Which CXL 3.2 §3.2 subsection is dedicated to channel descriptions?</span></div>
-    <label><input type="radio" value="a">§3.2.3</label>
-    <label><input type="radio" value="b">§3.2.2</label>
-    <div class="explain"><span class="zh">答案是 §3.2.2。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §3.2.2. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+<p class="zh"><b>兩種 tag 的記法</b>：誰發起請求，就用誰的追蹤表編號。</p>
+<ul class="zh">
+  <li><b>CQID</b>（Command Queue ID，12 bits）：裝置的追蹤項目編號，放在 D2H Request；主機回 H2D Response 與 H2D Data 時原樣帶回，讓裝置知道是哪個請求的回應。12 bits 可同時追蹤 4096 個未完成請求（§3.2.3.1 的實作註記：足以在 x16、64 GT/s、平均 1 µs 延遲下跑滿頻寬）。</li>
+  <li><b>UQID</b>（Unique Queue ID，12 bits）：主機的追蹤項目編號，放在 H2D Request（Snoop）以及 WritePull 類回應的 RspData 欄位；裝置回 D2H Response 與 D2H Data 時帶回。</li>
+  <li><b>CacheID</b>（256B Flit 時 4 bits）：CXL 3.0 起用來區分同一個 VCS／Root Port 下的多個 CXL.cache 裝置（第 7 節）。68B Flit 沒有這個欄位。</li>
+</ul>
+<p class="en"><b>How to remember the tags</b>: whoever starts the transaction supplies its tracker number.</p>
+<ul class="en">
+  <li><b>CQID</b> (Command Queue ID, 12 bits): the device's tracker entry, sent in a D2H request and reflected back in the H2D response and H2D data so the device knows which request they answer. 12 bits allow 4096 outstanding requests (the implementation note in §3.2.3.1: enough to saturate x16 at 64 GT/s with 1 µs average latency).</li>
+  <li><b>UQID</b> (Unique Queue ID, 12 bits): the host's tracker entry, sent in an H2D request (snoop) and in the RspData field of WritePull-type responses; reflected back in D2H responses and D2H data.</li>
+  <li><b>CacheID</b> (4 bits in 256B flits): from CXL 3.0, distinguishes multiple CXL.cache devices below one VCS/root port (section 7). 68B flits have no such field.</li>
+</ul>
+
+<h2 id="go"><span class="zh">3. MESI 與 GO：主機如何把狀態交給裝置</span><span class="en">3. MESI and GO: how the host hands a state to the device</span></h2>
+<p class="zh">裝置快取裡的每條線處於 <span class="g">MESI</span> 四種狀態之一：<b>M</b>odified（唯一副本且已改過，必須寫回）、<b>E</b>xclusive（唯一副本、乾淨，可以直接寫）、<b>S</b>hared（可能有別人也有，只能讀）、<b>I</b>nvalid（沒有）。在 CXL.cache 中，裝置拿到什麼狀態由主機的 <b>GO</b> 訊息決定。</p>
+<p class="en">Every line in the device cache is in one of the four <span class="g">MESI</span> states: <b>M</b>odified (sole copy, changed, must be written back), <b>E</b>xclusive (sole clean copy, may be written), <b>S</b>hared (others may also have it, read only) and <b>I</b>nvalid (not present). In CXL.cache the state the device gets is decided by the host's <b>GO</b> message.</p>
+<ul class="zh">
+  <li><b>GO = Global Observation</b>：表示讀取已經一致、寫入已經一致且被系統觀察到（§3.2.4.5.2）。GO 的 RspData 低 4 位元帶 MESI 狀態（Table 3-20）：I = 0011b、S = 0001b、E = 0010b、M = 0110b、Err = 0100b。</li>
+  <li><b>資料與 GO 可以任意先後到達</b>（Figure 3-11）。資料先到時，裝置可以先使用一次，但要等 GO 到了才知道能不能快取、用什麼狀態快取（§3.2.5.2）。</li>
+  <li><b>所有權隨 GO 移轉</b>：主機一送出 GO，即使資料還沒到，裝置就必須回應對這條線的 Snoop（§3.2.5.14）。</li>
+  <li><b>GO-M</b>：裝置拿到唯一一份已修改的資料，必須快取並在之後寫回（§3.2.5.1）；主機不得對沒被修改過的資料回 GO-M。<b>GO-I／GO-Err</b>：資料最多只能用一次、不能快取。</li>
+</ul>
+<ul class="en">
+  <li><b>GO = Global Observation</b>: read requests are coherent, and write requests are coherent and consistent, i.e. observed by the system (§3.2.4.5.2). The low 4 bits of GO's RspData carry the MESI state (Table 3-20): I = 0011b, S = 0001b, E = 0010b, M = 0110b, Err = 0100b.</li>
+  <li><b>Data and GO may arrive in either order</b> (Figure 3-11). If data comes first the device may use it once, but only the GO says whether and in which state it may cache the line (§3.2.5.2).</li>
+  <li><b>Ownership moves with GO</b>: once the host sends GO, the device must answer snoops to that line even if the data has not arrived (§3.2.5.14).</li>
+  <li><b>GO-M</b>: the device receives the sole modified copy and must cache it and write it back later (§3.2.5.1); the host must not return GO-M for unmodified data. <b>GO-I / GO-Err</b>: use the data at most once and do not cache it.</li>
+</ul>
+<div class="box note">
+  <div class="box-title">📌 <span class="zh">FastGO 不是 GO</span><span class="en">FastGO is not GO</span></div>
+  <p class="zh">弱排序寫入（WOWrInv/WOWrInvF）可能收到 <i>Fast_GO_WritePull</i>：它只代表在某個實作定義的子網域（例如同一個 CPU socket 的 LLC）內被觀察到，<b>不提供全域觀察</b>；之後還會有一個 <i>ExtCmp</i> 表示已在整個系統可見（§3.2.4.5.4、§3.2.4.5.6、§3.2.5.11）。</p>
+  <p class="en">Weakly ordered writes (WOWrInv/WOWrInvF) may receive <i>Fast_GO_WritePull</i>: it means the write is observed only within an implementation-defined sub-domain (e.g. one socket's LLC) and <b>does not provide global observation</b>; a later <i>ExtCmp</i> says it is visible throughout the system (§3.2.4.5.4, §3.2.4.5.6, §3.2.5.11).</p>
+</div>
+
+<h2 id="d2h"><span class="zh">4. 裝置的請求（D2H Request）</span><span class="en">4. Device requests (D2H Request)</span></h2>
+<p class="zh">§3.2.4.2 把所有 D2H 請求分成四種語意：</p>
+<p class="en">§3.2.4.2 groups all D2H requests into four semantics:</p>
+<ul class="zh">
+  <li><b>Read</b>：收到 0 或 1 個 GO，加上合計 64 bytes 的資料。</li>
+  <li><b>Read0</b>：只收到一個回應（GO），<b>沒有資料</b>。</li>
+  <li><b>Write</b>：主機要回一個 GO 和一個 WritePull（可合併成 GO_WritePull）；WritePull 觸發裝置送出剛好 64 bytes 資料（Byte Enable 可部分為 0）。GO 絕不可早於 WritePull 到達。</li>
+  <li><b>Read0-Write</b>：主機回一個合併的 GO-I/WritePull，裝置再送資料。</li>
+</ul>
+<ul class="en">
+  <li><b>Read</b>: zero or one GO plus data totalling 64 bytes.</li>
+  <li><b>Read0</b>: one response (GO) and <b>no data</b>.</li>
+  <li><b>Write</b>: the host must send a GO and a WritePull (possibly combined as GO_WritePull); the WritePull triggers exactly 64 bytes of data from the device (byte enables may be partial). The GO must never arrive before the WritePull.</li>
+  <li><b>Read0-Write</b>: the host sends one merged GO-I/WritePull, then the device sends the data.</li>
+</ul>
+<div class="table-wrap"><table>
+<tr><th>Opcode</th><th><span class="zh">編碼</span><span class="en">Enc.</span></th><th><span class="zh">語意</span><span class="en">Semantic</span></th><th><span class="zh">用途</span><span class="en">Use</span></th><th><span class="zh">典型回應（Table 3-23）</span><span class="en">Typical responses (Table 3-23)</span></th><th><span class="zh">允許的現有狀態（Table 3-28）</span><span class="en">Allowed from (Table 3-28)</span></th></tr>
+<tr><td>RdCurr</td><td><code>0 0001b</code></td><td>Read</td><td><span class="zh">讀最新資料，不改變任何快取狀態；只用一次</span><span class="en">Read current data, change no cache state; one use</span></td><td><span class="zh">只有資料，沒有 GO</span><span class="en">Data only, no GO</span></td><td>I</td></tr>
+<tr><td>RdOwn</td><td><code>0 0010b</code></td><td>Read</td><td><span class="zh">要可寫入的狀態</span><span class="en">Get a writeable state</span></td><td>GO-E / GO-M <span class="zh">（錯誤時 GO-I／GO-Err）</span><span class="en">(GO-I/GO-Err on error)</span></td><td>I</td></tr>
+<tr><td>RdShared</td><td><code>0 0011b</code></td><td>Read</td><td><span class="zh">要 Shared 副本</span><span class="en">Get a shared copy</span></td><td>GO-S <span class="zh">（錯誤時 GO-I／GO-Err）</span><span class="en">(GO-I/GO-Err on error)</span></td><td>I</td></tr>
+<tr><td>RdAny</td><td><code>0 0100b</code></td><td>Read</td><td><span class="zh">任何狀態都可以</span><span class="en">Any state is fine</span></td><td>GO-S / GO-E / GO-M</td><td>I</td></tr>
+<tr><td>RdOwnNoData</td><td><code>0 0101b</code></td><td>Read0</td><td><span class="zh">只要所有權不要資料（例如從 S 升級）</span><span class="en">Ownership without data (e.g. upgrade from S)</span></td><td>GO-E</td><td>S, I</td></tr>
+<tr><td>ItoMWr</td><td><code>0 0110b</code></td><td>Read0-Write</td><td><span class="zh">整條寫回主機（可進主機快取），裝置不留副本</span><span class="en">Write a full line to the host (may land in host cache); device keeps no copy</span></td><td>GO_WritePull</td><td>I</td></tr>
+<tr><td>WrCur</td><td><code>0 0111b</code></td><td>Read0-Write</td><td><span class="zh">同 ItoMWr，但快取未命中時直接寫記憶體（CXL 2.0 以前叫 MemWr）</span><span class="en">Like ItoMWr, but on a miss writes straight to memory (called MemWr before CXL 3.0)</span></td><td>GO_WritePull</td><td>I</td></tr>
+<tr><td>CLFlush</td><td><code>0 1000b</code></td><td>Read0</td><td><span class="zh">要求主機讓這條線失效</span><span class="en">Ask the host to invalidate the line</span></td><td>GO-I</td><td>I</td></tr>
+<tr><td>CleanEvict</td><td><code>0 1001b</code></td><td>Write</td><td><span class="zh">逐出一條 E 狀態的線</span><span class="en">Evict an Exclusive line</span></td><td>GO_WritePull / GO_WritePull_Drop</td><td>E</td></tr>
+<tr><td>DirtyEvict</td><td><code>0 1010b</code></td><td>Write</td><td><span class="zh">逐出一條 M 狀態的線（寫回）</span><span class="en">Evict a Modified line (write-back)</span></td><td>GO_WritePull</td><td>M</td></tr>
+<tr><td>CleanEvictNoData</td><td><code>0 1011b</code></td><td>Write</td><td><span class="zh">告知主機丟了一條乾淨的線（更新 Snoop Filter），不傳資料</span><span class="en">Tell the host a clean line was dropped (updates snoop filters), no data</span></td><td>GO-I</td><td>E, S</td></tr>
+<tr><td>WOWrInv</td><td><code>0 1100b</code></td><td>Write</td><td><span class="zh">弱排序部分寫入（0–63 bytes，write-combining）</span><span class="en">Weakly ordered partial write (0–63 bytes, write combining)</span></td><td>Fast_GO_WritePull + ExtCmp</td><td>I</td></tr>
+<tr><td>WOWrInvF</td><td><code>0 1101b</code></td><td>Write</td><td><span class="zh">同上，但寫滿 64 bytes</span><span class="en">Same, full 64 bytes</span></td><td>Fast_GO_WritePull + ExtCmp</td><td>I</td></tr>
+<tr><td>WrInv</td><td><code>0 1110b</code></td><td>Write</td><td><span class="zh">強排序寫入（0–64 bytes）</span><span class="en">Strongly ordered write (0–64 bytes)</span></td><td><span class="zh">先 WritePull，寫完後 GO-I</span><span class="en">WritePull, then GO-I when done</span></td><td>I</td></tr>
+<tr><td>CacheFlushed</td><td><code>1 0000b</code></td><td>Read0</td><td><span class="zh">裝置宣告快取已全部清空（沒有 S/E/M 的線）</span><span class="en">Device announces its caches hold no S/E/M lines</span></td><td>GO-I</td><td>I <span class="zh">（全部）</span><span class="en">(all lines)</span></td></tr>
+</table></div>
+<p class="zh">幾個容易忽略的細節：</p>
+<ul class="zh">
+  <li>表中「允許的現有狀態」來自 §3.2.5.15 的 <b>Buried Cache State</b> 規則：例如線已在 M/E/S 時不可再發 Read；只有 M 狀態才可發 DirtyEvict。規格也建議裝置不要默默丟掉 E 或 S 的線，而是用 CleanEvict* 告訴主機（為了效能）。</li>
+  <li>CleanEvict 與 DirtyEvict 送出後、處理 WritePull 前，如果 Snoop 命中這筆寫回<b>而且改變了快取狀態</b>（SnpCur 回 RspVFwdV 的情況除外），裝置之後送的資料要標 <b>Bogus</b>，告訴主機「這份資料已經過時」（§3.2.4.2.14–15、§3.2.5.4）。</li>
+  <li>同一條線不可同時有兩個 Evict；同一條線的多個 RdCurr／CLFlush／WrInv／WOWrInv／ItoMWr／WrCur 可以並行，其他讀取必須一次一個（§3.2.5.6–3.2.5.9）。</li>
+  <li>以上回應是針對<b>主機記憶體</b>。Type 2 裝置對自己的裝置記憶體（HDM-D／HDM-DB）有另一套規則（Table 3-24），會在第 04 章搭配 CXL.mem 說明。</li>
+</ul>
+<p class="en">Some easily missed details:</p>
+<ul class="en">
+  <li>"Allowed from" comes from the <b>buried cache state</b> rules of §3.2.5.15: e.g. no Read may be issued while the line is already M/E/S, and DirtyEvict only from M. The spec also recommends, for performance, not silently dropping E or S lines but reporting them with CleanEvict*.</li>
+  <li>If, after a CleanEvict or DirtyEvict is sent but before its WritePull is processed, a snoop hits the write-back <b>and changes the cache state</b> (SnpCur answered with RspVFwdV is excluded), the device must set <b>Bogus</b> on the data it later sends, telling the host the data is stale (§3.2.4.2.14–15, §3.2.5.4).</li>
+  <li>Never two evicts to the same line at once; multiple RdCurr/CLFlush/WrInv/WOWrInv/ItoMWr/WrCur to one line may run in parallel, while other reads must be serialized (§3.2.5.6–3.2.5.9).</li>
+  <li>These responses are for <b>host memory</b>. A Type 2 device has separate rules for its own device memory (HDM-D/HDM-DB, Table 3-24), covered with CXL.mem in Chapter 04.</li>
+</ul>
+
+<h2 id="snoop"><span class="zh">5. 主機的 Snoop 與兩種回應</span><span class="en">5. Host snoops and the two response channels</span></h2>
+<p class="zh">當主機上的其他代理人（CPU 核心、其他裝置）需要一條裝置可能持有的線，Home Agent 就在 H2D Request 送出 Snoop。裝置<b>一定</b>會在 D2H Response 回應；若回應是 <code>Rsp*Fwd*</code> 形式，還要在 D2H Data 把 64 bytes 送到 Snoop 指定的 UQID（§3.2.4.4）。</p>
+<p class="en">When another agent on the host (a CPU core or another device) needs a line the device may hold, the home agent sends a snoop on H2D Request. The device <b>always</b> answers on D2H Response; if the response has the form <code>Rsp*Fwd*</code>, it also sends 64 bytes on D2H Data to the snoop's UQID (§3.2.4.4).</p>
+<div class="cols-2" style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+<div class="table-wrap"><table>
+<tr><th>Snoop</th><th><span class="zh">編碼</span><span class="en">Enc.</span></th><th><span class="zh">意圖</span><span class="en">Intent</span></th></tr>
+<tr><td>SnpData</td><td><code>001b</code></td><td><span class="zh">請求者要 S 或 E；裝置須失效或降為 S，髒資料要交回</span><span class="en">Requester wants S or E; device invalidates or downgrades to S and returns dirty data</span></td></tr>
+<tr><td>SnpInv</td><td><code>010b</code></td><td><span class="zh">請求者要所有權（通常因寫入）；裝置須失效，髒資料要交回</span><span class="en">Requester wants ownership (usually a write); device invalidates and returns dirty data</span></td></tr>
+<tr><td>SnpCur</td><td><code>011b</code></td><td><span class="zh">只為 RdCurr 取得最新值；M 資料要交回，建議不改狀態</span><span class="en">Only for RdCurr: get current data; return M data, recommended to keep state</span></td></tr>
+</table></div>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">D2H 回應</span><span class="en">D2H response</span></th><th><span class="zh">編碼</span><span class="en">Enc.</span></th><th><span class="zh">意義</span><span class="en">Meaning</span></th></tr>
+<tr><td>RspIHitI</td><td><code>0 0100b</code></td><td><span class="zh">沒找到這條線</span><span class="en">Line not found</span></td></tr>
+<tr><td>RspVHitV</td><td><code>0 0110b</code></td><td><span class="zh">命中，狀態不變</span><span class="en">Hit, no state change</span></td></tr>
+<tr><td>RspIHitSE</td><td><code>0 0101b</code></td><td><span class="zh">命中乾淨狀態，現在 I</span><span class="en">Hit clean, now I</span></td></tr>
+<tr><td>RspSHitSE</td><td><code>0 0001b</code></td><td><span class="zh">命中乾淨狀態，現在 S</span><span class="en">Hit clean, now S</span></td></tr>
+<tr><td>RspSFwdM</td><td><code>0 0111b</code></td><td><span class="zh">原為 M，現在 S，附資料</span><span class="en">Was M, now S, data follows</span></td></tr>
+<tr><td>RspIFwdM</td><td><code>0 1111b</code></td><td><span class="zh">原為 M，現在 I，附資料</span><span class="en">Was M, now I, data follows</span></td></tr>
+<tr><td>RspVFwdV</td><td><code>1 0110b</code></td><td><span class="zh">E 或 M，回傳目前資料，狀態不變</span><span class="en">E or M, returns current data, state unchanged</span></td></tr>
+</table></div>
+</div>
+<p class="zh">Table 3-26 規定每種 Snoop 可以用哪些回應：<b>SnpData</b> → RspIHitI、RspSHitSE、RspSFwdM、RspIFwdM；<b>SnpInv</b> → RspIHitI、RspIHitSE、RspIFwdM；<b>SnpCur</b> → RspIHitI、RspVHitV、RspSHitSE、RspSFwdM、RspIFwdM、RspVFwdV。H2D Response 的編碼則在 Table 3-27：WritePull <code>0001b</code>、GO <code>0100b</code>、GO_WritePull <code>0101b</code>、ExtCmp <code>0110b</code>、GO_WritePull_Drop <code>1000b</code>、Fast_GO_WritePull <code>1101b</code>、GO_ERR_WritePull <code>1111b</code>。</p>
+<p class="en">Table 3-26 lists which responses each snoop allows: <b>SnpData</b> → RspIHitI, RspSHitSE, RspSFwdM, RspIFwdM; <b>SnpInv</b> → RspIHitI, RspIHitSE, RspIFwdM; <b>SnpCur</b> → RspIHitI, RspVHitV, RspSHitSE, RspSFwdM, RspIFwdM, RspVFwdV. H2D response encodings are in Table 3-27: WritePull <code>0001b</code>, GO <code>0100b</code>, GO_WritePull <code>0101b</code>, ExtCmp <code>0110b</code>, GO_WritePull_Drop <code>1000b</code>, Fast_GO_WritePull <code>1101b</code>, GO_ERR_WritePull <code>1111b</code>.</p>
+<p class="zh">回應名稱的讀法：<code>Rsp</code> + <b>裝置之後的狀態</b>（I／S／V = 不變）+ <code>Hit</code> 或 <code>Fwd</code>（Fwd = 有資料轉送）+ <b>原本的狀態</b>（I、SE = S 或 E、M、V）。例如 RspSFwdM 讀作「現在 S、轉送資料、原本 M」。</p>
+<p class="en">How to read a response name: <code>Rsp</code> + <b>the device's state afterwards</b> (I/S/V = unchanged) + <code>Hit</code> or <code>Fwd</code> (Fwd = data forwarded) + <b>the state it was in</b> (I, SE = S or E, M, V). So RspSFwdM reads "now S, forwarding data, was M".</p>
+
+<h2 id="flows"><span class="zh">6. 互動：一致性交易時序</span><span class="en">6. Interactive: coherence transaction timelines</span></h2>
+<p class="zh">選一個情境，按下一步之前先<b>預測裝置快取在這一步之後的狀態</b>（點 M／E／S／I），再看實際的訊息。左邊是裝置，右邊是主機；綠色實線是 Request，紫色虛線是 Response，粗線是 Data。圓形徽章是裝置快取在該步之後的狀態。</p>
+<p class="en">Pick a scenario. Before each step, <b>predict the device cache state after that step</b> (click M/E/S/I), then see the actual messages. Device on the left, host on the right; solid green = request, dashed purple = response, thick = data. The round badge is the device's cache state after that step.</p>
+
+<div class="widget" id="sq">
+  <div class="w-head">⏱ <span class="zh">CXL.cache 時序動畫</span><span class="en">CXL.cache sequence animator</span><span class="hint" id="sq-hint"></span></div>
+  <div class="w-body">
+    <div class="w-controls" id="sq-scen"></div>
+    <div class="w-controls">
+      <span id="sq-ask" style="font-weight:600"></span>
+      <span id="sq-pred"></span>
+      <button class="btn" id="sq-skip"></button>
+      <button class="btn" id="sq-reset">↺</button>
+      <span style="margin-left:auto;font-size:.85rem;color:var(--muted)" id="sq-score"></span>
+    </div>
+    <svg viewBox="0 0 760 380" id="sq-svg" role="img" aria-label="CXL.cache message timeline"></svg>
+    <div class="w-log" id="sq-text" style="max-height:none;min-height:80px;white-space:normal;font-family:var(--font)"></div>
   </div>
 </div>
-<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+
+<div class="box ok">
+  <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
+  <p class="zh">主機想寫入 → Home Agent 送 <b>SnpInv</b>（帶主機的 UQID）。裝置持有 M，所以回 <b>RspIFwdM</b>，並在 D2H Data 送出 64 bytes 的髒資料（implicit write-back，同樣帶 UQID）。裝置的線變成 <b>I</b>。主機收齊回應與資料後，才把所有權交給 CPU 核心。若主機只是要讀（SnpData），裝置則可以回 RspSFwdM 留下 S 副本。</p>
+  <p class="en">The host wants to write → the home agent sends <b>SnpInv</b> (with the host's UQID). The device holds M, so it replies <b>RspIFwdM</b> and sends the 64 bytes of dirty data on D2H Data (an implicit write-back, also tagged with the UQID). The device's line becomes <b>I</b>. Only after collecting the response and the data does the host give ownership to the CPU core. Had the host only wanted to read (SnpData), the device could reply RspSFwdM and keep an S copy.</p>
+</div>
+
+<h3 id="mesi"><span class="zh">MESI 狀態探索器</span><span class="en">MESI state explorer</span></h3>
+<p class="zh">選裝置快取目前的狀態與一個事件，先猜下一個狀態，再看會送出／收到哪些訊息（線位於主機記憶體）。</p>
+<p class="en">Choose the device cache's current state and an event, guess the next state, then see which messages are sent and received (the line is in host memory).</p>
+<div class="widget" id="mx">
+  <div class="w-head">🧩 <span class="zh">MESI 狀態探索器</span><span class="en">MESI state explorer</span><span class="hint" id="mx-hint"></span></div>
+  <div class="w-body">
+    <div class="w-controls"><span style="font-weight:600"><span class="zh">目前狀態</span><span class="en">Current state</span></span><div class="seg" id="mx-st"></div></div>
+    <div class="w-controls" id="mx-ev"></div>
+    <div class="w-controls"><span style="font-weight:600" id="mx-ask"></span><span id="mx-pred"></span><button class="btn" id="mx-show"></button></div>
+    <div id="mx-out"></div>
+  </div>
+</div>
+
+<h2 id="rules"><span class="zh">7. 讓一切保持正確的規則：排序與 Cache ID</span><span class="en">7. The rules that keep it correct: ordering and Cache ID</span></h2>
+<p class="zh">通道彼此獨立，所以 CXL 需要少數幾條明確的規則來避免「同一條線的訊息順序搞混」。初學者先抓這幾條（§3.2.2.1、§3.2.5、§3.4）：</p>
+<p class="en">Because the channels are independent, CXL needs a few explicit rules so messages about the same line are never misinterpreted. Start with these (§3.2.2.1, §3.2.5, §3.4):</p>
+<ol class="zh">
+  <li><b>Snoop 不可超越 GO</b>：主機要等先前送出的 GO 被裝置看到，才能對同一位址送新的 Snoop；Table 3-58 的規則 I11a 寫成「Snoop 不得超越先前對同一 cacheline 的 GO*」（GO 不帶位址，若無法從 UQID 推得位址就要全面套用）。原因：GO 決定了裝置的狀態，Snoop 必須看到那個狀態（§3.2.5.2 的例子：GO-E 後緊接的 Snoop 應該得到 RspIFwdM，因為裝置可能已把線寫成 M）。</li>
+  <li><b>資料已送、GO 未送時不可 Snoop</b>：否則裝置不知道該用哪個狀態回應（§3.2.5.2）。</li>
+  <li><b>一次一個 Snoop</b>：每個裝置每條 cacheline 同時只能有一個 Snoop；要等回應與所有 implicit write-back 資料都收到才能送下一個（§3.2.5.5）。</li>
+  <li><b>Snoop 與 WritePull 互斥</b>：同一個 64B 位址不可同時有 WritePull 與 Snoop 進行中，否則 Bogus 位元不可靠（§3.2.5.3）。</li>
+  <li><b>主機不保留請求順序</b>：主機可以任意重排裝置的 CXL.cache 請求；裝置若需要順序（例如資料寫入要先於 CXL.io 上的 MSI），必須自己等前一個請求依其 Opcode 定義的完成條件（例如 GO；FastGO 之後要等 ExtCmp 才是全域可見；RdCurr 沒有 GO，以資料為準）再發下一個（§3.2.5.11、§3.2.5.14）。</li>
+  <li><b>避免死結的通道關係</b>（§3.4）：D2H Response/Data 必須能超越被擋住的 D2H Request；H2D Response/Data 必須能在不依賴其他交易的情況下流完；CXL.io 與 CXL.cachemem 在 ARB/MUX 彼此獨立。</li>
+</ol>
+<ol class="en">
+  <li><b>Snoops must not pass GO</b>: the host waits until earlier GO messages are observed by the device before snooping the same address; rule I11a of Table 3-58 says "snoops must not pass prior GO* messages to the same cacheline address" (GO carries no address, so if it cannot be inferred from the UQID the rule applies across all messages). Why: the GO sets the device's state, and the snoop must see that state (the §3.2.5.2 example: a snoop right after GO-E should get RspIFwdM, since the device may already have written the line to M).</li>
+  <li><b>No snoop between data and GO</b>: otherwise the device cannot know which state to answer from (§3.2.5.2).</li>
+  <li><b>One snoop at a time</b>: per device and cacheline only one snoop may be pending; the host waits for the response and all implicit write-back data before the next one (§3.2.5.5).</li>
+  <li><b>Snoop and WritePull are exclusive</b>: a 64B address may not have both a WritePull and a snoop active, or the Bogus bit becomes unreliable (§3.2.5.3).</li>
+  <li><b>The host does not keep request order</b>: the host may reorder the device's CXL.cache requests freely; if the device needs ordering (e.g. data writes before an MSI on CXL.io), it must itself wait for the completion condition the earlier opcode defines (normally GO; after FastGO, ExtCmp for global visibility; RdCurr has no GO, only data) (§3.2.5.11, §3.2.5.14).</li>
+  <li><b>Deadlock-avoidance relationships</b> (§3.4): D2H response/data must be able to pass blocked D2H requests; H2D response/data must drain without depending on any other transaction; CXL.io and CXL.cachemem are independent at the ARB/MUX.</li>
+</ol>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 200" role="img" aria-label="Snoop must not pass GO">
+  <text x="200" y="24" text-anchor="middle" class="txt" font-weight="700" font-size="14">✓ allowed order</text>
+  <text x="590" y="24" text-anchor="middle" class="txt" font-weight="700" font-size="14">✗ forbidden (I11a)</text>
+  <g font-size="12">
+    <line x1="60" y1="40" x2="60" y2="185" class="s-muted" stroke-width="2"/><line x1="340" y1="40" x2="340" y2="185" class="s-muted" stroke-width="2"/>
+    <text x="60" y="195" text-anchor="middle" class="txt-muted">Device</text><text x="340" y="195" text-anchor="middle" class="txt-muted">Host</text>
+    <line x1="340" y1="60" x2="64" y2="95" class="s-sw" stroke-width="2.5" stroke-dasharray="6 4"/><text x="210" y="68" class="txt">H2D Rsp GO-E (CQID 9)</text>
+    <line x1="340" y1="115" x2="64" y2="150" class="s-sw" stroke-width="2.5"/><text x="210" y="122" class="txt">H2D Req SnpInv</text>
+    <text x="70" y="172" class="txt-muted">E→(M) then RspIFwdM ✓</text>
+
+    <line x1="450" y1="40" x2="450" y2="185" class="s-muted" stroke-width="2"/><line x1="730" y1="40" x2="730" y2="185" class="s-muted" stroke-width="2"/>
+    <text x="450" y="195" text-anchor="middle" class="txt-muted">Device</text><text x="730" y="195" text-anchor="middle" class="txt-muted">Host</text>
+    <line x1="730" y1="60" x2="454" y2="150" class="s-sw" stroke-width="2.5" stroke-dasharray="6 4"/>
+    <line x1="730" y1="80" x2="454" y2="110" class="s-sw" stroke-width="2.5"/>
+    <text x="600" y="58" class="txt">GO-E sent first</text><text x="560" y="128" class="txt">SnpInv arrives first</text>
+    <text x="460" y="172" class="txt-muted">device answers from the wrong state ✗</text>
+  </g>
+</svg>
+</div>
+<figcaption><span class="zh">圖 3-2　Snoop 不可超越先前對同一條線的 GO。否則裝置會在「還沒拿到所有權」的狀態下回應 Snoop，主機與裝置對這條線的看法就不一致。</span><span class="en">Figure 3-2. A snoop must not overtake an earlier GO for the same line. Otherwise the device answers from its pre-GO state and the host and device disagree about the line.</span></figcaption>
+</figure>
+
+<h3><span class="zh">Cache ID：一個 Root Port 下多個快取裝置（CXL 3.0）</span><span class="en">Cache ID: several caching devices below one root port (CXL 3.0)</span></h3>
+<p class="zh">CXL 2.0 時，每個 VCS（也就是每個 Root Port 之下）只能有一個啟用中的 CXL.cache 裝置，因為訊息裡沒有欄位分辨「是哪個裝置的快取」。CXL 3.0 加入 <b>CacheID</b>：在 256B Flit 模式，CXL.cache 訊息帶 4 bits 的 CacheID（D2H 是來源、H2D 是目的地）。Downstream Port 透過 <i>CXL Cache ID Decoder Capability</i> 替裝置指派 CacheID 並解碼；Host Bridge 透過 <i>Cache ID Route Table</i> 回報它能追蹤幾個 CacheID。軟體在啟用多個 CXL.cache 裝置前，要確認主機與路徑上的 Switch 都支援，而且最下層 Switch 到主機的 Link 都跑 256B Flit（§9.15）。裝置本身不需要知道自己的 CacheID：H2D 方向的 CacheID 由 Switch 邊緣 Port 指派、裝置看不到（Table 3-17）。</p>
+<p class="en">In CXL 2.0 only one active CXL.cache device was possible per VCS (i.e. below one root port), because messages had no field saying whose cache they concerned. CXL 3.0 adds <b>CacheID</b>: in 256B flit mode, CXL.cache messages carry a 4-bit CacheID (source for D2H, destination for H2D). Downstream ports assign and decode CacheIDs through the <i>CXL Cache ID Decoder Capability</i>; the host bridge reports how many CacheIDs it can track through the <i>Cache ID Route Table</i>. Before enabling more than one CXL.cache device, software must check that the host and every switch on the path support it and that all links from the lowest switch to the host run 256B flits (§9.15). The device itself need not know its CacheID: in the H2D direction it is assigned by switch edge ports and not observed by the device (Table 3-17).</p>
+
+<h2 id="pitfalls"><span class="zh">8. 常見誤解</span><span class="en">8. Common misconceptions</span></h2>
+<div class="box warn">
+<ul class="zh">
+  <li><b>「收到 H2D Data 就代表可以快取這條線」</b>：狀態由 GO 決定；資料先到時只能先用，GO-I／GO-Err 時不可快取。</li>
+  <li><b>「Snoop 回應一定附資料」</b>：只有 <code>Rsp*Fwd*</code> 會在 D2H Data 送 64 bytes；RspIHitI、RspSHitSE 等沒有資料。</li>
+  <li><b>「CQID 和 UQID 是同一個 tag」</b>：CQID 是裝置的追蹤編號（裝置發起的交易），UQID 是主機的追蹤編號（Snoop 與 WritePull）。</li>
+  <li><b>「E → M 需要通知主機」</b>：不需要，E 已是唯一副本，寫入是本地的；之後 Snoop 時再用 Rsp*FwdM 交回。</li>
+  <li><b>「Fast_GO 就是 GO」</b>：FastGO 只保證局部觀察，要等 ExtCmp 才全域可見。</li>
+  <li><b>「CXL.cache 的請求會依序被處理」</b>：主機可以重排；需要順序的話，裝置要自己等前一個請求完成（通常是 GO，FastGO 後是 ExtCmp）。</li>
+</ul>
+<ul class="en">
+  <li><b>"H2D Data means the device may cache the line."</b> The state comes from GO; data arriving first may be used once, and GO-I/GO-Err forbid caching.</li>
+  <li><b>"Snoop responses always carry data."</b> Only <code>Rsp*Fwd*</code> sends 64 bytes on D2H Data; RspIHitI, RspSHitSE and others carry none.</li>
+  <li><b>"CQID and UQID are the same tag."</b> CQID is the device's tracker (device-initiated transactions); UQID is the host's tracker (snoops and WritePulls).</li>
+  <li><b>"E → M must be reported to the host."</b> No: E is already the sole copy, so the write is local; the data goes back later with Rsp*FwdM on a snoop.</li>
+  <li><b>"Fast_GO is GO."</b> FastGO guarantees only local observation; global visibility comes with ExtCmp.</li>
+  <li><b>"CXL.cache requests are processed in order."</b> The host may reorder them; a device that needs order waits for the earlier request to complete (normally GO; ExtCmp after FastGO).</li>
+</ul>
+</div>
+
+<h2 id="spec"><span class="zh">9. 規格導讀</span><span class="en">9. Reading the spec</span></h2>
+<p class="zh">對應 <i>Compute Express Link Specification Rev 3.2</i>。<span class="read-1">必讀</span>＝第一次就讀；<span class="read-2">查閱</span>＝需要時查表；<span class="read-3">先跳過</span>＝之後再看。</p>
+<p class="en">Refers to <i>Compute Express Link Specification Rev 3.2</i>. <span class="read-1">Read</span> = first pass; <span class="read-2">Look up</span> = consult tables as needed; <span class="read-3">Skip</span> = later.</p>
+<div class="table-wrap"><table class="specmap">
+<tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr>
+<tr><td>§3.2.1–3.2.2</td><td><span class="zh">六個通道、通道排序與 Credit（Table 3-12）。</span><span class="en">The six channels, channel ordering and crediting (Table 3-12).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§3.2.3</td><td><span class="zh">各通道欄位寬度（68B／256B／PBR Flit）、Table 3-20 狀態編碼。</span><span class="en">Field widths per channel (68B/256B/PBR flits), Table 3-20 state encodings.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§3.2.4.2</td><td><span class="zh">四種請求語意、每個 D2H Opcode、Table 3-22/3-23。</span><span class="en">The four request semantics, each D2H opcode, Tables 3-22/3-23.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§3.2.4.1, Table 3-24</td><td><span class="zh">Type 2 裝置記憶體（HDM-D/DB）的 CXL.cache 流程。</span><span class="en">CXL.cache flows for Type 2 device memory (HDM-D/DB).</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+<tr><td>§3.2.4.3–3.2.4.5</td><td><span class="zh">D2H 回應、Snoop、H2D 回應（Table 3-25/3-26/3-27）。</span><span class="en">D2H responses, snoops, H2D responses (Tables 3-25/3-26/3-27).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§3.2.5.1–3.2.5.5, 3.2.5.10–3.2.5.11, 3.2.5.14–3.2.5.15</td><td><span class="zh">GO 與 Snoop 的假設、Evict 與 Bogus、GO／FastGO、一般假設、Buried State（Table 3-28）。</span><span class="en">GO/snoop assumptions, evicts and Bogus, GO/FastGO, general assumptions, buried state (Table 3-28).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§3.2.5.6–3.2.5.9, 3.2.5.12–3.2.5.13, 3.2.5.16</td><td><span class="zh">同一條線的多個請求、記憶體類型、Snoop 打到裝置記憶體。</span><span class="en">Multiple requests per line, memory type, snoops hitting device memory.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§3.4</td><td><span class="zh">排序總表（Table 3-57～3-60）；先看 H2D 與 D2H 的列、規則 I11a。</span><span class="en">Ordering tables (Tables 3-57 to 3-60); start with the H2D/D2H rows and rule I11a.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§9.15</td><td><span class="zh">Cache ID 設定與路由。</span><span class="en">Cache ID configuration and routing.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+</table></div>
+
+<h2 id="quiz"><span class="zh">10. 自我檢測</span><span class="en">10. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">1. 主機的 Snoop 走哪一個通道？</span><span class="en">1. Which channel carries the host's snoops?</span></div>
+    <label><input type="radio" value="a">D2H Request</label>
+    <label><input type="radio" value="b">H2D Response</label>
+    <label><input type="radio" value="c">H2D Request</label>
+    <label><input type="radio" value="d">D2H Response</label>
+    <div class="explain"><span class="zh">H2D Request 承載 SnpData／SnpInv／SnpCur；裝置在 D2H Response 回應。H2D Response 承載的是 GO、WritePull 等。</span><span class="en">H2D Request carries SnpData/SnpInv/SnpCur, and the device answers on D2H Response. H2D Response carries GO, WritePull and the like.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. 裝置發出 RdShared，H2D Data 已經到了，但 GO 還沒到。下列何者正確？</span><span class="en">2. The device sent RdShared; H2D Data has arrived but the GO has not. Which is correct?</span></div>
+    <label><input type="radio" value="a"><span class="zh">裝置已經可以把線以 S 狀態快取</span><span class="en">The device may already cache the line in S</span></label>
+    <label><input type="radio" value="b"><span class="zh">裝置可以先使用資料，但快取狀態要等 GO 決定</span><span class="en">The device may use the data, but the cache state waits for the GO</span></label>
+    <label><input type="radio" value="c"><span class="zh">資料無效，必須丟棄並重發請求</span><span class="en">The data is invalid and must be dropped and re-requested</span></label>
+    <div class="explain"><span class="zh">§3.2.5.2：送出讀取的資料代表資料有效，裝置可以先使用；GO 稍後到達，告訴裝置要用什麼狀態快取（或不能快取、是否為錯誤）。</span><span class="en">§3.2.5.2: sending read data means the data is valid and may be consumed; the GO arrives later and tells the device which state to cache it in (if at all) and whether it was an error.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span><span class="zh">3. 根據 Table 3-26，裝置回應 <b>SnpInv</b> 時可以使用哪一組回應？</span><span class="en">3. According to Table 3-26, which set of responses may a device use for <b>SnpInv</b>?</span></div>
+    <label><input type="radio" value="a">RspIHitI, RspIHitSE, RspIFwdM</label>
+    <label><input type="radio" value="b">RspIHitI, RspSHitSE, RspSFwdM, RspIFwdM</label>
+    <label><input type="radio" value="c">RspVHitV, RspVFwdV</label>
+    <label><input type="radio" value="d"><span class="zh">全部七種</span><span class="en">All seven</span></label>
+    <div class="explain"><span class="zh">SnpInv 要求失效，所以只允許結果為 I 的回應：RspIHitI、RspIHitSE、RspIFwdM。(b) 是 SnpData 的組合。</span><span class="en">SnpInv demands invalidation, so only responses ending in I are allowed: RspIHitI, RspIHitSE, RspIFwdM. (b) is the SnpData set.</span></div>
+  </div>
+  <div class="q" data-answer="d">
+    <div class="stem"><span class="zh">4. 裝置的線在 M，想把它逐出快取。下列哪個流程正確？</span><span class="en">4. The device's line is M and it wants to evict it. Which flow is correct?</span></div>
+    <label><input type="radio" value="a"><span class="zh">送 CleanEvictNoData，收 GO-I</span><span class="en">Send CleanEvictNoData, receive GO-I</span></label>
+    <label><input type="radio" value="b"><span class="zh">直接丟掉，不通知主機</span><span class="en">Drop it silently</span></label>
+    <label><input type="radio" value="c"><span class="zh">送 DirtyEvict，收 GO-M</span><span class="en">Send DirtyEvict, receive GO-M</span></label>
+    <label><input type="radio" value="d"><span class="zh">送 DirtyEvict，收 GO_WritePull，用主機的 UQID 送出 64B 資料，線變 I</span><span class="en">Send DirtyEvict, receive GO_WritePull, send 64B of data tagged with the host UQID; the line becomes I</span></label>
+    <div class="explain"><span class="zh">M 線必須寫回；DirtyEvict 只允許在 M 狀態發出，典型回應是 GO_WritePull，其 RspData 帶主機 UQID，裝置的 D2H Data 以此為目標。</span><span class="en">M lines must be written back; DirtyEvict is allowed only from M, and its typical response is GO_WritePull whose RspData holds the host UQID that the device's D2H Data targets.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">5. 裝置因 Snoop 回傳的 D2H Data 帶的是哪個 tag？</span><span class="en">5. Which tag does the device's D2H Data carry when it returns snoop data?</span></div>
+    <label><input type="radio" value="a"><span class="zh">裝置自己的 CQID</span><span class="en">The device's own CQID</span></label>
+    <label><input type="radio" value="b"><span class="zh">CacheID</span><span class="en">The CacheID</span></label>
+    <label><input type="radio" value="c"><span class="zh">Snoop 帶來的主機 UQID</span><span class="en">The host UQID from the snoop</span></label>
+    <div class="explain"><span class="zh">Snoop 是主機發起的交易，用主機的 UQID；D2H Response 與 D2H Data 都反映這個 UQID，讓主機知道資料屬於哪個追蹤項目。</span><span class="en">A snoop is a host-initiated transaction tagged with the host's UQID; both the D2H response and D2H data reflect that UQID so the host knows which tracker entry they belong to.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">6. 關於 Fast_GO_WritePull，下列何者正確？</span><span class="en">6. Which statement about Fast_GO_WritePull is correct?</span></div>
+    <label><input type="radio" value="a"><span class="zh">它和 GO_WritePull 一樣代表全域觀察</span><span class="en">Like GO_WritePull, it means global observation</span></label>
+    <label><input type="radio" value="b"><span class="zh">它只代表局部觀察，之後會有 ExtCmp 表示整個系統可見</span><span class="en">It means local observation only; a later ExtCmp signals system-wide visibility</span></label>
+    <label><input type="radio" value="c"><span class="zh">它把 E 狀態交給裝置</span><span class="en">It gives the device the E state</span></label>
+    <div class="explain"><span class="zh">§3.2.4.5.6：Fast_GO_WritePull 只表示在某個子網域內被觀察到，不傳遞快取狀態；完全可見時主機再送 ExtCmp。</span><span class="en">§3.2.4.5.6: Fast_GO_WritePull means observed within a sub-domain only and transfers no cache state; the host sends ExtCmp when the write is fully visible.</span></div>
+  </div>
+</div>
+
+<h2 id="media"><span class="zh">11. 投影片與教學影片</span><span class="en">11. Slides &amp; video</span></h2>
 <div class="media" data-slug="03-cxl-cache"></div>
+
 </main>
 <nav class="toc"></nav>
 </div>
+
 <script src="../assets/course.js"></script>
 <script src="../assets/glossary.js"></script>
 <script src="../assets/site.js"></script>
+<script>
+/* ---------- Sequence animator ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const T = (zh, en) => Site.lang === 'zh' ? zh : en;
+  // msg: dir 'd2h'|'h2d'|null, ch 'req'|'rsp'|'data'|null, label, st = device state after
+  const S = {
+    a: { name: { zh: '(a) RdShared → GO-S', en: '(a) RdShared → GO-S' }, init: 'I', steps: [
+      { dir: 'd2h', ch: 'req', label: 'RdShared · CQID 7', st: 'I',
+        zh: '裝置要讀一條主機記憶體的線、打算以 Shared 保存，送出 <b>D2H Req RdShared</b>（Table 3-22，編碼 0 0011b），帶自己的追蹤編號 <b>CQID 7</b> 與 Address[51:6]。請求還沒有回應，所以線仍是 I。', en: 'The device wants to read a host-memory line and keep it Shared, so it sends <b>D2H Req RdShared</b> (Table 3-22, encoding 0 0011b) with its tracker <b>CQID 7</b> and Address[51:6]. No response yet, so the line is still I.' },
+      { dir: 'h2d', ch: 'data', label: 'H2D Data ×2 (32B) · CQID 7', st: 'I',
+        zh: 'Home Agent 解決一致性（必要時 Snoop 其他快取）後回傳 64 bytes 資料，分兩個 32B 的 <b>H2D Data</b>，帶 CQID 7。<b>GO 還沒到</b>：裝置可以先用這份資料，但還不能決定快取狀態（§3.2.5.2），所以仍是 I（等待中）。', en: 'After resolving coherency (snooping other caches if needed), the home agent returns 64 bytes as two 32B <b>H2D Data</b> messages tagged CQID 7. <b>No GO yet</b>: the device may consume the data but cannot decide its cache state (§3.2.5.2), so it is still I (pending).' },
+      { dir: 'h2d', ch: 'rsp', label: 'GO (RspData = S 0001b) · CQID 7', st: 'S',
+        zh: '<b>H2D Rsp GO</b>，RspData 低 4 位元 = 0001b = Shared（Table 3-20）。裝置現在以 <b>S</b> 保存這條線，交易完成、CQID 7 釋放。GO 也可能比資料先到，順序不固定（Figure 3-11）。', en: '<b>H2D Rsp GO</b> with RspData low bits = 0001b = Shared (Table 3-20). The device now holds the line in <b>S</b>; the transaction completes and CQID 7 is freed. The GO could also have arrived before the data; the order is not fixed (Figure 3-11).' }
+    ] },
+    b: { name: { zh: '(b) RdOwn 後寫入', en: '(b) RdOwn, then write' }, init: 'I', steps: [
+      { dir: 'd2h', ch: 'req', label: 'RdOwn · CQID 9', st: 'I',
+        zh: '裝置打算寫這條線，所以要可寫入的狀態：<b>D2H Req RdOwn</b>（0 0010b），CQID 9。只能在線為 I 時發出（Table 3-28）。', en: 'The device intends to write the line, so it asks for a writeable state: <b>D2H Req RdOwn</b> (0 0010b), CQID 9. It may be issued only while the line is I (Table 3-28).' },
+      { dir: 'h2d', ch: 'rsp', label: 'GO-E (0010b) · CQID 9', st: 'E',
+        zh: '這次 <b>GO 比資料先到</b>：GO-E 把 Exclusive 交給裝置。所有權隨 GO 移轉，從現在起裝置必須回應對這條線的 Snoop，即使資料還沒到（§3.2.5.14）。', en: 'This time <b>the GO arrives before the data</b>: GO-E grants Exclusive. Ownership moves with the GO, so from now on the device must answer snoops to this line even though the data has not arrived (§3.2.5.14).' },
+      { dir: 'h2d', ch: 'data', label: 'H2D Data ×2 · CQID 9', st: 'E',
+        zh: '64 bytes 資料到達（CQID 9）。GO 與資料都收到，交易完成。線是 <b>E</b>：唯一、乾淨的副本。', en: 'The 64 bytes arrive (CQID 9). With both GO and data received, the transaction is complete. The line is <b>E</b>: the sole clean copy.' },
+      { dir: null, ch: null, label: 'local write (no message)', st: 'M',
+        zh: '裝置內部寫入這條線：E → <b>M</b>，<b>Link 上沒有任何訊息</b>。E 已是唯一副本，不需要再問主機。之後若主機 Snoop，裝置要用 Rsp*FwdM 把髒資料交回（§3.2.5.2 的例子）。', en: 'The device writes the line internally: E → <b>M</b>, with <b>no message on the link</b>. E is already the sole copy, so no permission is needed. If the host snoops later, the device returns the dirty data with Rsp*FwdM (the §3.2.5.2 example).' }
+    ] },
+    c: { name: { zh: '(c) 主機要這條線：SnpInv', en: '(c) Host wants the line: SnpInv' }, init: 'M', steps: [
+      { dir: 'h2d', ch: 'req', label: 'SnpInv · UQID 21', st: 'I',
+        zh: '主機上的 CPU 核心要寫這條線。Home Agent 對裝置送 <b>H2D Req SnpInv</b>（010b），帶<b>主機</b>的追蹤編號 UQID 21。SnpInv 要求裝置失效所有副本、交回髒資料（§3.2.4.4.2）。裝置的線變成 <b>I</b>。', en: 'A CPU core on the host wants to write the line. The home agent sends <b>H2D Req SnpInv</b> (010b) to the device with the <b>host</b> tracker UQID 21. SnpInv demands that the device invalidate all copies and return dirty data (§3.2.4.4.2). The device\'s line becomes <b>I</b>.' },
+      { dir: 'd2h', ch: 'rsp', label: 'RspIFwdM · UQID 21', st: 'I',
+        zh: '裝置回 <b>D2H Rsp RspIFwdM</b>（0 1111b）：「現在 I、轉送資料、原本是 M」。這是 SnpInv 允許的三種回應之一（Table 3-26）。', en: 'The device replies <b>D2H Rsp RspIFwdM</b> (0 1111b): "now I, forwarding data, was M". It is one of the three responses SnpInv allows (Table 3-26).' },
+      { dir: 'd2h', ch: 'data', label: 'D2H Data ×2 · UQID 21', st: 'I',
+        zh: '因為是 Rsp*Fwd*，裝置在 <b>D2H Data</b> 送出 64 bytes 髒資料到 UQID 21 指定的主機緩衝區（implicit write-back；Snoop 資料的 Byte Enable 全為 1）。回應與資料的先後不固定。主機收齊後，才能對同一位址送下一個 Snoop，並把所有權交給 CPU（§3.2.5.5）。', en: 'Because it is Rsp*Fwd*, the device sends the 64 dirty bytes on <b>D2H Data</b> to the host buffer named by UQID 21 (an implicit write-back; snoop data always has all byte enables set). Response and data may arrive in either order. Only after collecting both may the host snoop that address again and grant ownership to the CPU (§3.2.5.5).' }
+    ] },
+    d: { name: { zh: '(d) DirtyEvict 寫回', en: '(d) DirtyEvict write-back' }, init: 'M', steps: [
+      { dir: 'd2h', ch: 'req', label: 'DirtyEvict · CQID 3', st: 'M',
+        zh: '裝置要騰出空間，逐出一條 M 線：<b>D2H Req DirtyEvict</b>（0 1010b），CQID 3。只允許在 M 狀態發出（Table 3-28）。在收到 WritePull 之前，裝置仍要保管這份唯一的髒資料，狀態視為 <b>M</b>；若此時有 Snoop 命中並改變狀態，之後送的資料要標 Bogus。', en: 'The device makes room by evicting an M line: <b>D2H Req DirtyEvict</b> (0 1010b), CQID 3, allowed only from M (Table 3-28). Until the WritePull arrives the device still holds the only dirty copy, so treat the state as <b>M</b>; if a snoop hits it meanwhile and changes its state, the data it later sends must be marked Bogus.' },
+      { dir: 'h2d', ch: 'rsp', label: 'GO_WritePull (RspData = UQID 40) · CQID 3', st: 'I',
+        zh: '主機回合併的 <b>H2D Rsp GO_WritePull</b>（0101b）：CQID 3 指回裝置的請求，RspData 帶主機緩衝區的 <b>UQID 40</b>。收到後裝置交出 Snoop 所有權，線變成 <b>I</b>（§3.2.4.2.15）。', en: 'The host replies with a combined <b>H2D Rsp GO_WritePull</b> (0101b): CQID 3 identifies the device request and RspData carries the host buffer\'s <b>UQID 40</b>. On receipt the device gives up snoop ownership and the line becomes <b>I</b> (§3.2.4.2.15).' },
+      { dir: 'd2h', ch: 'data', label: 'D2H Data ×2 · UQID 40 (Bogus=0)', st: 'I',
+        zh: '裝置把 64 bytes 送到 <b>UQID 40</b>（D2H Data），Bogus = 0 因為期間沒有被 Snoop。裝置收到 GO 且送完資料，交易完成（§3.2.4.2.4）。若是 CleanEvict，主機也可以回 GO_WritePull_Drop，裝置就不用送資料。', en: 'The device sends the 64 bytes to <b>UQID 40</b> on D2H Data, with Bogus = 0 since no snoop hit meanwhile. Having received the GO and sent the data, the device is done (§3.2.4.2.4). For a CleanEvict the host could instead answer GO_WritePull_Drop and no data would be sent.' }
+    ] }
+  };
+  let sc = 'a', k = 0, preds = {}, last = null;
+  const CH = { req: ['s-dll', ''], rsp: ['s-sw', '7 5'], data: ['s-dll', ''] };
+  function svg() {
+    const s = S[sc], X1 = 150, X2 = 610;
+    let h = `<defs><marker id="sqg" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" class="c-dll"/></marker><marker id="sqp" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" class="c-sw"/></marker></defs>`;
+    h += `<rect x="${X1 - 70}" y="8" width="140" height="34" rx="8" class="dll" stroke-width="2"/><text x="${X1}" y="30" text-anchor="middle" class="txt" font-size="13" font-weight="700">${T('裝置 (DCOH)', 'Device (DCOH)')}</text>`;
+    h += `<rect x="${X2 - 70}" y="8" width="140" height="34" rx="8" class="acc" stroke-width="2"/><text x="${X2}" y="30" text-anchor="middle" class="txt" font-size="13" font-weight="700">${T('主機 (Home Agent)', 'Host (home agent)')}</text>`;
+    h += `<line x1="${X1}" y1="42" x2="${X1}" y2="370" class="s-muted" stroke-width="2"/><line x1="${X2}" y1="42" x2="${X2}" y2="370" class="s-muted" stroke-width="2"/>`;
+    const badge = (y, st, hi) => `<circle cx="${X1 - 48}" cy="${y}" r="15" class="${st === 'M' ? 'c-phy' : st === 'E' ? 'c-dll' : st === 'S' ? 'c-acc' : 'c-sw'}" opacity="${hi ? 1 : .55}"/><text x="${X1 - 48}" y="${y + 5}" text-anchor="middle" fill="#fff" font-size="14" font-weight="700">${st}</text>`;
+    h += badge(62, s.init, k === 0) + `<text x="${X1 - 70}" y="${62 + 5}" text-anchor="end" class="txt-muted" font-size="11">${T('起始', 'start')}</text>`;
+    s.steps.slice(0, k).forEach((m, i) => {
+      const y = 100 + i * 62;
+      if (m.dir) {
+        const a = m.dir === 'd2h' ? X1 + 4 : X2 - 4, b = m.dir === 'd2h' ? X2 - 6 : X1 + 6;
+        const c = CH[m.ch];
+        h += `<line x1="${a}" y1="${y - 14}" x2="${b}" y2="${y + 14}" class="${m.dir === 'd2h' ? 's-dll' : 's-sw'}" stroke-width="${m.ch === 'data' ? 6 : 2.5}" ${m.ch === 'rsp' ? 'stroke-dasharray="8 5"' : ''} marker-end="url(#${m.dir === 'd2h' ? 'sqg' : 'sqp'})"/>`;
+        h += `<text x="${(X1 + X2) / 2}" y="${y - 6}" text-anchor="middle" class="txt t-mono" font-size="12.5" font-weight="${i === k - 1 ? 700 : 400}">${(m.dir === 'd2h' ? 'D2H ' : 'H2D ') + ({ req: 'Req', rsp: 'Rsp', data: '' }[m.ch])} ${m.label.replace('H2D Data', 'Data').replace('D2H Data', 'Data')}</text>`;
+      } else {
+        h += `<rect x="${X1 + 10}" y="${y - 14}" width="200" height="28" rx="6" class="phy" stroke-width="1.5"/><text x="${X1 + 110}" y="${y + 5}" text-anchor="middle" class="txt" font-size="12">${T('裝置內部寫入（無訊息）', 'internal write (no message)')}</text>`;
+      }
+      h += badge(y + 14, m.st, i === k - 1);
+    });
+    return h;
+  }
+  function render() {
+    const s = S[sc];
+    $('sq-scen').innerHTML = Object.keys(S).map(x => `<button class="btn${x === sc ? ' on' : ''}" data-s="${x}">${S[x].name[Site.lang]}</button>`).join('');
+    $('sq-svg').innerHTML = svg();
+    const done = k >= s.steps.length;
+    $('sq-ask').textContent = done ? T('情境結束。', 'Scenario finished.') : T(`第 ${k + 1} 步之後，裝置快取狀態是？`, `After step ${k + 1}, the device cache state is?`);
+    $('sq-pred').innerHTML = done ? '' : ['M', 'E', 'S', 'I'].map(x => `<button class="btn sq-p" data-p="${x}" style="min-width:42px">${x}</button>`).join(' ');
+    $('sq-skip').textContent = done ? T('重新播放', 'Replay') : T('直接下一步 ▶', 'Just show next ▶');
+    let txt = k === 0 ? T(`起始狀態：<b>${s.init}</b>。${sc === 'c' ? '（接續情境 b：裝置持有 M。）' : sc === 'd' ? '（裝置持有一條 M 線。）' : ''}`, `Initial state: <b>${s.init}</b>. ${sc === 'c' ? '(Continues scenario b: the device holds M.)' : sc === 'd' ? '(The device holds an M line.)' : ''}`) : s.steps[k - 1][Site.lang];
+    if (last) txt = `<div style="font-weight:700;color:${last.ok ? 'var(--ok)' : 'var(--warn)'}">${last.ok ? T('✓ 預測正確', '✓ Your prediction was right') : T(`✗ 你猜 ${last.p}，實際是 ${last.a}`, `✗ You guessed ${last.p}; it is ${last.a}`)}</div>` + txt;
+    $('sq-text').innerHTML = txt;
+    $('sq-hint').textContent = `${k} / ${s.steps.length}`;
+    const vals = Object.values(preds);
+    $('sq-score').textContent = vals.length ? T(`預測正確 ${vals.filter(Boolean).length} / ${vals.length}`, `Predictions right ${vals.filter(Boolean).length} / ${vals.length}`) : '';
+  }
+  document.getElementById('sq').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.s) { sc = b.dataset.s; k = 0; last = null; render(); }
+    else if (b.classList.contains('sq-p')) {
+      const st = S[sc].steps[k].st; last = { ok: b.dataset.p === st, p: b.dataset.p, a: st };
+      preds[sc + k] = last.ok; k++; render();
+    }
+  });
+  $('sq-skip').onclick = () => { const n = S[sc].steps.length; last = null; k = k >= n ? 0 : k + 1; render(); };
+  $('sq-reset').onclick = () => { k = 0; last = null; preds = {}; render(); };
+  Site.onLang(render);
+})();
+
+/* ---------- MESI explorer ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const T = (zh, en) => Site.lang === 'zh' ? zh : en;
+  const EV = {
+    ld: { zh: '裝置讀取 (load)', en: 'Device load' },
+    st: { zh: '裝置寫入 (store)', en: 'Device store' },
+    ev: { zh: '裝置逐出這條線', en: 'Device evicts the line' },
+    sd: { zh: '主機 SnpData', en: 'Host SnpData' },
+    si: { zh: '主機 SnpInv', en: 'Host SnpInv' },
+    sc: { zh: '主機 SnpCur', en: 'Host SnpCur' }
+  };
+  // [next, messages, note zh, note en]
+  const R = {
+    I: {
+      ld: ['S', 'D2H Req RdShared → H2D Data (64B) + H2D Rsp GO-S', '未命中，向主機要 Shared 副本。若用 RdAny，主機也可能給 E 或 M；錯誤時回 GO-I／GO-Err。只想讀一次不快取則用 RdCurr（只有資料、沒有 GO，仍是 I）。', 'Miss: ask the host for a shared copy. With RdAny the host might grant E or M; on error GO-I/GO-Err. To read once without caching use RdCurr (data only, no GO, stays I).'],
+      st: ['M', 'D2H Req RdOwn → GO-E + H2D Data, then local write E→M', '先用 RdOwn 取得 E（主機也可能直接給 GO-M），合併寫入後成為 M。若不想快取，也可以用 ItoMWr／WrCur（整條）或 WrInv／WOWrInv（部分）直接寫回主機，線維持 I。', 'Get E with RdOwn (the host may even grant GO-M), merge the write, and the line becomes M. To write without caching, use ItoMWr/WrCur (full line) or WrInv/WOWrInv (partial) and the line stays I.'],
+      ev: ['I', '—', '沒有這條線，不需要逐出。', 'Nothing to evict.'],
+      sd: ['I', 'H2D Req SnpData → D2H Rsp RspIHitI', '沒找到這條線：RspIHitI，沒有資料。', 'Line not found: RspIHitI, no data.'],
+      si: ['I', 'H2D Req SnpInv → D2H Rsp RspIHitI', '沒找到這條線：RspIHitI。', 'Line not found: RspIHitI.'],
+      sc: ['I', 'H2D Req SnpCur → D2H Rsp RspIHitI', '沒找到這條線：RspIHitI。', 'Line not found: RspIHitI.']
+    },
+    S: {
+      ld: ['S', '— (cache hit)', '命中，本地完成，沒有訊息。注意：線已在 S 時不可再發 Read 類請求（Table 3-28）。', 'Hit, served locally with no message. Note: no Read-type request may be issued while the line is S (Table 3-28).'],
+      st: ['M', 'D2H Req RdOwnNoData → H2D Rsp GO-E, then local write E→M', 'S 只能讀。Table 3-28 允許在 S 狀態發 RdOwnNoData 作為升級請求（§3.2.5.15），拿到 GO-E 後再寫成 M。另一種做法是先丟掉 S（CleanEvictNoData）再從 I 發 RdOwn。', 'S is read-only. Table 3-28 allows RdOwnNoData from S as an upgrade request (§3.2.5.15); after GO-E the write makes it M. Alternatively drop the S copy (CleanEvictNoData) and issue RdOwn from I.'],
+      ev: ['I', 'D2H Req CleanEvictNoData → H2D Rsp GO-I', '告訴主機丟了一條乾淨的線，讓 Snoop Filter 更新，不傳資料。默默丟掉是允許的，但規格建議用 CleanEvict*（§3.2.5.15）。', 'Tell the host a clean line was dropped so it can update its snoop filter; no data. Silent drop is permitted, but the spec recommends CleanEvict* (§3.2.5.15).'],
+      sd: ['S', 'H2D Req SnpData → D2H Rsp RspSHitSE', '命中乾淨狀態並留在 S：RspSHitSE，沒有資料。', 'Hit clean and stays S: RspSHitSE, no data.'],
+      si: ['I', 'H2D Req SnpInv → D2H Rsp RspIHitSE', '命中乾淨狀態、現在 I：RspIHitSE，沒有資料。', 'Hit clean, now I: RspIHitSE, no data.'],
+      sc: ['S', 'H2D Req SnpCur → D2H Rsp RspVHitV', '命中、狀態不變：RspVHitV。SnpCur 建議不改變狀態（§3.2.4.4.3）；RspSHitSE 也被允許。', 'Hit, no change: RspVHitV. SnpCur recommends keeping the state (§3.2.4.4.3); RspSHitSE is also allowed.']
+    },
+    E: {
+      ld: ['E', '— (cache hit)', '命中，沒有訊息。', 'Hit, no message.'],
+      st: ['M', '— (silent E→M)', 'E 是唯一副本，寫入直接變 M，Link 上沒有訊息。', 'E is the sole copy, so the write makes it M with no message on the link.'],
+      ev: ['I', 'D2H Req CleanEvict → H2D Rsp GO_WritePull (+ D2H Data) or GO_WritePull_Drop', 'CleanEvict 用於 E 線。主機可以要資料（GO_WritePull）或叫裝置丟掉（GO_WritePull_Drop）。也可以用 CleanEvictNoData → GO-I。', 'CleanEvict is for E lines. The host may pull the data (GO_WritePull) or tell the device to drop it (GO_WritePull_Drop). CleanEvictNoData → GO-I is also possible.'],
+      sd: ['S', 'H2D Req SnpData → D2H Rsp RspSHitSE', '命中乾淨的 E，降為 S：RspSHitSE。資料是乾淨的，主機從記憶體取得即可。', 'Hit clean E, downgrade to S: RspSHitSE. The data is clean, so the host can get it from memory.'],
+      si: ['I', 'H2D Req SnpInv → D2H Rsp RspIHitSE', '命中乾淨狀態、現在 I：RspIHitSE。', 'Hit clean, now I: RspIHitSE.'],
+      sc: ['E', 'H2D Req SnpCur → D2H Rsp RspVHitV', '狀態不變：RspVHitV（也可以 RspVFwdV 附上目前資料）。', 'No change: RspVHitV (or RspVFwdV with the current data).']
+    },
+    M: {
+      ld: ['M', '— (cache hit)', '命中，沒有訊息。', 'Hit, no message.'],
+      st: ['M', '— (cache hit)', '已是 M，直接寫。', 'Already M; just write.'],
+      ev: ['I', 'D2H Req DirtyEvict → H2D Rsp GO_WritePull → D2H Data (64B, UQID)', 'M 線必須寫回。DirtyEvict 只允許在 M 狀態發出；收到 GO_WritePull 後交出所有權並送資料。', 'An M line must be written back. DirtyEvict is allowed only from M; on GO_WritePull the device gives up ownership and sends the data.'],
+      sd: ['S', 'H2D Req SnpData → D2H Rsp RspSFwdM + D2H Data (64B)', '原為 M，降為 S 並轉送資料：RspSFwdM。裝置也可以選擇降為 I（RspIFwdM）。', 'Was M, now S, forwarding data: RspSFwdM. The device may instead go to I (RspIFwdM).'],
+      si: ['I', 'H2D Req SnpInv → D2H Rsp RspIFwdM + D2H Data (64B)', '原為 M，失效並轉送髒資料：RspIFwdM。', 'Was M, invalidate and forward the dirty data: RspIFwdM.'],
+      sc: ['M', 'H2D Req SnpCur → D2H Rsp RspVFwdV + D2H Data (64B)', 'M 資料一定要交回，但建議不改狀態：RspVFwdV。也允許 RspSFwdM 或 RspIFwdM。', 'M data must be returned, but keeping the state is recommended: RspVFwdV. RspSFwdM or RspIFwdM are also allowed.']
+    }
+  };
+  let st = 'I', ev = 'ld', guess = null, shown = false;
+  function render() {
+    $('mx-st').innerHTML = ['M', 'E', 'S', 'I'].map(x => `<button data-st="${x}" class="${x === st ? 'active' : ''}">${x}</button>`).join('');
+    $('mx-ev').innerHTML = Object.keys(EV).map(x => `<button class="btn${x === ev ? ' on' : ''}" data-ev="${x}">${EV[x][Site.lang]}</button>`).join('');
+    $('mx-ask').textContent = T('下一個狀態？', 'Next state?');
+    $('mx-pred').innerHTML = ['M', 'E', 'S', 'I'].map(x => `<button class="btn mx-p${guess === x ? ' on' : ''}" data-p="${x}" style="min-width:42px">${x}</button>`).join(' ');
+    $('mx-show').textContent = T('直接看答案', 'Just show me');
+    $('mx-hint').textContent = `${st} + ${EV[ev][Site.lang]}`;
+    const r = R[st][ev];
+    if (!shown) { $('mx-out').innerHTML = `<div class="w-log" style="white-space:normal;font-family:var(--font)">${T('先點一個預測的狀態。', 'Click a predicted state first.')}</div>`; return; }
+    const ok = guess === r[0];
+    $('mx-out').innerHTML = `<div class="w-log" style="white-space:normal;font-family:var(--font)">` +
+      (guess ? `<div style="font-weight:700;color:${ok ? 'var(--ok)' : 'var(--warn)'}">${ok ? T('✓ 正確', '✓ Correct') : T(`✗ 你猜 ${guess}`, `✗ You guessed ${guess}`)}</div>` : '') +
+      `<div style="font-size:1.05rem;margin:4px 0"><b>${st}</b> → <b>${r[0]}</b></div>` +
+      `<div style="font-family:var(--mono);font-size:.88rem;margin:4px 0">${r[1]}</div>` +
+      `<div>${Site.lang === 'zh' ? r[2] : r[3]}</div></div>`;
+  }
+  document.getElementById('mx').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.st) { st = b.dataset.st; guess = null; shown = false; }
+    else if (b.dataset.ev) { ev = b.dataset.ev; guess = null; shown = false; }
+    else if (b.dataset.p) { guess = b.dataset.p; shown = true; }
+    else if (b.id === 'mx-show') { shown = true; }
+    render();
+  });
+  Site.onLang(render);
+})();
+</script>
 </body>
 </html>

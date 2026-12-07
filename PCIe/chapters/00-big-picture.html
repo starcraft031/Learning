@@ -94,12 +94,12 @@
 <p class="zh">PCIe 的三個關鍵改變：</p>
 <p class="en">PCIe made three key changes:</p>
 <ol class="zh">
-  <li><b>序列差動訊號、時脈內嵌</b>：每個方向只用一對差動線，時脈藉編碼嵌在資料中，沒有並列線之間的 skew 問題，所以可以跑到 64 GT/s 甚至更高。</li>
+  <li><b>序列差動訊號、時脈內嵌</b>：每條 Lane 每個方向只用一對差動線，時脈藉編碼嵌在資料中，不再需要「所有資料線對齊同一個時脈」；多條 Lane 之間的 skew 由接收端自行補償（deskew），所以可以跑到 64 GT/s 甚至更高。</li>
   <li><b>點對點</b>：每條 <span class="g">Link</span> 只連兩端，頻寬不共享。要接更多裝置就用 <span class="g">Switch</span>。</li>
   <li><b>封包化協定</b>：所有存取（讀、寫、設定、中斷、錯誤回報）都變成封包，因此可以加上序號、CRC、重送、流量控制等機制。</li>
 </ol>
 <ol class="en">
-  <li><b>Serial differential signalling with an embedded clock</b>: one differential pair per direction, the clock recovered from the data encoding. No inter-wire skew, so rates reach 64 GT/s and beyond.</li>
+  <li><b>Serial differential signalling with an embedded clock</b>: one differential pair per direction per lane, the clock recovered from the data encoding. There is no shared clock that every data wire must line up with; skew between lanes is compensated by the receiver (deskew), so rates reach 64 GT/s and beyond.</li>
   <li><b>Point-to-point</b>: each <span class="g">Link</span> joins two ends and its bandwidth is not shared. More devices means adding a <span class="g">Switch</span>.</li>
   <li><b>Packetized protocol</b>: every access (read, write, configuration, interrupt, error report) becomes a packet, which makes sequence numbers, CRCs, replay and flow control possible.</li>
 </ol>
@@ -113,8 +113,8 @@
 <p class="en">Speed is quoted in <span class="g">GT/s</span> (transfers per second), which is <b>not</b> the usable data rate, because encoding overhead must be removed. Gen1's 2.5 GT/s uses 8b/10b, leaving 2 Gb/s. Chapter 11 covers every generation.</p>
 <div class="box note">
   <div class="box-title">📌 <span class="zh">鏈路的寬度、速度是誰決定的？</span><span class="en">Who decides link width and speed?</span></div>
-  <p class="zh">完全由兩端硬體在上電後自動協商（Link Training），<b>韌體與作業系統都不參與</b>（§1.2 "Initialization"）。這就是第 5 章的 <span class="g">LTSSM</span>。</p>
-  <p class="en">The two ends negotiate it in hardware after power-up (link training), <b>with no firmware or OS involvement</b> (§1.2 "Initialization"). That is the <span class="g">LTSSM</span> of Chapter 5.</p>
+  <p class="zh">完全由兩端硬體在上電後自動協商（Link Training），<b>初始協商時韌體與作業系統都不參與</b>（§1.2 "Initialization"）；之後軟體可以透過 Link Control 暫存器要求重新訓練或限制目標速度。這就是第 5 章的 <span class="g">LTSSM</span>。</p>
+  <p class="en">The two ends negotiate it in hardware after power-up (link training), <b>with no firmware or OS involvement in the initial negotiation</b> (§1.2 "Initialization"); software can later request retraining or cap the target speed through Link Control registers. That is the <span class="g">LTSSM</span> of Chapter 5.</p>
 </div>
 
 <h2 id="topo"><span class="zh">3. 拓樸速覽</span><span class="en">3. Topology at a glance</span></h2>
@@ -158,7 +158,7 @@
     <rect x="565" y="248" width="60" height="34" class="dll" stroke-width="1.5"/><text x="595" y="270" class="txt">LCRC</text>
     <rect x="625" y="248" width="60" height="34" class="phy" stroke-width="1.5"/><text x="655" y="270" class="txt">(END)</text>
   </g>
-  <text x="390" y="306" text-anchor="middle" class="txt-muted" font-size="11">ECRC is optional · END exists only with 8b/10b · in Flit Mode, Seq#/LCRC move into the 256-byte flit (CRC + FEC per flit)</text>
+  <text x="390" y="306" text-anchor="middle" class="txt-muted" font-size="11">8b/10b layout shown (at 128b/130b the Seq # sits inside the STP token) · ECRC optional · Flit Mode replaces Seq#/LCRC with a flit sequence number + 8-byte flit CRC + FEC</text>
 </svg>
 </div>
 <figcaption><span class="zh">圖 0-2　三層對等通訊，以及 Non-Flit Mode 下一個 TLP 在線路上的組成（顏色＝負責的那一層）。</span><span class="en">Figure 0-2. Peer-to-peer communication per layer, and how one TLP is built on the wire in Non-Flit Mode (colour = owning layer).</span></figcaption>
@@ -255,7 +255,7 @@
 <tr><td><span class="zh">一棵 PCI 階層：Bus / Device / Function（<span class="g">BDF</span>）</span><span class="en">A PCI hierarchy of Bus / Device / Function (<span class="g">BDF</span>)</span></td><td><span class="zh">Root Port、Switch 內的虛擬 PCI-PCI Bridge、點對點 Link</span><span class="en">Root ports, virtual PCI-PCI bridges inside switches, point-to-point links</span></td></tr>
 <tr><td><span class="zh">讀寫 Configuration Space 暫存器</span><span class="en">Reads/writes configuration registers</span></td><td><span class="zh">CfgRd / CfgWr TLP，以 ID 路由</span><span class="en">CfgRd / CfgWr TLPs, routed by ID</span></td></tr>
 <tr><td><span class="zh">對 <span class="g">BAR</span> 範圍內的位址做 Load/Store（<span class="g">MMIO</span>）</span><span class="en">Loads/stores to addresses inside a <span class="g">BAR</span> (<span class="g">MMIO</span>)</span></td><td><span class="zh">MRd / MWr TLP，以位址路由；讀取還要等 Completion</span><span class="en">MRd / MWr TLPs routed by address; reads wait for a completion</span></td></tr>
-<tr><td><span class="zh">裝置發出中斷</span><span class="en">The device raises an interrupt</span></td><td><span class="zh">對特定位址的 Memory Write（<span class="g">MSI</span>）</span><span class="en">A memory write to a special address (<span class="g">MSI</span>)</span></td></tr>
+<tr><td><span class="zh">裝置發出中斷</span><span class="en">The device raises an interrupt</span></td><td><span class="zh">對特定位址的 Memory Write（<span class="g">MSI</span>/MSI-X）；舊式 INTx 則是 Assert/Deassert Message</span><span class="en">A memory write to a special address (<span class="g">MSI</span>/MSI-X); legacy INTx uses Assert/Deassert messages</span></td></tr>
 <tr><td><span class="zh">（看不到）</span><span class="en">(invisible)</span></td><td><span class="zh">ACK/NAK、重送、Credit、Link Training、等化</span><span class="en">ACK/NAK, replay, credits, link training, equalization</span></td></tr>
 </table></div>
 <p class="zh">讀規格時常常要先問自己：「這段規則是給軟體看的（第 7 章暫存器），還是給硬體設計者看的（第 2–4 章協定）？」</p>
@@ -264,17 +264,17 @@
 <h2 id="pitfalls"><span class="zh">7. 常見誤解</span><span class="en">7. Common misconceptions</span></h2>
 <div class="box warn">
 <ul class="zh">
-  <li><b>「x16 比 x1 快 16 倍，所以延遲也短 16 倍」</b>：Lane 數增加的是頻寬，單一小封包的延遲幾乎一樣。</li>
+  <li><b>「x16 比 x1 快 16 倍，所以延遲也短 16 倍」</b>：Lane 數增加的是頻寬，序列化時間會縮短一些，但總延遲（傳播、管線、處理）不會等比例變成 1/16。</li>
   <li><b>「收到 ACK 代表讀取完成了」</b>：ACK 只代表 TLP 安全通過<b>那一條 Link</b>；讀取的結果靠端到端的 Completion。</li>
   <li><b>「Switch 會把 DLLP 轉送下去」</b>：不會。DLLP 在每條 Link 上獨立產生與消耗，序號與 LCRC 也是每條 Link 各算各的。</li>
-  <li><b>「32 GT/s 就是 32 Gb/s 的資料」</b>：GT/s 是編碼後的符號速率，還要扣除編碼與封包負擔。</li>
+  <li><b>「32 GT/s 就是 32 Gb/s 的資料」</b>：規格定義 GT/s 是每 Lane 每方向每秒傳送的「編碼後位元數」（十億），還要扣除編碼與封包負擔才是有效資料。</li>
   <li><b>「Gen3 = 8 GT/s」</b>：規格 §1.2 的註腳特別提醒「Gen3」一詞有歧義，應明確說「Base 3.0 規格」或「8.0 GT/s 速率」。</li>
 </ul>
 <ul class="en">
-  <li><b>"x16 is 16× faster than x1, so latency is 16× lower."</b> More lanes add bandwidth; latency for a small packet barely changes.</li>
+  <li><b>"x16 is 16× faster than x1, so latency is 16× lower."</b> More lanes add bandwidth and shorten serialization time somewhat, but total latency (propagation, pipelines, processing) does not shrink in proportion.</li>
   <li><b>"An ACK means the read is done."</b> An ACK only means the TLP safely crossed <b>that one link</b>. The read result arrives as an end-to-end completion.</li>
   <li><b>"Switches forward DLLPs."</b> They don't. DLLPs are created and consumed per link; sequence numbers and LCRCs are also per link.</li>
-  <li><b>"32 GT/s means 32 Gb/s of data."</b> GT/s is the encoded symbol rate; encoding and packet overheads come off the top.</li>
+  <li><b>"32 GT/s means 32 Gb/s of data."</b> The spec defines GT/s as billions of encoded bits per second per lane per direction; encoding and packet overheads come off the top.</li>
   <li><b>"Gen3 = 8 GT/s."</b> A footnote in spec §1.2 warns that "Gen3" is ambiguous. Say "Base 3.0 spec" or "8.0 GT/s data rate" instead.</li>
 </ul>
 </div>
@@ -284,7 +284,7 @@
 <p class="en">Refers to <i>PCI Express Base Specification Rev 6.4</i>. <span class="read-1">Read</span> = first pass; <span class="read-2">Skim</span> = know it exists; <span class="read-3">Skip</span> = look up later.</p>
 <div class="table-wrap"><table class="specmap">
 <tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr>
-<tr><td>Documentation Conventions</td><td><span class="zh">must/should/may 的意義、位元與數字表示法。讀任何章節前都該先看。</span><span class="en">Meaning of must/should/may, bit and number notation. Read before anything else.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>Documentation Conventions</td><td><span class="zh">大小寫的意義、數字表示法（FFFh、1001b）、Implementation Note 不屬於規範本體。讀任何章節前都該先看。</span><span class="en">Capitalization, number notation (FFFh, 1001b), and the fact that Implementation Notes are not normative. Read before anything else.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
 <tr><td>§1.1</td><td><span class="zh">設計目標清單，特別是「PCI 相容軟體模型」。</span><span class="en">Design goals, especially the "PCI-compatible software model".</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
 <tr><td>§1.2</td><td><span class="zh">Link 屬性與 <b>Table 1-1</b>（各速率的調變與編碼）。</span><span class="en">Link attributes and <b>Table 1-1</b> (modulation and encoding per rate).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
 <tr><td>§1.3–1.3.3</td><td><span class="zh">Root Complex、Endpoint、Switch 的規則（Figure 1-2 範例拓樸）。</span><span class="en">Rules for root complexes, endpoints and switches (Figure 1-2 example topology).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
@@ -357,8 +357,8 @@
       en: 'The CPU executes a load from <code>0xF7C0_0010</code>. The address lies in the MMIO range firmware/OS assigned to PCIe, so the memory controller ignores it and the Root Complex takes it.',
       f: 'CPU load  [0xF7C0_0010], 4 bytes' },
     { at: 'rc', pkt: MRD, layers: ['tl'],
-      zh: '<b>Transaction Layer</b> 建立一個 Memory Read Request TLP（MRd）。因為讀取是 <b>Non-Posted</b>，RC 記下 Tag 5 並預留空間等待 Completion。送出前要先確認對方有足夠的 NPH Credit（第 3 章）。',
-      en: 'The <b>Transaction Layer</b> builds a Memory Read Request TLP (MRd). A read is <b>non-posted</b>, so the RC records Tag 5 and reserves room for the completion. It must first have enough NPH credit from the other side (Chapter 3).',
+      zh: '<b>Transaction Layer</b> 建立一個 Memory Read Request TLP（MRd）。因為讀取是 <b>Non-Posted</b>，RC 記下 Tag 5 並預留空間等待 Completion。送出前要先確認對方有足夠的 NPH Credit（本課程第 03 章）。',
+      en: 'The <b>Transaction Layer</b> builds a Memory Read Request TLP (MRd). A read is <b>non-posted</b>, so the RC records Tag 5 and reserves room for the completion. It must first have enough NPH credit from the other side (course chapter 03).',
       f: 'TLP  MRd (3DW header)\nRequester ID = 00:00.0\nTag          = 5\nAddress      = F7C0_0010\nLength       = 1 DW' },
     { at: 'la', pkt: MRD, layers: ['dll', 'phy'],
       zh: '<b>Data Link Layer</b> 加上 Sequence Number 與 32-bit LCRC，並把副本存進 Replay Buffer。<b>Physical Layer</b> 加上 Framing、擾碼、編碼，分散到 x16 的各條 Lane 送出。',
@@ -388,10 +388,10 @@
       zh: 'RC 收到 CplD 並 ACK。TL 用 Requester ID + <b>Tag 5</b> 找到等待中的請求，配對成功，釋放 Tag。',
       en: 'The RC receives the CplD and ACKs it. The TL matches Requester ID + <b>Tag 5</b> to the outstanding request and frees the tag.',
       f: 'Match outstanding request\n  RID 00:00.0 / Tag 5  ✓\nDLLP ACK → Switch' },
-    { at: 'cpu', pkt: CPL, layers: [],
-      zh: '資料交回 CPU，load 指令完成。總計：2 個 TLP × 2 條 Link = 4 次 TLP 傳輸、4 個 ACK DLLP，以及歸還 Credit 的 UpdateFC DLLP。整個過程軟體只看到「一次讀取」。',
-      en: 'The data returns to the CPU and the load retires. Total: 2 TLPs × 2 links = 4 TLP transmissions, 4 ACK DLLPs, plus UpdateFC DLLPs returning credits. Software saw just "one read".',
-      f: 'eax = 0x8000_0042\n\nOn the wires:\n  TLPs  : MRd ×2 links, CplD ×2 links\n  DLLPs : ACK ×4, UpdateFC …' }
+    { at: 'cpu', pkt: null, layers: [],
+      zh: '資料交回 CPU，load 指令完成。總計：2 個 TLP × 2 條 Link = 4 次 TLP 傳輸；每條 Link 上的 ACK DLLP（可能一次累積確認多個 TLP），以及依各自規則送出的 UpdateFC DLLP。整個過程軟體只看到「一次讀取」。',
+      en: 'The data returns to the CPU and the load retires. Total: 2 TLPs × 2 links = 4 TLP transmissions, plus ACK DLLPs on each link (one ACK may cover several TLPs) and UpdateFC DLLPs sent on their own schedule. Software saw just "one read".',
+      f: 'eax = 0x8000_0042\n\nOn the wires:\n  TLPs  : MRd ×2 links, CplD ×2 links\n  DLLPs : ACK per link (may be cumulative), UpdateFC …' }
   ];
   const LN = { tl: ['Transaction', 'tl'], dll: ['Data Link', 'dll'], phy: ['Physical', 'phy'] };
   let k = 0, timer = null;

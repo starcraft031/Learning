@@ -1,76 +1,405 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:05.319
-This chapter looks at cXL.io, enumeration & registers.
+1
+00:00:00.000 --> 00:00:02.974
+Welcome to chapter two of the CXL spec guide.
 
-00:00:05.402 --> 00:00:08.546
-CXL.io is PCIe;
+2
+00:00:02.974 --> 00:00:07.072
+So far we know CXL has three device types and three protocols.
 
-00:00:08.629 --> 00:00:13.893
-DVSECs, the Register Locator, component registers;
+3
+00:00:07.072 --> 00:00:13.153
+This chapter answers a practical question: at boot, how does software discover a CXL device,
 
-00:00:13.976 --> 00:00:17.510
-RCD vs VH enumeration models.
+4
+00:00:13.153 --> 00:00:15.268
+and where are its CXL registers?
 
-00:00:18.000 --> 00:00:24.918
-Linux enumerates a Type 3 device over PCIe, but no CXL memory region is available.
+5
+00:00:15.268 --> 00:00:21.679
+We start with CXL.io, then walk through DVSECs, the Register Locator and the component registers,
 
-00:00:25.002 --> 00:00:27.236
-What should you check next?
+6
+00:00:21.679 --> 00:00:25.512
+and finish by comparing the RCD and VH enumeration models.
 
-00:00:27.800 --> 00:00:33.623
-PCIe enumeration finds the BDF, BARs, and extended capabilities.
+7
+00:00:26.212 --> 00:00:29.079
+CXL did not invent a new I/O protocol.
 
-00:00:33.707 --> 00:00:39.430
-CXL DVSECs describe capabilities and help locate register blocks.
+8
+00:00:29.079 --> 00:00:36.172
+Section 3.1 states that CXL.io's transaction types, packet formats, credit-based flow control,
 
-00:00:40.000 --> 00:00:45.368
-Use the register locator and BARs to find component and device register blocks.
+9
+00:00:36.172 --> 00:00:40.095
+virtual channels and ordering rules all follow PCIe.
 
-00:00:45.452 --> 00:00:51.600
-Read capabilities and status, then program control fields according to the specification.
+10
+00:00:40.095 --> 00:00:43.113
+So configuration reads and writes, BARs,
 
-00:00:52.200 --> 00:00:57.328
-A supporting memory device uses its mailbox for commands such as Identify.
+11
+00:00:43.113 --> 00:00:48.319
+MSI-X interrupts and AER error reporting all work on CXL.io as usual,
 
-00:00:57.412 --> 00:01:03.765
-The driver checks available commands, payload length, completion status, and the device's return
+12
+00:00:48.319 --> 00:00:51.413
+and every CXL device must support CXL.io.
 
-00:01:03.848 --> 00:01:05.063
-code.
+13
+00:00:51.413 --> 00:00:56.242
+Also remember one number: 1E98h, the CXL Consortium's vendor ID.
 
-00:01:05.600 --> 00:01:12.788
-The OS also uses platform descriptions to connect CXL roots, ports, and endpoints.
+14
+00:00:56.242 --> 00:00:59.260
+You will see it throughout this chapter.
 
-00:01:12.872 --> 00:01:18.985
-A memory region becomes usable only after the required topology and decode path are in place.
+15
+00:00:59.960 --> 00:01:04.173
+On top of PCIe, section 3.1 adds only a few rules.
 
-00:01:19.600 --> 00:01:27.413
-Confirm CXL capabilities and register access, then inspect firmware topology, host-to-endpoint
+16
+00:01:04.173 --> 00:01:09.734
+First, functions that use CXL.cache or CXL.mem must not send INTx.
 
-00:01:27.496 --> 00:01:31.050
-decoders, the aperture, and region creation.
+17
+00:01:09.734 --> 00:01:17.571
+Second, Table 3-3 makes three optional PCIe features mandatory: data poisoning, AER, and ATS,
 
-00:01:31.133 --> 00:01:35.427
-Reading PCIe configuration space is the first step.
+18
+00:01:17.571 --> 00:01:22.205
+though ATS is required only for devices with CXL.cache.
 
-00:01:36.000 --> 00:01:40.499
-Which interface commonly carries memory-device discovery commands?
+19
+00:01:22.205 --> 00:01:30.294
+Third, power management and error notification use vendor-defined messages with vendor ID 1E98h.
 
-00:01:40.582 --> 00:01:46.606
-DVSECs, MMIO registers, and mailboxes give different evidence.
+20
+00:01:30.294 --> 00:01:35.434
+Fourth, cache and mem errors are reported over CXL.io in AER.
 
-00:01:46.689 --> 00:01:51.252
-Identify which interface is working before deciding what to inspect.
+21
+00:01:35.434 --> 00:01:42.512
+Finally, the CXL.io bit in an ATS completion can forbid a page from using CXL.cache.
 
-00:01:51.336 --> 00:01:53.580
-The answer is Mailbox.
+22
+00:01:43.260 --> 00:01:50.587
+In the VH mode of CXL 2.0 and later, a CXL device is enumerated like a standard PCIe endpoint,
 
-00:01:54.000 --> 00:01:59.984
-Locate CXL.io, DVSECs, and memory-mapped registers.
+23
+00:01:50.587 --> 00:01:55.107
+with a Type 0 header and an ordinary endpoint device type.
 
-00:02:00.067 --> 00:02:03.716
-Read enumeration and the software view of HDM.
+24
+00:01:55.107 --> 00:01:57.913
+So how does software know it is CXL?
 
-00:02:03.799 --> 00:02:06.153
-Continue with Chapter 3.
+25
+00:01:57.913 --> 00:02:03.291
+By the PCIe DVSEC for CXL Devices in Function 0, which is DVSEC ID 0.
+
+26
+00:02:03.291 --> 00:02:11.787
+The spec says software may use its presence to tell CXL from PCIe, and plain PCIe devices must not expose it.
+
+27
+00:02:11.787 --> 00:02:16.308
+Memory devices also have their own class code: 05, 02, 10.
+
+28
+00:02:17.008 --> 00:02:25.304
+CXL packages all its configuration-space registers as DVSECs, the vendor extension format provided by PCIe.
+
+29
+00:02:25.304 --> 00:02:32.825
+The capability ID in the first DWORD, 0023h, only says "I am a DVSEC", and any vendor can use it.
+
+30
+00:02:32.825 --> 00:02:39.570
+The vendor ID 1E98h in the second DWORD says this structure is defined by the CXL spec.
+
+31
+00:02:39.570 --> 00:02:44.145
+The DVSEC ID in the third DWORD says which CXL block it is.
+
+32
+00:02:44.145 --> 00:02:49.960
+So whenever you see 0023h, always check the vendor ID and the DVSEC ID too.
+
+33
+00:02:50.708 --> 00:02:53.882
+This table summarises Table 8-2 of the spec.
+
+34
+00:02:53.882 --> 00:03:01.745
+ID 0 is the device's CXL identity: which protocols it supports, which are enabled, and the legacy HDM ranges.
+
+35
+00:03:01.745 --> 00:03:08.165
+ID 3 lives only on root ports and switch ports, handling alternate decoders and the RCRB.
+
+36
+00:03:08.165 --> 00:03:11.483
+IDs 4 and 5 relate to global persistent flush.
+
+37
+00:03:11.483 --> 00:03:16.461
+ID 7 is the Flex Bus port DVSEC, holding the link negotiation result.
+
+38
+00:03:16.461 --> 00:03:21.871
+ID 8 is the Register Locator, which tells you where the MMIO registers are.
+
+39
+00:03:21.871 --> 00:03:25.261
+ID 9 appears only in a fabric-manager-owned LD.
+
+40
+00:03:25.261 --> 00:03:28.724
+Note the numbering has gaps: there is no 1 or 6.
+
+41
+00:03:29.424 --> 00:03:36.400
+Most CXL registers live in MMIO behind a BAR, and the Register Locator is the map.
+
+42
+00:03:36.400 --> 00:03:38.612
+Each entry has two DWORDs.
+
+43
+00:03:38.612 --> 00:03:44.568
+In Offset Low, the lowest three bits are the BIR, which selects a BAR.
+
+44
+00:03:44.568 --> 00:03:52.905
+Bits 8 to 15 are the block identifier: 01 means component registers and 03 means device registers.
+
+45
+00:03:52.905 --> 00:03:57.670
+The top 16 bits are address bits 31 to 16 of the offset.
+
+46
+00:03:57.670 --> 00:04:06.263
+For example, if the offset field is 0001, the block ID is 03 and the BIR is 0, with BAR0 at D3200000,
+
+47
+00:04:06.263 --> 00:04:12.048
+then the device registers are at BAR0 plus 64 KB, which is D3210000.
+
+48
+00:04:12.748 --> 00:04:18.667
+Every CXL component has a 64 KB component register block with the same layout.
+
+49
+00:04:18.667 --> 00:04:25.268
+The first 4 KB are reserved for CXL.io, the CXL.cachemem primary range starts at 1000h,
+
+50
+00:04:25.268 --> 00:04:28.228
+and the ARB/MUX registers are at E000h.
+
+51
+00:04:28.228 --> 00:04:31.946
+The primary range begins with a capability array.
+
+52
+00:04:31.946 --> 00:04:35.816
+The first DWORD tells you how many elements follow.
+
+53
+00:04:35.816 --> 00:04:43.707
+In each element, the low 16 bits are the capability ID, for example 2 for RAS and 5 for the HDM decoder,
+
+54
+00:04:43.707 --> 00:04:46.287
+and the top 12 bits are a pointer.
+
+55
+00:04:46.287 --> 00:04:50.764
+Note that the pointer is relative to 1000h, not to the BAR.
+
+56
+00:04:51.464 --> 00:04:56.534
+Memory devices have a second MMIO block: the device registers, block ID 03.
+
+57
+00:04:56.534 --> 00:05:01.875
+It starts with a capabilities array listing device status, the primary mailbox,
+
+58
+00:05:01.875 --> 00:05:05.390
+and the memory-device-specific memory device status.
+
+59
+00:05:05.390 --> 00:05:10.258
+Revision 3.2 expects components to move to the standard PCIe MCAP array;
+
+60
+00:05:10.258 --> 00:05:12.962
+during the transition both arrays exist,
+
+61
+00:05:12.962 --> 00:05:17.694
+so legacy software can still find these capabilities in the CXL array.
+
+62
+00:05:17.694 --> 00:05:22.900
+Meanwhile, the host bridge has its own component registers, called the CHBCR,
+
+63
+00:05:22.900 --> 00:05:26.145
+whose HDM decoders interleave across root ports.
+
+64
+00:05:26.145 --> 00:05:31.688
+A host bridge has no configuration space, so its address comes from the ACPI CEDT.
+
+65
+00:05:32.388 --> 00:05:34.483
+CXL has two enumeration models.
+
+66
+00:05:34.483 --> 00:05:41.918
+RCD mode is compatible with CXL 1.1: the device appears as a root complex integrated endpoint on a new root bu
+
+67
+00:05:41.918 --> 00:05:48.880
+s, and the port registers on both ends of the link are not in configuration space but in RCRBs in MMIO,
+
+68
+00:05:48.880 --> 00:05:52.192
+with MEMBAR0 pointing to the component registers.
+
+69
+00:05:52.192 --> 00:05:55.706
+It has no switches, no hot-plug, and only 68B flits.
+
+70
+00:05:55.706 --> 00:06:03.141
+The VH mode of CXL 2.0 and later looks just like a PCIe tree: root and switch ports are in configuration space
+
+71
+00:06:03.141 --> 00:06:09.900
+, registers are found through the Register Locator, switches are allowed, and hot-plug is supported.
+
+72
+00:06:10.600 --> 00:06:13.193
+Keep the revision 3.2 terms straight.
+
+73
+00:06:13.193 --> 00:06:17.538
+RCD is shorthand for a device currently operating in RCD mode,
+
+74
+00:06:17.538 --> 00:06:22.583
+and even a more capable device can end up as an RCD after link training.
+
+75
+00:06:22.583 --> 00:06:26.367
+An eRCD is a device that can operate only in RCD mode.
+
+76
+00:06:26.367 --> 00:06:33.165
+In RCD mode, the downstream and upstream ports each have a 4 KB RCRB, together a contiguous 8 KB,
+
+77
+00:06:33.165 --> 00:06:39.401
+and the upstream port takes the address of the first memory read after reset as its base.
+
+78
+00:06:39.401 --> 00:06:42.695
+If an eRCD sits below a VH root port or switch,
+
+79
+00:06:42.695 --> 00:06:47.320
+firmware uses DVSEC 3 to switch that port to RCH-style addressing.
+
+80
+00:06:48.020 --> 00:06:49.759
+Now a software example.
+
+81
+00:06:49.759 --> 00:06:58.073
+Note that this is the Linux implementation, not the CXL specification, and it changes between kernel versions.
+
+82
+00:06:58.073 --> 00:07:01.929
+With lspci you can see the DVSECs with vendor 1e98.
+
+83
+00:07:01.929 --> 00:07:07.295
+The cxl acpi driver parses the CEDT and creates root0 for the platform.
+
+84
+00:07:07.295 --> 00:07:14.250
+cxl pci binds memory devices by class code, reads the Register Locator and maps the mailbox.
+
+85
+00:07:14.250 --> 00:07:20.070
+cxl mem and cxl port then create memory device, port and HDM decoder objects,
+
+86
+00:07:20.070 --> 00:07:23.396
+which you can see under sys bus cxl devices.
+
+87
+00:07:24.120 --> 00:07:27.349
+Let's review some common misconceptions.
+
+88
+00:07:27.349 --> 00:07:31.628
+First, CXL does not need a new enumeration mechanism;
+
+89
+00:07:31.628 --> 00:07:35.261
+in VH mode it is a PCIe function plus DVSECs.
+
+90
+00:07:35.261 --> 00:07:38.894
+Second, capability ID 0023h only means DVSEC;
+
+91
+00:07:38.894 --> 00:07:41.881
+check the vendor ID and DVSEC ID too.
+
+92
+00:07:41.881 --> 00:07:48.501
+Third, most CXL registers are not in configuration space but in MMIO behind a BAR.
+
+93
+00:07:48.501 --> 00:07:54.152
+Fourth, capability array pointers are relative to the header at 1000h.
+
+94
+00:07:54.152 --> 00:07:59.400
+Fifth, RCD and eRCD differ: an eRCD can operate only in RCD mode.
+
+95
+00:08:00.120 --> 00:08:02.815
+Take this map back to the spec.
+
+96
+00:08:02.815 --> 00:08:09.162
+Start with section 3.1 and Table 3-3 to see how CXL.io differs from PCIe.
+
+97
+00:08:09.162 --> 00:08:15.160
+Then read the DVSEC table in section 8.1.1, DVSEC 0 in section 8.1.3,
+
+98
+00:08:15.160 --> 00:08:18.812
+and the Register Locator in section 8.1.9.
+
+99
+00:08:18.812 --> 00:08:23.680
+Next, read section 8.2, especially Tables 8-21 and 8-22.
+
+100
+00:08:23.680 --> 00:08:29.853
+Finally, read sections 9.10 through 9.12 for the two enumeration flows.
+
+101
+00:08:29.853 --> 00:08:38.112
+In the next chapter we move on to CXL.cache and see how a device coherently caches host memory.

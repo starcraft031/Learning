@@ -1,76 +1,381 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:04.724
-This chapter looks at topology, BDF & enumeration.
+1
+00:00:00.000 --> 00:00:01.389
+Welcome to chapter one.
 
-00:00:04.807 --> 00:00:08.551
-Root Complex, Switch, Endpoint;
+2
+00:00:01.389 --> 00:00:07.908
+Last time we traced an MMIO read, but we skipped a question: how does the switch know where an address goes,
 
-00:00:08.634 --> 00:00:15.653
-Bus/Device/Function, ECAM, Type 0/1 headers and BAR sizing.
+3
+00:00:07.908 --> 00:00:10.384
+and who gave the endpoint its bus number?
 
-00:00:16.200 --> 00:00:19.249
-Firmware finds a NIC behind a bridge.
+4
+00:00:10.384 --> 00:00:11.953
+This chapter answers that.
 
-00:00:19.332 --> 00:00:22.866
-How does it locate the NIC's configuration space?
+5
+00:00:11.953 --> 00:00:17.870
+We'll meet the five roles in the topology, BDFs and configuration space, ECAM address calculation,
 
-00:00:23.400 --> 00:00:27.034
-A root port faces outward from the root complex.
+6
+00:00:17.870 --> 00:00:19.681
+and Type 0 and Type 1 headers.
 
-00:00:27.117 --> 00:00:32.276
-A switch upstream port faces the root and downstream ports face devices.
+7
+00:00:19.681 --> 00:00:22.639
+Then we'll run a depth-first enumeration by hand,
 
-00:00:32.359 --> 00:00:34.913
-Each link connects two ports.
+8
+00:00:22.639 --> 00:00:27.408
+and finally learn how BARs tell software how much address space a device needs.
 
-00:00:35.400 --> 00:00:42.458
-Decode 03:00.0 as bus 3, device 0, function 0.
+9
+00:00:28.108 --> 00:00:34.860
+At the moment of boot, firmware and the OS have no idea which cards are installed, whether there's a switch,
 
-00:00:42.542 --> 00:00:49.500
-On a platform with ECAM, software can use the mapped window to turn this identity and a register
+10
+00:00:34.860 --> 00:00:37.610
+or how much address space each device needs.
 
-00:00:49.583 --> 00:00:51.852
-offset into an address.
+11
+00:00:37.610 --> 00:00:42.611
+PCIe reuses PCI's configuration-space model: every link is treated as a PCI bus,
 
-00:00:52.400 --> 00:00:57.829
-A Type 0 header serves an endpoint function and a Type 1 header serves a bridge.
+12
+00:00:42.611 --> 00:00:47.112
+and software probes it with configuration reads, one location at a time.
 
-00:00:57.912 --> 00:01:03.045
-The secondary and subordinate bus numbers bound the buses downstream of a bridge.
+13
+00:00:47.112 --> 00:00:52.051
+When enumeration finishes, we know each bridge's bus range, each BAR's address,
 
-00:01:03.600 --> 00:01:09.723
-Software determines the BAR type and size, assigns an aligned range within available bridge
+14
+00:00:52.051 --> 00:00:54.364
+and each bridge's forwarding windows.
 
-00:01:09.807 --> 00:01:14.620
-resources, and enables the decoding and mapping that the driver needs.
+15
+00:00:55.108 --> 00:00:56.416
+There are five roles.
 
-00:01:15.200 --> 00:01:22.123
-The bridge's bus number range steers configuration requests downstream, then the BDF selects the
+16
+00:00:56.416 --> 00:01:01.523
+The Root Complex is the root, and the only place configuration requests come from.
 
-00:01:22.207 --> 00:01:23.861
-NIC function.
+17
+00:01:01.523 --> 00:01:07.315
+A root port looks to software like a Type 1 virtual PCI-PCI bridge that starts one hierarchy.
 
-00:01:23.944 --> 00:01:29.988
-After BAR assignment, the driver can reach its MMIO registers at the assigned address.
+18
+00:01:07.315 --> 00:01:09.993
+A switch is made of several Type 1 bridges.
 
-00:01:30.600 --> 00:01:33.814
-Which header holds downstream bus bounds?
+19
+00:01:09.993 --> 00:01:12.983
+Endpoints are the leaves and use Type 0 headers.
 
-00:01:33.897 --> 00:01:38.261
-The BDF identifies a function in configuration space.
+20
+00:01:12.983 --> 00:01:17.094
+Finally, an RCiEP is an endpoint integrated into the Root Complex.
 
-00:01:38.344 --> 00:01:43.573
-A BAR describes an address resource that enumeration associates with the function.
+21
+00:01:17.094 --> 00:01:23.322
+It sits inside the Root Complex, on a Root Complex bus such as bus zero in our example, has no link,
 
-00:01:43.656 --> 00:01:46.070
-The answer is Type 1 header.
+22
+00:01:23.322 --> 00:01:25.564
+and can't be hot-plugged on its own.
 
-00:01:46.600 --> 00:01:51.334
-Sketch the tree of root complex, switch, and endpoint.
+23
+00:01:26.308 --> 00:01:30.898
+To software, a switch isn't one device but a set of virtual PCI-PCI bridges.
 
-00:01:51.417 --> 00:01:56.471
-Find configuration space, both header types, and BARs.
+24
+00:01:30.898 --> 00:01:37.059
+The upstream port is one bridge, and its secondary bus represents the switch's internal routing logic.
 
-00:01:56.554 --> 00:01:58.828
-Continue with Chapter 2.
+25
+00:01:37.059 --> 00:01:41.830
+Each downstream port is another bridge, from that internal bus to its own link.
+
+26
+00:01:41.830 --> 00:01:46.783
+The spec allows only downstream-port bridges on the internal bus, never endpoints.
+
+27
+00:01:46.783 --> 00:01:52.158
+And since a link has just one partner, a downstream port passes only Device 0 downstream;
+
+28
+00:01:52.158 --> 00:01:55.420
+every other device number gets an Unsupported Request.
+
+29
+00:01:56.120 --> 00:02:03.315
+Every function has a sixteen-bit identity called its Routing ID, better known as its BDF: eight bits of bus,
+
+30
+00:02:03.315 --> 00:02:06.247
+five bits of device, three bits of function.
+
+31
+00:02:06.247 --> 00:02:12.110
+If the downstream port has ARI enabled, the device field merges into the function field,
+
+32
+00:02:12.110 --> 00:02:15.641
+giving eight bits and up to 256 functions per device.
+
+33
+00:02:15.641 --> 00:02:21.104
+Each function owns 4 KB of configuration space: the first 64 bytes are the header,
+
+34
+00:02:21.104 --> 00:02:26.367
+PCI capabilities follow up to FFh, and extended capabilities live from 100h up,
+
+35
+00:02:26.367 --> 00:02:28.832
+a region reachable only through ECAM.
+
+36
+00:02:29.532 --> 00:02:32.919
+How does a CPU read a function's registers?
+
+37
+00:02:32.919 --> 00:02:34.494
+Mainly through ECAM.
+
+38
+00:02:34.494 --> 00:02:41.897
+ECAM lays out every function's 4 KB of configuration space as one big contiguous memory range.
+
+39
+00:02:41.897 --> 00:02:48.276
+Address bits 27 to 20 select the bus, 19 to 15 the device, 14 to 12 the function,
+
+40
+00:02:48.276 --> 00:02:52.056
+and the low twelve bits are the register offset.
+
+41
+00:02:52.056 --> 00:02:58.042
+For example, with base E000_0000, offset 100h of 03:00.1 lives at E030_1100.
+
+42
+00:02:58.042 --> 00:03:04.500
+The Root Complex turns loads and stores in this range into configuration requests.
+
+43
+00:03:05.232 --> 00:03:08.751
+The first 64 bytes of every function are its header.
+
+44
+00:03:08.751 --> 00:03:15.044
+Both kinds have Vendor ID, Device ID, Command, Status, Class Code and the Header Type at 0Eh.
+
+45
+00:03:15.044 --> 00:03:21.269
+If the low seven bits of Header Type are 00h it is Type 0, used by endpoints, with six BARs.
+
+46
+00:03:21.269 --> 00:03:27.562
+If they are 01h it is Type 1, and the top bit only says whether the device is multi-function.
+
+47
+00:03:27.562 --> 00:03:30.674
+Type 1 is used by root ports and switch ports.
+
+48
+00:03:30.674 --> 00:03:35.411
+Its key fields are the primary, secondary and subordinate bus numbers,
+
+49
+00:03:35.411 --> 00:03:38.794
+plus the memory base and limit forwarding windows.
+
+50
+00:03:38.794 --> 00:03:44.952
+Note that revision 6.4 renamed the old Prefetchable window to 64-bit Memory Base and Limit.
+
+51
+00:03:45.652 --> 00:03:47.345
+Enumeration is depth-first.
+
+52
+00:03:47.345 --> 00:03:50.229
+Software reads the Vendor ID at each location.
+
+53
+00:03:50.229 --> 00:03:55.119
+FFFFh means no function: the request really ended with an Unsupported Request,
+
+54
+00:03:55.119 --> 00:03:57.752
+and the Root Complex synthesized all ones.
+
+55
+00:03:57.752 --> 00:04:01.764
+If the low seven bits of the Header Type are 01h, it's a bridge.
+
+56
+00:04:01.764 --> 00:04:08.535
+Software sets Primary to the current bus, Secondary to the next free number, and Subordinate to FFh for now,
+
+57
+00:04:08.535 --> 00:04:09.915
+then dives in at once.
+
+58
+00:04:09.915 --> 00:04:14.303
+On the way back it sets Subordinate to the highest bus actually found.
+
+59
+00:04:14.303 --> 00:04:19.444
+A device still initializing after reset answers with Request Retry Status, or RRS.
+
+60
+00:04:20.152 --> 00:04:21.489
+Here's an example.
+
+61
+00:04:21.489 --> 00:04:25.053
+Root Port A is found first and gets Secondary 1.
+
+62
+00:04:25.053 --> 00:04:30.920
+Below it is the switch upstream port, which gets Secondary 2, the internal bus.
+
+63
+00:04:30.920 --> 00:04:37.975
+On that internal bus, DSP 0 gets 3, where the NIC lives, and DSP 1 gets 4, where the SSD lives.
+
+64
+00:04:37.975 --> 00:04:45.995
+On the way back each Subordinate is fixed: 3 for DSP 0, 4 for DSP 1, and 4 for both the USP and Root Port A.
+
+65
+00:04:45.995 --> 00:04:52.456
+Root Port B then gets 5, not 2, because Root Port A's subtree already used 1 through 4.
+
+66
+00:04:53.156 --> 00:04:59.259
+With bus numbers in place, software asks each function how much address space it needs.
+
+67
+00:04:59.259 --> 00:05:02.486
+It writes all ones to a BAR and reads it back.
+
+68
+00:05:02.486 --> 00:05:08.589
+The device implements only the upper bits it needs and hard-wires the low ones to zero.
+
+69
+00:05:08.589 --> 00:05:10.483
+Say we read back FFFF_C00C.
+
+70
+00:05:10.483 --> 00:05:12.798
+Bit zero is zero, so it's memory.
+
+71
+00:05:12.798 --> 00:05:17.919
+Bits two to one are one-zero, so it's 64-bit and pairs with the next BAR.
+
+72
+00:05:17.919 --> 00:05:21.076
+Bit three's old meaning is deprecated in 6.4.
+
+73
+00:05:21.076 --> 00:05:27.740
+Mask the low four bits, combine with the upper half, invert and add one: 4000h, which is 16 KB.
+
+74
+00:05:28.456 --> 00:05:35.498
+A 64-byte header can't hold everything, so other features are described by capability linked lists.
+
+75
+00:05:35.498 --> 00:05:39.552
+The first list starts at the Capabilities Pointer at 34h.
+
+76
+00:05:39.552 --> 00:05:43.890
+Each entry has an eight-bit ID and a pointer to the next one;
+
+77
+00:05:43.890 --> 00:05:51.714
+power management is 01h, MSI is 05h, and every PCIe function must have the PCI Express Capability with ID 10h.
+
+78
+00:05:51.714 --> 00:05:55.484
+The second, the extended list, always starts at 100h.
+
+79
+00:05:55.484 --> 00:06:01.316
+Each header has a sixteen-bit ID, a four-bit version and a twelve-bit next offset.
+
+80
+00:06:01.316 --> 00:06:05.584
+Software must walk the pointers, never assume fixed offsets.
+
+81
+00:06:06.284 --> 00:06:08.981
+Let's review some common misconceptions.
+
+82
+00:06:08.981 --> 00:06:11.948
+First, bus numbers aren't fixed in hardware;
+
+83
+00:06:11.948 --> 00:06:16.600
+software assigns them, so adding a card can shift every later number.
+
+84
+00:06:16.600 --> 00:06:19.836
+Second, to software a switch is several bridges.
+
+85
+00:06:19.836 --> 00:06:23.477
+Third, when you read FFFFh, no device answered at all;
+
+86
+00:06:23.477 --> 00:06:27.590
+the Root Complex turned an Unsupported Request into all ones.
+
+87
+00:06:27.590 --> 00:06:33.186
+Fourth, a BAR's read-back must be masked, inverted and incremented to get the size.
+
+88
+00:06:33.186 --> 00:06:38.108
+Fifth, the legacy CF8 and CFC mechanism only reaches the first 256 bytes.
+
+89
+00:06:38.808 --> 00:06:41.712
+Now take these ideas back to the spec.
+
+90
+00:06:41.712 --> 00:06:48.056
+Start with sections 1.3 and 1.4 and section 7.1 to understand the topology figures.
+
+91
+00:06:48.056 --> 00:06:52.260
+Then read Table 7-1 in section 7.2.2, the ECAM mapping;
+
+92
+00:06:52.260 --> 00:06:57.304
+section 7.3 for the Device 0 rule and Type 1 to Type 0 conversion;
+
+93
+00:06:57.304 --> 00:06:59.979
+section 7.5.1 for headers and BARs;
+
+94
+00:06:59.979 --> 00:07:03.189
+and section 7.6 for extended capabilities.
+
+95
+00:07:03.189 --> 00:07:11.520
+In the next chapter, we'll open up TLPs and see what configuration and memory requests look like on the wire.

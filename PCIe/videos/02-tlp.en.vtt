@@ -1,85 +1,421 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:04.754
-This chapter looks at tLP: Transaction Layer Packets.
+1
+00:00:00.000 --> 00:00:01.365
+Welcome to chapter two.
 
-00:00:04.837 --> 00:00:13.060
-Requests vs Completions, posted vs non-posted, header fields, three routing methods, Flit Mode
+2
+00:00:01.365 --> 00:00:07.775
+Every read, write, configuration access and message on PCIe is wrapped in a TLP, a transaction layer packet.
 
-00:00:13.143 --> 00:00:14.538
-headers.
+3
+00:00:07.775 --> 00:00:14.303
+In this chapter you will learn to read a TLP header and answer three questions: what kind of transaction it is
 
-00:00:15.000 --> 00:00:20.234
-A CPU issues a four-byte MMIO read to a NIC and then an MMIO write.
+4
+00:00:14.303 --> 00:00:17.568
+, where it is going, and who is waiting for the answer.
 
-00:00:20.317 --> 00:00:23.106
-Which transaction needs a completion?
+5
+00:00:17.568 --> 00:00:24.096
+We will finish with how a large read is split into several completions, and what changed in Flit Mode headers.
 
-00:00:23.600 --> 00:00:29.058
-Memory, configuration, I/O, and message requests have distinct semantics.
+6
+00:00:24.800 --> 00:00:26.609
+Let's start with a prediction.
 
-00:00:29.142 --> 00:00:35.670
-Identify the request class before deciding whether to expect a completion, a payload, or
+7
+00:00:26.609 --> 00:00:32.639
+A NIC reads two hundred fifty-six bytes from host memory starting at hex address one zero zero zero,
 
-00:00:35.753 --> 00:00:38.287
-specialized header fields.
+8
+00:00:32.639 --> 00:00:33.785
+zero zero two zero.
 
-00:00:38.800 --> 00:00:42.464
-A requester can have several requests outstanding.
+9
+00:00:33.785 --> 00:00:38.428
+The Root Complex has a read completion boundary, or RCB, of sixty-four bytes,
 
-00:00:42.547 --> 00:00:47.751
-It uses requester ID and tag to associate each completion with a request.
+10
+00:00:38.428 --> 00:00:41.985
+and the max payload size is one hundred twenty-eight bytes.
 
-00:00:47.834 --> 00:00:52.352
-A read split across several completions also needs data assembly.
+11
+00:00:41.985 --> 00:00:45.905
+What is the smallest number of completions with data it can send,
 
-00:00:52.800 --> 00:00:59.878
-A memory request normally routes by address, a configuration request by ID, and a completion by
+12
+00:00:45.905 --> 00:00:51.151
+and if each one is filled as far as allowed, what Byte Count does the second one carry?
 
-00:00:59.961 --> 00:01:01.761
-requester ID.
+13
+00:00:51.151 --> 00:00:53.442
+Intuition says two, but is that right?
 
-00:01:01.844 --> 00:01:05.043
-A message follows its encoded routing rule.
+14
+00:00:53.442 --> 00:00:54.829
+Write your answer down;
 
-00:01:05.600 --> 00:01:09.509
-Fmt and Type are the starting point in non-Flit Mode.
+15
+00:00:54.829 --> 00:00:56.216
+we will check it later.
 
-00:01:09.592 --> 00:01:16.610
-Flit Mode organizes TLP fields differently and can pack several TLPs into a fixed-size flit.
+16
+00:00:56.916 --> 00:01:03.845
+The Transaction Layer wraps requests from software or a device into TLPs and hands them to the Data Link Layer
 
-00:01:16.694 --> 00:01:20.062
-Confirm the active mode before reading a trace.
+17
+00:01:03.845 --> 00:01:05.231
+for reliable delivery.
 
-00:01:20.600 --> 00:01:23.654
-A memory read is a non-posted request.
+18
+00:01:05.231 --> 00:01:09.326
+A TLP is a header, an optional data payload and an optional ECRC.
 
-00:01:23.737 --> 00:01:30.921
-In this example, the requester identifies it by requester ID and tag, then obtains the data from
+19
+00:01:09.326 --> 00:01:13.672
+The sequence number and LCRC around it belong to the Data Link Layer,
 
-00:01:31.004 --> 00:01:33.563
-the matching completion with data.
+20
+00:01:13.672 --> 00:01:16.948
+and the outer framing belongs to the Physical Layer.
 
-00:01:33.646 --> 00:01:36.375
-An ordinary memory write is posted.
+21
+00:01:16.948 --> 00:01:22.869
+The spec groups transactions into four address spaces: memory, I/O, configuration and message.
 
-00:01:36.800 --> 00:01:41.019
-Which operation normally has no transaction-layer completion?
+22
+00:01:22.869 --> 00:01:26.460
+This chapter covers only the blue Transaction Layer part.
 
-00:01:41.102 --> 00:01:45.940
-Link reliability and transaction completion operate at different scopes.
+23
+00:01:27.160 --> 00:01:31.588
+The most important way to classify a TLP is whether it gets an answer.
 
-00:01:46.024 --> 00:01:50.202
-An ACK covers one link and a completion returns to the requester.
+24
+00:01:31.588 --> 00:01:38.420
+Non-posted requests, meaning all reads, configuration reads and writes, I/O reads and writes, and AtomicOps,
 
-00:01:50.285 --> 00:01:53.184
-The answer is An ordinary memory write.
+25
+00:01:38.420 --> 00:01:40.191
+always receive a completion.
 
-00:01:53.800 --> 00:01:57.874
-Identify packet classes and non-Flit Mode formats.
+26
+00:01:40.191 --> 00:01:45.822
+Posted requests, meaning memory writes and messages, get no Transaction Layer completion,
 
-00:01:57.957 --> 00:02:03.231
-Read receive and transaction handling rules and compare the Flit Mode header discussion.
+27
+00:01:45.822 --> 00:01:48.289
+so the requester does not wait for one.
 
-00:02:03.314 --> 00:02:05.668
-Continue with Chapter 3.
+28
+00:01:48.289 --> 00:01:51.135
+Even an MSI interrupt is just a memory write.
+
+29
+00:01:51.135 --> 00:01:57.082
+Watch out: configuration writes, I/O writes and deferrable memory writes, or DMWr, are writes,
+
+30
+00:01:57.082 --> 00:01:58.600
+yet they are non-posted.
+
+31
+00:01:59.300 --> 00:02:03.763
+A Non-Flit Mode header is three or four DWs, each four bytes.
+
+32
+00:02:03.763 --> 00:02:07.202
+The first DW has the same layout for every TLP.
+
+33
+00:02:07.202 --> 00:02:13.861
+Fmt and Type on the left say what kind of TLP it is: Fmt bit one says whether data follows,
+
+34
+00:02:13.861 --> 00:02:18.105
+and bit zero says whether the header is three or four DWs.
+
+35
+00:02:18.105 --> 00:02:24.543
+Next come the traffic class, the attribute bits, TD, which says an ECRC follows, and EP,
+
+36
+00:02:24.543 --> 00:02:26.446
+which marks poisoned data.
+
+37
+00:02:26.446 --> 00:02:28.714
+Length on the right counts DWs;
+
+38
+00:02:28.714 --> 00:02:33.836
+for reads and TLPs with data, zero means one thousand twenty-four DWs.
+
+39
+00:02:34.536 --> 00:02:35.789
+Let's decode one.
+
+40
+00:02:35.789 --> 00:02:39.475
+DW0 is hex six zero zero zero, zero zero one zero.
+
+41
+00:02:39.475 --> 00:02:45.519
+The first byte, hex six zero, is zero one one zero, zero zero zero zero in binary.
+
+42
+00:02:45.519 --> 00:02:50.973
+Fmt is zero one one, meaning a four-DW header with data, and Type is zero.
+
+43
+00:02:50.973 --> 00:02:58.344
+A memory request with data is a memory write, and the four-DW header means a sixty-four-bit address.
+
+44
+00:02:58.344 --> 00:03:02.841
+Length is hex ten, which is sixteen DWs, or sixty-four bytes.
+
+45
+00:03:02.841 --> 00:03:07.632
+The decoder on the chapter page lets you try any header yourself.
+
+46
+00:03:08.336 --> 00:03:11.721
+The second DW of a request header says who is asking.
+
+47
+00:03:11.721 --> 00:03:15.873
+The Requester ID is the issuer's bus, device and function number.
+
+48
+00:03:15.873 --> 00:03:19.514
+The tag tells apart the requester's outstanding requests.
+
+49
+00:03:19.514 --> 00:03:25.837
+Together they form the Transaction ID, which the completer must copy unchanged into the completion.
+
+50
+00:03:25.837 --> 00:03:29.606
+Tags are eight or ten bits, and fourteen bits in Flit Mode.
+
+51
+00:03:29.606 --> 00:03:31.458
+The address stops at bit two;
+
+52
+00:03:31.458 --> 00:03:33.630
+byte enables pick the exact bytes.
+
+53
+00:03:33.630 --> 00:03:40.592
+Below four gigabytes the three-DW format is mandatory, and a request must not cross a four kilobyte boundary.
+
+54
+00:03:41.336 --> 00:03:45.888
+When a switch receives a TLP it must pick an output port from the header alone,
+
+55
+00:03:45.888 --> 00:03:47.790
+and there are only three methods.
+
+56
+00:03:47.790 --> 00:03:54.129
+Address routing is for memory and I/O requests: the address is compared with each downstream bridge's base and
+
+57
+00:03:54.129 --> 00:03:57.413
+limit window, set up after BAR assignment in chapter one.
+
+58
+00:03:57.413 --> 00:04:02.715
+ID routing is for configuration requests and every completion, and checks bus number ranges;
+
+59
+00:04:02.715 --> 00:04:06.000
+a completion finds its way home through its Requester ID.
+
+60
+00:04:06.000 --> 00:04:10.898
+Implicit routing is for messages only: the low three bits of Type name the direction,
+
+61
+00:04:10.898 --> 00:04:13.952
+such as toward the Root Complex or broadcast from it.
+
+62
+00:04:14.652 --> 00:04:18.213
+In Non-Flit Mode a completion header is always three DWs.
+
+63
+00:04:18.213 --> 00:04:24.896
+The Requester ID and tag are copied from the request, the completion is ID-routed home by the Requester ID,
+
+64
+00:04:24.896 --> 00:04:27.582
+and the tag tells which request it answers.
+
+65
+00:04:27.582 --> 00:04:33.829
+Completion Status gives the result: zero zero zero is success, zero zero one is unsupported request,
+
+66
+00:04:33.829 --> 00:04:40.388
+zero one zero means retry later and is used only for configuration, and one zero zero is completer abort.
+
+67
+00:04:40.388 --> 00:04:43.074
+The most misunderstood field is Byte Count.
+
+68
+00:04:43.074 --> 00:04:48.946
+It says how many bytes are still to come, including this completion, not the size of this one.
+
+69
+00:04:48.946 --> 00:04:55.692
+Lower Address is the low seven bits of the first valid byte's address, so the requester knows the alignment.
+
+70
+00:04:56.392 --> 00:04:58.378
+Now the answer to the prediction.
+
+71
+00:04:58.378 --> 00:05:04.277
+A large read may be answered by several completions, but splits may only happen at RCB boundaries,
+
+72
+00:05:04.277 --> 00:05:06.504
+and each payload must not exceed MPS.
+
+73
+00:05:06.504 --> 00:05:11.018
+The start ends in hex two zero, which is not on a sixty-four byte boundary.
+
+74
+00:05:11.018 --> 00:05:15.894
+If each completion is filled as far as allowed, the first could reach hex A zero,
+
+75
+00:05:15.894 --> 00:05:20.950
+but it must stop on an RCB multiple, hex eight zero, so it carries ninety-six bytes.
+
+76
+00:05:20.950 --> 00:05:26.547
+The second covers hex eight zero to hex one zero zero, a full one hundred twenty-eight bytes,
+
+77
+00:05:26.547 --> 00:05:29.075
+and the third carries the last thirty-two.
+
+78
+00:05:29.075 --> 00:05:34.071
+So at least three are needed, and the second one's Byte Count is one hundred sixty,
+
+79
+00:05:34.071 --> 00:05:35.937
+the amount left from it onward.
+
+80
+00:05:35.937 --> 00:05:42.016
+Another legal split is thirty-two, one twenty-eight, ninety-six, which gives two hundred twenty-four.
+
+81
+00:05:42.716 --> 00:05:49.403
+Starting with PCIe 6.0, Flit Mode packs TLPs into fixed-size flits, and the header was redesigned.
+
+82
+00:05:49.403 --> 00:05:50.495
+There is no Fmt;
+
+83
+00:05:50.495 --> 00:05:55.817
+a single eight-bit Type selects both the kind of TLP and the header base size.
+
+84
+00:05:55.817 --> 00:06:02.709
+Type 00h became the NOP TLP, so a memory read with a thirty-two-bit address now uses Type zero three.
+
+85
+00:06:02.709 --> 00:06:07.008
+Extra information, such as non-default byte enables or a PASID,
+
+86
+00:06:07.008 --> 00:06:10.215
+rides in zero to seven optional DWs called OHC.
+
+87
+00:06:10.215 --> 00:06:16.151
+The TD bit is replaced by a TS field in the header that describes the optional trailer.
+
+88
+00:06:16.151 --> 00:06:20.996
+Tags grow to fourteen bits, and unordered I/O exists only in Flit Mode.
+
+89
+00:06:21.716 --> 00:06:23.448
+Four common misconceptions.
+
+90
+00:06:23.448 --> 00:06:26.720
+First, configuration and I/O writes are not posted;
+
+91
+00:06:26.720 --> 00:06:28.580
+they always get a completion.
+
+92
+00:06:28.580 --> 00:06:33.841
+Second, Length counts DWs, not bytes, and zero means one thousand twenty-four DWs.
+
+93
+00:06:33.841 --> 00:06:39.871
+Third, Byte Count is not the size of this completion but how much is left, including this one.
+
+94
+00:06:39.871 --> 00:06:42.693
+Fourth, completions do not route by address;
+
+95
+00:06:42.693 --> 00:06:48.660
+they are ID-routed using the Requester ID, and Lower Address is only seven bits of alignment.
+
+96
+00:06:48.660 --> 00:06:52.316
+Also remember that RCB only says where splits may happen;
+
+97
+00:06:52.316 --> 00:06:55.652
+it does not force every completion to be that small.
+
+98
+00:06:56.352 --> 00:06:57.874
+Finally, back to the spec.
+
+99
+00:06:57.874 --> 00:07:04.311
+On a first pass, start with the transaction types in section two point one and the packet format overview in t
+
+100
+00:07:04.311 --> 00:07:05.657
+wo point one point two.
+
+101
+00:07:05.657 --> 00:07:10.982
+Then read the common header in two point two point one point one, the routing, byte enable,
+
+102
+00:07:10.982 --> 00:07:15.898
+tag and request rules in two point two point four through two point two point seven,
+
+103
+00:07:15.898 --> 00:07:21.926
+and completions and read splitting in two point two point nine and two point three point one point one.
+
+104
+00:07:21.926 --> 00:07:23.916
+Skim the Flit Mode header for now.
+
+105
+00:07:23.916 --> 00:07:28.656
+Next chapter covers flow control and ordering, and answers who may overtake whom.

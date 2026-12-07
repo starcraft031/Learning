@@ -3,62 +3,339 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>為什麼需要 CXL</title>
+<title>00 Slides</title>
 <link rel="stylesheet" href="../assets/slides.css">
 </head>
 <body data-ch="00">
-
 <div class="deck">
+
 <section class="slide title-slide">
-  <div class="kicker">CXL · Rev 3.2 · 00</div>
-  <h1><span class="zh">為什麼需要 CXL</span><span class="en">Why CXL exists</span></h1>
-  <div class="sub"><span class="zh">記憶體牆、快取一致性、加速器與記憶體擴充；CXL 如何建立在 PCIe 實體層之上（Flex Bus）。</span><span class="en">The memory wall, cache coherency, accelerators and memory expansion; how CXL rides on the PCIe PHY (Flex Bus).</span></div>
-  <aside class="notes"><p class="zh">這一章來看為什麼需要 CXL。記憶體牆、快取一致性、加速器與記憶體擴充；CXL 如何建立在 PCIe 實體層之上（Flex Bus）。</p><p class="en">This chapter looks at why CXL exists. The memory wall, cache coherency, accelerators and memory expansion; how CXL rides on the PCIe PHY (Flex Bus).</p></aside>
+  <div class="kicker">CXL · CHAPTER 00</div>
+  <h1><span class="zh">為什麼需要 CXL</span><span class="en">Why CXL Exists</span></h1>
+  <div class="sub"><span class="zh">同一個 PCIe 插槽，加上兩個一致性協定</span><span class="en">The same PCIe slot, plus two coherent protocols</span></div>
+  <div class="meta">Compute Express Link Specification 3.2 · §1.4–1.7, §2.0</div>
+  <aside class="notes">
+    <p class="zh">歡迎來到 CXL 規格導讀的第零章。CXL 沿用了 PCIe 的插槽、電氣特性和 I/O 協定，再加上兩個新協定：讓裝置一致性地快取主機記憶體的 CXL.cache，以及讓主機直接存取裝置記憶體的 CXL.mem。這一章要回答三個問題：為什麼需要它、光有 PCIe 為什麼不夠，以及一張 PCIe 插槽上的卡，是怎麼決定要跑 CXL 的。</p>
+    <p class="en">Welcome to chapter zero of the CXL spec guide. CXL reuses PCIe's slot, electricals and I/O protocol, and adds two new protocols: CXL.cache, which lets a device coherently cache host memory, and CXL.mem, which lets the host load and store device memory directly. This chapter answers three questions: why CXL is needed, why plain PCIe is not enough, and how a card in a PCIe slot ends up running CXL.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
-  <div class="card tl"><p class="zh">主機想把一塊外接記憶體加入系統實體位址空間。CPU 應該把它當成裝置 BAR 暫存器，還是映射成記憶體？</p><p class="en">A host wants to add external capacity to its system physical address space. Should its CPU treat that capacity as device registers or map it as memory?</p></div>
-  <aside class="notes"><p class="zh">主機想把一塊外接記憶體加入系統實體位址空間。CPU 應該把它當成裝置 BAR 暫存器，還是映射成記憶體？</p><p class="en">A host wants to add external capacity to its system physical address space. Should its CPU treat that capacity as device registers or map it as memory?</p></aside>
+  <h2><span class="zh">先預測一下</span><span class="en">Predict first</span></h2>
+  <div class="cols c73">
+    <div class="card tl">
+      <p class="zh">一張 CXL 記憶體擴充卡插在伺服器上看起來很普通的 PCIe x16 插槽（背後是支援 CXL 的 Root Port）。</p>
+      <p class="en">A CXL memory-expansion card is plugged into an ordinary-looking PCIe x16 slot on a server (backed by a CXL-capable root port).</p>
+      <p class="big"><span class="zh">誰決定這條 Link 跑 CXL？什麼時候？</span><span class="en">Who decides the link runs CXL, and when?</span></p>
+    </div>
+    <div class="card warn">
+      <p class="small">BIOS?</p><p class="small">OS driver?</p><p class="small"><span class="zh">還是別的？</span><span class="en">Something else?</span></p>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">先做一個預測。一張 CXL 記憶體擴充卡，插在伺服器上一個看起來完全普通的 PCIe x16 插槽。請問是誰決定這條 Link 要跑 CXL 而不是 PCIe？又是在什麼時候決定的？是 BIOS、作業系統的驅動程式，還是其他東西？先把你的答案寫下來，我們在講到 Flex Bus 的時候揭曉。</p>
+    <p class="en">Let's start with a prediction. A CXL memory-expansion card is plugged into a perfectly ordinary-looking PCIe x16 slot on a server. Who decides that this link runs CXL rather than PCIe, and when? Is it the BIOS, the operating system driver, or something else? Write your answer down. We will check it when we reach Flex Bus.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">外接記憶體可以擴充位址空間</span><span class="en">External memory can expand address space</span></h2>
-  <div class="card tl"><p class="zh">主機將可用 CXL 記憶體容量映射到系統位址空間之後，CPU 可使用一般記憶體載入與存放。平台也需要把主機位址導向正確連結和裝置。</p><p class="en">Once the host maps available CXL memory capacity into system address space, the CPU can use ordinary loads and stores. The platform must steer those addresses to the correct link and device.</p></div>
-  <aside class="notes"><p class="zh">主機將可用 CXL 記憶體容量映射到系統位址空間之後，CPU 可使用一般記憶體載入與存放。平台也需要把主機位址導向正確連結和裝置。</p><p class="en">Once the host maps available CXL memory capacity into system address space, the CPU can use ordinary loads and stores. The platform must steer those addresses to the correct link and device.</p></aside>
+  <h2><span class="zh">三個壓力</span><span class="en">Three pressures</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1680 580">
+    <g font-size="34" text-anchor="middle">
+      <rect x="20" y="30" width="520" height="250" rx="22" class="phy" stroke-width="4"/>
+      <text x="280" y="100" class="txt" font-weight="700"><tspan class="zh">記憶體牆</tspan><tspan class="en">Memory wall</tspan></text>
+      <text x="280" y="160" class="txt" font-size="30"><tspan class="zh">核心數成長快</tspan><tspan class="en">core counts grow fast</tspan></text>
+      <text x="280" y="210" class="txt" font-size="30"><tspan class="zh">DDR 通道數成長慢</tspan><tspan class="en">DDR channels grow slowly</tspan></text>
+      <rect x="580" y="30" width="520" height="250" rx="22" class="sw" stroke-width="4"/>
+      <text x="840" y="100" class="txt" font-weight="700"><tspan class="zh">擱淺記憶體</tspan><tspan class="en">Stranded memory</tspan></text>
+      <text x="840" y="160" class="txt" font-size="30"><tspan class="zh">A 機閒置的 DRAM</tspan><tspan class="en">idle DRAM in server A</tspan></text>
+      <text x="840" y="210" class="txt" font-size="30"><tspan class="zh">借不給 B 機</tspan><tspan class="en">can't be lent to B</tspan></text>
+      <rect x="1140" y="30" width="520" height="250" rx="22" class="dll" stroke-width="4"/>
+      <text x="1400" y="100" class="txt" font-weight="700"><tspan class="zh">一致性共享</tspan><tspan class="en">Coherent sharing</tspan></text>
+      <text x="1400" y="160" class="txt" font-size="30"><tspan class="zh">加速器與 CPU</tspan><tspan class="en">accelerators and CPUs</tspan></text>
+      <text x="1400" y="210" class="txt" font-size="30"><tspan class="zh">搬資料成本高</tspan><tspan class="en">copying data is costly</tspan></text>
+    </g>
+    <g class="s-muted" stroke-width="5"><line x1="280" y1="290" x2="280" y2="350"/><line x1="840" y1="290" x2="840" y2="350"/><line x1="1400" y1="290" x2="1400" y2="350"/></g>
+    <g font-size="32" text-anchor="middle">
+      <rect x="20" y="360" width="520" height="150" rx="18" class="fill-soft stroke-line" stroke-width="3"/>
+      <text x="280" y="425" class="txt" font-weight="700">Type 3 · CXL.mem</text><text x="280" y="475" class="txt-muted" font-size="28">§2.3, Fig. 1-7</text>
+      <rect x="580" y="360" width="520" height="150" rx="18" class="fill-soft stroke-line" stroke-width="3"/>
+      <text x="840" y="425" class="txt" font-weight="700">Pooling · MLD</text><text x="840" y="475" class="txt-muted" font-size="28">CXL 2.0+ · §2.4</text>
+      <rect x="1140" y="360" width="520" height="150" rx="18" class="fill-soft stroke-line" stroke-width="3"/>
+      <text x="1400" y="425" class="txt" font-weight="700">Type 1/2 · CXL.cache</text><text x="1400" y="475" class="txt-muted" font-size="28">§2.1, §2.2</text>
+    </g>
+    <text x="840" y="565" text-anchor="middle" class="txt-muted" font-size="26"><tspan class="zh">上排是業界背景；下排是規格中對應的功能</tspan><tspan class="en">Top: industry context · Bottom: the spec features that answer it</tspan></text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">CXL 要回應三個壓力。第一是記憶體牆：伺服器核心數成長很快，但一顆 CPU 能拉出的 DDR 通道數受限於腳位，成長很慢，每顆核心分到的記憶體越來越少，CXL 的答案是 Type 3 記憶體擴充。第二是擱淺記憶體：A 機閒置的記憶體借不給 B 機，CXL 2.0 起可以透過 Switch 做記憶體池化。第三是加速器需要和 CPU 一致性地共享資料，避免大量來回複製，這正是 CXL.cache 的用途。前兩點是業界常見說法，第三點規格在 2.1 和 2.2 節有明講。</p>
+    <p class="en">CXL answers three pressures. The first is the memory wall: core counts grow fast, but the number of DDR channels a CPU can carry is limited by pins and grows slowly, so each core gets less memory. CXL answers with Type 3 memory expanders. The second is stranded memory: idle DRAM in server A cannot be lent to server B. From CXL 2.0, switches allow memory pooling. The third is that accelerators need to share data coherently with the CPU instead of copying it back and forth, which is what CXL.cache is for. The first two are industry framing; the spec states the third itself in sections two point one and two point two.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">同一連結有不同協定</span><span class="en">Different protocols share the link</span></h2>
-  <div class="card dll"><p class="zh">CXL.io 負責組態和 I/O。CXL.cache 讓加速器和 host memory 的快取副本保持一致。CXL.mem 支援主機存取裝置所附的記憶體。</p><p class="en">CXL.io handles configuration and I/O. CXL.cache lets an accelerator keep coherent copies of host memory. CXL.mem lets the host access device-attached memory.</p></div>
-  <aside class="notes"><p class="zh">CXL.io 負責組態和 I/O。CXL.cache 讓加速器和 host memory 的快取副本保持一致。CXL.mem 支援主機存取裝置所附的記憶體。</p><p class="en">CXL.io handles configuration and I/O. CXL.cache lets an accelerator keep coherent copies of host memory. CXL.mem lets the host access device-attached memory.</p></aside>
+  <h2><span class="zh">光有 PCIe 為什麼不夠</span><span class="en">Why plain PCIe is not enough</span></h2>
+  <table>
+    <tr><th></th><th><span class="zh">只有 PCIe</span><span class="en">PCIe only</span></th><th><span class="zh">有了 CXL</span><span class="en">With CXL</span></th></tr>
+    <tr><td><span class="zh">裝置 → 主機記憶體</span><span class="en">Device → host memory</span></td><td><span class="zh">DMA 讀寫，但不能持有一致的快取副本</span><span class="en">DMA reads/writes, but no coherent cached copy</span></td><td><span class="lt dll">CXL.cache</span> <span class="zh">以 64 B 快取行一致性快取</span><span class="en">coherent 64-byte lines</span></td></tr>
+    <tr><td><span class="zh">主機 → 裝置記憶體</span><span class="en">Host → device memory</span></td><td><span class="zh">只能透過 BAR 做 MMIO（PDM）</span><span class="en">MMIO through a BAR only (PDM)</span></td><td><span class="lt phy">CXL.mem</span> <span class="zh">映射為 HDM，write-back 存取</span><span class="en">mapped as HDM, write-back</span></td></tr>
+    <tr><td><span class="zh">軟體負擔</span><span class="en">Software burden</span></td><td><span class="zh">緩衝區、doorbell、中斷、手動 flush</span><span class="en">buffers, doorbells, interrupts, flushes</span></td><td><span class="zh">硬體維持一致性</span><span class="en">hardware keeps coherency</span></td></tr>
+  </table>
+  <p class="small muted" style="margin-top:26px"><span class="zh">多數伺服器的 DMA 會 snoop CPU 快取；PCIe 缺的是「裝置加入一致性網域」。</span><span class="en">Most servers snoop DMA; what PCIe lacks is letting the device join the coherency domain.</span></p>
+  <aside class="notes">
+    <p class="zh">回想 PCIe 第零章，CPU 讀一次裝置 BAR，就是一個等 Completion 的 Memory Read。PCIe 給了我們讀和寫，卻沒有給快取一致性。裝置可以用 DMA 讀寫主機記憶體，卻不能持有一份會被通知更新的快取副本；主機也只能透過 BAR 存取裝置記憶體，不能把它當系統記憶體快取。要注意，多數伺服器的 DMA 其實會 snoop CPU 快取，所以單次 DMA 讀到的資料是新的；PCIe 真正缺的，是讓裝置加入一致性網域。</p>
+    <p class="en">Recall PCIe chapter zero: one CPU read of a device BAR is a memory read that waits for a completion. PCIe gives us reads and writes but not cache coherency. A device can read and write host memory with DMA, but it cannot keep a cached copy that is kept up to date. The host can reach device memory only through a BAR and cannot cache it as system memory. Note that most servers do snoop CPU caches for DMA, so a single DMA read returns current data. What PCIe really lacks is a way for the device to join the coherency domain.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">先問誰擁有記憶體</span><span class="en">Start with who owns the memory</span></h2>
-  <div class="card phy"><p class="zh">畫圖時先標出資料實際存放在主機端或裝置端，再標出誰發出請求、誰管理一致性。這能避免把 CXL.cache 與 CXL.mem 的常見方向混在一起。</p><p class="en">Mark where the data lives and who issues the request or manages coherence. This separates the common directions of CXL.cache and CXL.mem.</p></div>
-  <aside class="notes"><p class="zh">畫圖時先標出資料實際存放在主機端或裝置端，再標出誰發出請求、誰管理一致性。這能避免把 CXL.cache 與 CXL.mem 的常見方向混在一起。</p><p class="en">Mark where the data lives and who issues the request or manages coherence. This separates the common directions of CXL.cache and CXL.mem.</p></aside>
+  <h2><span class="zh">同一件工作，兩種做法</span><span class="en">The same job, two ways</span></h2>
+  <div class="cols">
+    <div class="card tl">
+      <h3><span class="zh">PCIe DMA 卸載</span><span class="en">PCIe DMA offload</span></h3>
+      <ol class="small" style="margin:0;padding-left:1.2em">
+        <li><span class="zh">CPU 準備緩衝區，寫 doorbell</span><span class="en">CPU fills a buffer, rings a doorbell</span></li>
+        <li><span class="zh">裝置 DMA 讀入、計算</span><span class="en">Device DMA-reads it, computes</span></li>
+        <li><span class="zh">DMA 寫回結果（本例複製整個緩衝區），再寫旗標</span><span class="en">DMA-writes the result (this example copies the buffer), then a flag</span></li>
+        <li><span class="zh">送中斷，CPU 讀結果</span><span class="en">Interrupt; CPU reads the result</span></li>
+      </ol>
+    </div>
+    <div class="card dll">
+      <h3><span class="zh">CXL.cache 一致性存取</span><span class="en">CXL.cache coherent access</span></h3>
+      <ol class="small" style="margin:0;padding-left:1.2em">
+        <li><span class="zh">CPU 在主機記憶體準備資料</span><span class="en">CPU prepares data in host memory</span></li>
+        <li><span class="zh">裝置以快取行讀入並快取</span><span class="en">Device reads and caches the lines</span></li>
+        <li><span class="zh">裝置就地更新結果記錄</span><span class="en">Device updates the record in place</span></li>
+        <li><span class="zh">裝置設完成旗標；CPU 讀取時主機 snoop 裝置取得最新值</span><span class="en">Device sets a done flag; when the CPU reads, the host snoops the device</span></li>
+      </ol>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">用同一個工作比較兩種做法：CPU 準備資料，加速器處理後更新一筆結果，再由 CPU 讀回。傳統 PCIe 卸載要靠 Producer-Consumer 的順序：裝置用 DMA 讀入資料，寫回結果後再寫一個旗標，最後送中斷通知 CPU。用 CXL.cache 時，裝置直接以快取行快取主機記憶體，就地更新結果，再設一個完成旗標；CPU 看到旗標去讀結果時，主機會 snoop 裝置拿到最新的值。一致性只保證讀到最新資料，工作何時完成仍要靠旗標這類同步；好處是不必複製整個緩衝區，也不用手動維護快取。</p>
+    <p class="en">Compare the same job done two ways. The CPU prepares data, an accelerator processes it and updates a result record, and the CPU reads the result. A classic PCIe offload relies on producer-consumer ordering: the device DMA-reads the data, writes back the result, then writes a flag, and finally interrupts the CPU. With CXL.cache, the device caches host memory in cache lines, updates the result in place, and then sets a done flag. When the CPU sees the flag and reads the result, the host snoops the device to get the latest value. Coherency only guarantees fresh data; knowing when the work is done still needs synchronization such as the flag. The gain is no full-buffer copies and no manual cache maintenance.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">通報能力與映射容量分成兩步</span><span class="en">Discover capabilities before mapping capacity</span></h2>
-  <div class="card sw"><p class="zh">PCIe 風格的列舉可讓主機找到 CXL 裝置和控制暫存器。若要使用記憶體，後續還要驗證拓樸與容量並配置位址解碼。</p><p class="en">PCIe-style enumeration locates CXL devices and control registers. Using device capacity also requires topology and capacity checks and configuration of address decoders.</p></div>
-  <aside class="notes"><p class="zh">PCIe 風格的列舉可讓主機找到 CXL 裝置和控制暫存器。若要使用記憶體，後續還要驗證拓樸與容量並配置位址解碼。</p><p class="en">PCIe-style enumeration locates CXL devices and control registers. Using device capacity also requires topology and capacity checks and configuration of address decoders.</p></aside>
+  <h2><span class="zh">三個協定</span><span class="en">Three protocols</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1680 560">
+    <defs>
+      <marker id="c6a" markerWidth="26" markerHeight="26" refX="22" refY="13" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L26,13 L0,26 z" class="c-tl"/></marker>
+      <marker id="c6b" markerWidth="26" markerHeight="26" refX="22" refY="13" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L26,13 L0,26 z" class="c-dll"/></marker>
+      <marker id="c6c" markerWidth="26" markerHeight="26" refX="22" refY="13" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L26,13 L0,26 z" class="c-phy"/></marker>
+    </defs>
+    <rect x="20" y="40" width="400" height="480" rx="26" class="acc" stroke-width="4"/>
+    <text x="220" y="260" text-anchor="middle" class="txt" font-size="44" font-weight="700">Host</text>
+    <text x="220" y="320" text-anchor="middle" class="txt-muted" font-size="30">CPU · Home Agent</text>
+    <rect x="1260" y="40" width="400" height="480" rx="26" class="sw" stroke-width="4"/>
+    <text x="1460" y="260" text-anchor="middle" class="txt" font-size="44" font-weight="700">Device</text>
+    <text x="1460" y="320" text-anchor="middle" class="txt-muted" font-size="30">cache · memory</text>
+    <g font-size="34">
+      <line x1="430" y1="120" x2="1250" y2="120" class="s-tl" stroke-width="8" marker-end="url(#c6a)" marker-start="url(#c6a)"/>
+      <text x="840" y="95" text-anchor="middle" class="txt" font-weight="700">CXL.io</text>
+      <text x="840" y="170" text-anchor="middle" class="txt-muted" font-size="28"><tspan class="zh">PCIe 式 I/O：列舉、設定、錯誤 · 每個裝置必備</tspan><tspan class="en">PCIe-style I/O: enumeration, config, errors · mandatory</tspan></text>
+      <line x1="1250" y1="280" x2="430" y2="280" class="s-dll" stroke-width="8" marker-end="url(#c6b)"/>
+      <text x="840" y="255" text-anchor="middle" class="txt" font-weight="700">CXL.cache</text>
+      <text x="840" y="330" text-anchor="middle" class="txt-muted" font-size="28"><tspan class="zh">裝置一致性地快取主機記憶體</tspan><tspan class="en">device coherently caches host memory</tspan></text>
+      <line x1="430" y1="440" x2="1250" y2="440" class="s-phy" stroke-width="8" marker-end="url(#c6c)"/>
+      <text x="840" y="415" text-anchor="middle" class="txt" font-weight="700">CXL.mem</text>
+      <text x="840" y="490" text-anchor="middle" class="txt-muted" font-size="28"><tspan class="zh">主機 load/store 裝置記憶體（HDM）</tspan><tspan class="en">host loads/stores device memory (HDM)</tspan></text>
+    </g>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">CXL 在同一條 Link 上跑三個協定。CXL.io 是以 PCIe 交易層為基礎的 I/O 協定，負責列舉、設定、錯誤回報這些事，每個 CXL 裝置都必須支援。CXL.cache 的方向是裝置發起，讓裝置一致性地快取主機記憶體。CXL.mem 的方向是主機發起，讓主機用一般的 load 和 store 存取裝置上的記憶體，這種記憶體叫做 HDM。看箭頭的方向，就能記住誰是發起者。</p>
+    <p class="en">CXL runs three protocols over one link. CXL.io is an I/O protocol based on the PCIe transaction layer. It handles enumeration, configuration and error reporting, and every CXL device must support it. CXL.cache is initiated by the device and lets it coherently cache host memory. CXL.mem is initiated by the host and lets it access device memory with ordinary loads and stores; that memory is called HDM. Follow the arrow direction to remember who initiates each protocol.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
-  <div class="card ok"><p class="zh">典型 CXL Type 3 裝置的控制介面由 CXL.io 探索，支援的記憶體容量則由系統配置後透過 CXL.mem 存取。配置視窗與記憶體解碼路徑各有用途。</p><p class="en">The host discovers a typical CXL Type 3 device through CXL.io. Once configured, its memory capacity is accessed with CXL.mem. Configuration accesses and the memory decode path serve different roles.</p></div>
-  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">CPU Load</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">CPU load</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">主機位址</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Host address</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">HDM 解碼器</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">HDM decoders</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">CXL.mem</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">CXL.mem</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">Type 3 記憶體</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Type 3 memory</text></svg></div>
-  <aside class="notes"><p class="zh">典型 CXL Type 3 裝置的控制介面由 CXL.io 探索，支援的記憶體容量則由系統配置後透過 CXL.mem 存取。配置視窗與記憶體解碼路徑各有用途。</p><p class="en">The host discovers a typical CXL Type 3 device through CXL.io. Once configured, its memory capacity is accessed with CXL.mem. Configuration accesses and the memory decode path serve different roles.</p></aside>
+  <h2><span class="zh">三種典型用途</span><span class="en">Three typical uses</span></h2>
+  <div class="cols c3">
+    <div class="card dll">
+      <h3>Type 1</h3>
+      <p class="small"><span class="lt tl">io</span> <span class="lt dll">cache</span></p>
+      <p class="small"><span class="zh">有快取、沒有對外記憶體的加速器，例如 SmartNIC</span><span class="en">Caching accelerator without exposed memory, e.g. a SmartNIC</span></p>
+    </div>
+    <div class="card sw">
+      <h3>Type 2</h3>
+      <p class="small"><span class="lt tl">io</span> <span class="lt dll">cache</span> <span class="lt phy">mem</span></p>
+      <p class="small"><span class="zh">有快取也有記憶體的加速器，例如 GPU、FPGA</span><span class="en">Accelerator with cache and memory, e.g. GPU, FPGA</span></p>
+    </div>
+    <div class="card phy">
+      <h3>Type 3</h3>
+      <p class="small"><span class="lt tl">io</span> <span class="lt phy">mem</span></p>
+      <p class="small"><span class="zh">記憶體擴充裝置：增加容量與頻寬</span><span class="en">Memory expander: more capacity and bandwidth</span></p>
+    </div>
+  </div>
+  <p class="small muted" style="margin-top:30px"><span class="zh">依規格 Figure 1-6、1-7、2-1 整理 · 下一章詳談</span><span class="en">After spec Figures 1-6, 1-7, 2-1 · details next chapter</span></p>
+  <aside class="notes">
+    <p class="zh">三個協定組合出三種典型用途。Type 1 是有快取、但沒有對主機開放記憶體的加速器，例如 SmartNIC，它用 CXL.io 和 CXL.cache。Type 2 是同時有快取和記憶體的加速器，例如 GPU 或 FPGA，三個協定都用。Type 3 是記憶體擴充裝置，只用 CXL.io 和 CXL.mem，用來增加主機的記憶體容量和頻寬。下一章會詳細說明這三種類型。</p>
+    <p class="en">The three protocols combine into three typical uses. Type 1 is an accelerator with a cache but no memory exposed to the host, such as a SmartNIC; it uses CXL.io and CXL.cache. Type 2 is an accelerator with both a cache and memory, such as a GPU or FPGA, and uses all three protocols. Type 3 is a memory expander that uses CXL.io and CXL.mem to add capacity and bandwidth to the host. The next chapter covers these three types in detail.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
-  <div class="card warn"><p class="zh">加速器要維護 host memory 的一致快取副本，用哪個協定？</p><p class="en">Which protocol lets an accelerator maintain coherent cached copies of host memory?</p></div>
-  <p class="zh">快取一致性關心同一位址的資料副本及其可見性。效能還取決於延遲、頻寬、拓樸及工作負載。</p><p class="en">Coherence governs copies of data at the same address and their visibility. Performance also depends on latency, bandwidth, topology, and workload.</p>
-  <aside class="notes"><p class="zh">加速器要維護 host memory 的一致快取副本，用哪個協定？快取一致性關心同一位址的資料副本及其可見性。效能還取決於延遲、頻寬、拓樸及工作負載。這一題的答案是CXL.cache。</p><p class="en">Which protocol lets an accelerator maintain coherent cached copies of host memory? Coherence governs copies of data at the same address and their visibility. Performance also depends on latency, bandwidth, topology, and workload. The answer is CXL.cache.</p></aside>
+  <h2><span class="zh">揭曉：Flex Bus 在 Link Training 時決定</span><span class="en">Answer: Flex Bus decides during link training</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1680 560">
+    <defs><marker id="c8a" markerWidth="26" markerHeight="26" refX="22" refY="13" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L26,13 L0,26 z" class="c-acc"/></marker></defs>
+    <g font-size="32" text-anchor="middle">
+      <rect x="20" y="60" width="280" height="130" rx="18" class="fill-soft stroke-line" stroke-width="3"/><text x="160" y="140" class="txt" font-weight="700">Detect</text>
+      <rect x="360" y="60" width="560" height="130" rx="18" class="acc" stroke-width="4"/><text x="640" y="115" class="txt" font-weight="700">Configuration · 2.5 GT/s</text><text x="640" y="160" class="txt-muted" font-size="28">modified TS1 / TS2</text>
+      <rect x="980" y="60" width="260" height="130" rx="18" class="fill-soft stroke-line" stroke-width="3"/><text x="1110" y="140" class="txt" font-weight="700">L0</text>
+      <rect x="1300" y="60" width="360" height="130" rx="18" class="dll" stroke-width="4"/><text x="1480" y="115" class="txt" font-weight="700">L0 · ≥ 8 GT/s</text><text x="1480" y="160" class="txt-muted" font-size="28">CXL traffic</text>
+    </g>
+    <g class="s-muted" stroke-width="5"><line x1="300" y1="125" x2="355" y2="125" marker-end="url(#c8a)"/><line x1="920" y1="125" x2="975" y2="125" marker-end="url(#c8a)"/><line x1="1240" y1="125" x2="1295" y2="125" marker-end="url(#c8a)"/></g>
+    <g font-size="30">
+      <text x="20" y="270" class="txt"><tspan font-weight="700">Phase 1</tspan>  <tspan class="zh">DSP 用 TS1 宣告能力（PCIe、io、cache、mem…）；USP 回覆想啟用的</tspan><tspan class="en">DSP advertises capabilities in TS1 (PCIe, io, cache, mem…); USP replies</tspan></text>
+      <text x="20" y="330" class="txt"><tspan font-weight="700">Phase 2</tspan>  <tspan class="zh">DSP 以 TS2 送出最終決定；USP 回送相同位元確認</tspan><tspan class="en">DSP sends the final decision in TS2; USP echoes it back</tspan></text>
+    </g>
+    <rect x="20" y="390" width="1640" height="140" rx="20" class="fill-soft stroke-line" stroke-width="3" style="fill:var(--ok-soft);stroke:var(--ok)"/>
+    <text x="840" y="450" text-anchor="middle" class="txt" font-size="34" font-weight="700"><tspan class="zh">由兩端硬體決定，不經過 OS · §6.4.1</tspan><tspan class="en">The hardware at both ends decides; the OS is not involved · §6.4.1</tspan></text>
+    <text x="840" y="500" text-anchor="middle" class="txt-muted" font-size="28"><tspan class="zh">韌體可預設要宣告的能力、停用協商或觸發重新訓練；交換本身由硬體完成</tspan><tspan class="en">Firmware can preset what is advertised, disable negotiation or retrain; the exchange itself is hardware</tspan></text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">現在揭曉預測題。CXL 不需要新插槽，Flex Bus Port 可以跑原生 PCIe 或 CXL，選擇發生在 Link Training。在 2.5 GT/s 的 Configuration 狀態，下游埠先用修改過的 TS1 宣告自己支援哪些協定，上游埠回覆想啟用的項目；接著下游埠用 TS2 送出最終決定，上游埠回送相同位元確認。所以答案是兩端硬體，不經過作業系統；韌體可以事先設定要宣告哪些能力、停用協商或觸發重新訓練，但 TS1 和 TS2 的交換本身由硬體完成。決定好之後，要等速度升到至少 8 GT/s，才真正開始跑 CXL 流量。</p>
+    <p class="en">Now the answer to the prediction. CXL needs no new slot: a Flex Bus port can run native PCIe or CXL, and the choice is made during link training. In the Configuration state at two point five gigatransfers per second, the downstream port advertises its supported protocols in modified TS1 ordered sets, and the upstream port replies with what it wants to enable. Then the downstream port sends its final decision in TS2s, and the upstream port echoes the same bits. So the hardware at both ends decides, without the operating system. Firmware can preset what is advertised, disable the negotiation or retrain the link, but the TS1 and TS2 exchange itself is done by hardware. CXL traffic starts only after the link reaches at least eight gigatransfers per second.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
-  <p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
-  <ul><li><span class="mono">§1.4–1.6</span> <span class="zh">先讀 CXL 的動機、Flex Bus Link 與分層。</span><span class="en">Read the motivation, Flex Bus link features, and layering first.</span></li><li><span class="mono">第 2、3 章 / Ch 2–3</span> <span class="zh">沿裝置類型接到交易層協定。</span><span class="en">Follow device types into the transaction protocols.</span></li></ul>
-  <p class="zh">接著閱讀第 01 章。</p><p class="en">Continue with Chapter 1.</p>
-  <aside class="notes"><p class="zh">先讀 CXL 的動機、Flex Bus Link 與分層。沿裝置類型接到交易層協定。接著閱讀第 01 章。</p><p class="en">Read the motivation, Flex Bus link features, and layering first. Follow device types into the transaction protocols. Continue with Chapter 1.</p></aside>
+  <h2><span class="zh">CXL 的分層</span><span class="en">The CXL stack</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1680 580">
+    <g font-size="32" text-anchor="middle">
+      <rect x="160" y="20" width="620" height="110" rx="14" class="tl" stroke-width="4"/><text x="470" y="70" class="txt" font-weight="700">CXL.io Transaction</text><text x="470" y="110" class="txt-muted" font-size="26">Ch. 3</text>
+      <rect x="900" y="20" width="620" height="110" rx="14" class="dll" stroke-width="4"/><text x="1210" y="70" class="txt" font-weight="700">CXL.cache + CXL.mem Transaction</text><text x="1210" y="110" class="txt-muted" font-size="26">Ch. 3</text>
+      <rect x="160" y="150" width="620" height="110" rx="14" class="tl" stroke-width="4"/><text x="470" y="200" class="txt" font-weight="700">CXL.io Link</text><text x="470" y="240" class="txt-muted" font-size="26">Ch. 4</text>
+      <rect x="900" y="150" width="620" height="110" rx="14" class="phy" stroke-width="4"/><text x="1210" y="200" class="txt" font-weight="700">CXL.cachemem Link</text><text x="1210" y="240" class="txt-muted" font-size="26">Ch. 4</text>
+      <rect x="160" y="290" width="1360" height="100" rx="14" class="sw" stroke-width="4"/><text x="840" y="352" class="txt" font-weight="700">ARB/MUX · Ch. 5</text>
+      <rect x="160" y="410" width="1360" height="100" rx="14" class="acc" stroke-width="4"/><text x="840" y="472" class="txt" font-weight="700"><tspan class="zh">Flex Bus 實體層（PCIe 電氣）· Ch. 6</tspan><tspan class="en">Flex Bus physical layer (PCIe electricals) · Ch. 6</tspan></text>
+    </g>
+    <text x="840" y="560" text-anchor="middle" class="txt-muted" font-size="28">§1.6 · Figure 1-9</text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">CXL 的交易層和鏈結層都一分為二。一半處理 CXL.io，基本上就是 PCIe 的交易層和資料鏈結層加上 CXL 的強化；另一半處理 CXL.cache 和 CXL.mem，這兩個協定在交易層和鏈結層是合在一起的，常被叫做 CXL.cachemem。兩條路徑在 ARB/MUX 匯合，交錯送上同一個 Flex Bus 實體層。這張圖也是規格的目錄：第三章交易層、第四章鏈結層、第五章 ARB/MUX、第六章實體層。</p>
+    <p class="en">CXL splits both the transaction layer and the link layer in two. One half handles CXL.io, which is essentially the PCIe transaction and data link layers plus CXL enhancements. The other half handles CXL.cache and CXL.mem, which are combined in the transaction and link layers and often called CXL.cachemem. The two paths meet at the ARB/MUX, which interleaves them onto one Flex Bus physical layer. The figure doubles as a table of contents: chapter three is the transaction layer, chapter four the link layers, chapter five the ARB/MUX, and chapter six the physical layer.</p>
+  </aside>
 </section>
+
+<section class="slide">
+  <h2><span class="zh">系統看到什麼？有多快？</span><span class="en">What does the system see? How fast?</span></h2>
+  <div class="cols c3" style="align-items:start">
+    <div class="card phy">
+      <h3>NUMA</h3>
+      <p class="small"><span class="zh">例如 RCD 流程中，每段 HDM 經 ACPI SRAT 呈現為只有記憶體的 NUMA 節點（§9.11.6）</span><span class="en">E.g. in the RCD flow, each HDM range is exposed via ACPI SRAT as a memory-only NUMA node (§9.11.6)</span></p>
+    </div>
+    <div class="card tl">
+      <h3><span class="zh">延遲</span><span class="en">Latency</span></h3>
+      <p class="small"><span class="zh">比本地 DRAM 慢。Table 13-2 建議 DDR Type 3 裝置腳位上 MemRd → MemData 80 ns（閒置、x16 64 GT/s、IDE 關閉；建議值）</span><span class="en">Slower than local DRAM. Table 13-2: 80 ns MemRd → MemData at a DDR Type 3 device's pins (idle, x16 64 GT/s, IDE off; a target)</span></p>
+    </div>
+    <div class="card dll">
+      <h3><span class="zh">頻寬</span><span class="en">Bandwidth</span></h3>
+      <p class="small"><span class="zh">x16：16 / 32 / 64 GT/s = 32 / 64 / 128 GB/s（單向原始）· 效率約 60–90%</span><span class="en">x16 at 16 / 32 / 64 GT/s = 32 / 64 / 128 GB/s raw, one direction · ~60–90% efficiency</span></p>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">作業系統會看到什麼？規格在 RCD 的列舉流程中提到，每段 HDM 會透過 ACPI SRAT 呈現為一個只有記憶體的 NUMA 節點，Linux 就把 CXL 記憶體當成沒有 CPU 的 NUMA 節點。延遲方面，CXL 記憶體比本地 DRAM 慢，因為多了 Link、序列化和裝置控制器；規格只給了建議值，例如 DDR 類型的 Type 3 裝置，在閒置系統、x16、64 GT/s、關閉 IDE 的條件下，腳位上從收到讀取到送出資料約八十奈秒，而且這只是建議值。頻寬方面，x16 Link 在三十二 GT/s 是單向六十四 GB/s 的原始速率，實際效率大約百分之六十到九十。</p>
+    <p class="en">What does the OS see? In its RCD enumeration flow, the spec says each HDM range is exposed through ACPI SRAT as a memory-only NUMA node, and Linux presents CXL memory as a CPU-less NUMA node. CXL memory is slower than local DRAM, because the link, serialization and the device controller add latency. The spec only gives recommended targets, such as about eighty nanoseconds from read to data at the pins of a DDR Type 3 device, in an idle system at x16 and sixty-four gigatransfers per second with IDE off, and even that is only a recommendation. For bandwidth, an x16 link at thirty-two gigatransfers per second has a raw rate of sixty-four gigabytes per second in each direction, with roughly sixty to ninety percent efficiency.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">算一算：加四張卡值得嗎？</span><span class="en">Work it out: are four cards worth it?</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1680 540">
+    <text x="20" y="60" class="txt" font-size="32" font-weight="700">8 × DDR5-4800 × 8 B ≈ 307 GB/s</text>
+    <rect x="20" y="90" width="1300" height="90" rx="12" class="acc" stroke-width="3"/>
+    <text x="670" y="148" text-anchor="middle" class="txt" font-size="32">DDR · 307</text>
+    <text x="20" y="260" class="txt" font-size="32" font-weight="700">4 × x16 × 32 GT/s ÷ 8 = 256 GB/s raw</text>
+    <rect x="20" y="290" width="1084" height="90" rx="12" class="phy" stroke-width="3" stroke-dasharray="14 10"/>
+    <rect x="20" y="290" width="652" height="90" rx="12" class="phy" stroke-width="4"/>
+    <text x="346" y="348" text-anchor="middle" class="txt" font-size="32">≥ 154</text>
+    <text x="890" y="348" text-anchor="middle" class="txt" font-size="32">≤ 230 GB/s</text>
+    <text x="20" y="460" class="txt" font-size="32"><tspan class="zh">比 8 個 DDR 通道少，但仍是可觀的增量，且容量大幅增加</tspan><tspan class="en">Less than 8 DDR channels, but a large increment, and much more capacity</tspan></text>
+    <text x="20" y="515" class="txt-muted" font-size="26"><tspan class="zh">理論峰值示意；裝置內部媒體也可能成為瓶頸</tspan><tspan class="en">Illustrative theoretical peaks; the device's media may also be a bottleneck</tspan></text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">來算一個例子。一顆 CPU 有八個 DDR5 4800 的通道，每個通道八位元組，理論峰值大約三百零七 GB/s。加上四張 x16、三十二 GT/s 的 Type 3 卡，原始速率是四乘十六乘三十二除以八，等於兩百五十六 GB/s，再乘上百分之六十到九十的效率，大約一百五十四到兩百三十 GB/s。比八個 DDR 通道少，但仍是可觀的增量，而且容量可以大幅增加。章節頁上的計算器可以讓你自己換數字試試。</p>
+    <p class="en">Let's work an example. A CPU with eight DDR5 4800 channels, eight bytes each, has a theoretical peak of about three hundred seven gigabytes per second. Add four x16 Type 3 cards at thirty-two gigatransfers per second: four times sixteen times thirty-two divided by eight is two hundred fifty-six gigabytes per second raw. With sixty to ninety percent efficiency that is about one hundred fifty-four to two hundred thirty. Less than the eight DDR channels, but a large increment, and capacity grows a lot. Try your own numbers with the calculator on the chapter page.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">簡史：1.0 到 3.2</span><span class="en">A short history: 1.0 to 3.2</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1680 520">
+    <line x1="60" y1="130" x2="1620" y2="130" class="s-muted" stroke-width="6"/>
+    <g font-size="34" text-anchor="middle">
+      <circle cx="120" cy="130" r="22" class="c-tl"/><text x="120" y="80" class="txt" font-weight="700">1.0/1.1</text><text x="120" y="200" class="txt-muted" font-size="26">2019</text>
+      <circle cx="480" cy="130" r="22" class="c-dll"/><text x="480" y="80" class="txt" font-weight="700">2.0</text><text x="480" y="200" class="txt-muted" font-size="26">2020</text>
+      <circle cx="840" cy="130" r="22" class="c-phy"/><text x="840" y="80" class="txt" font-weight="700">3.0</text><text x="840" y="200" class="txt-muted" font-size="26">2022</text>
+      <circle cx="1200" cy="130" r="22" class="c-sw"/><text x="1200" y="80" class="txt" font-weight="700">3.1</text><text x="1200" y="200" class="txt-muted" font-size="26">2023</text>
+      <circle cx="1560" cy="130" r="22" class="c-acc"/><text x="1560" y="80" class="txt" font-weight="700">3.2</text><text x="1560" y="200" class="txt-muted" font-size="26">2024</text>
+    </g>
+    <g font-size="27" text-anchor="middle">
+      <text x="120" y="270" class="txt"><tspan class="zh">首版；</tspan><tspan class="en">first;</tspan></text><text x="120" y="310" class="txt">RCD (1.1)</text>
+      <text x="480" y="270" class="txt"><tspan class="zh">單層 Switch</tspan><tspan class="en">1-level switch</tspan></text><text x="480" y="310" class="txt"><tspan class="zh">池化、MLD</tspan><tspan class="en">pooling, MLD</tspan></text><text x="480" y="350" class="txt">IDE</text>
+      <text x="840" y="270" class="txt">64 GT/s PAM4</text><text x="840" y="310" class="txt">256B Flit · BI</text><text x="840" y="350" class="txt">PBR · Fabric · P2P</text>
+      <text x="1200" y="270" class="txt">PBR routing · FM API</text><text x="1200" y="310" class="txt">TSP</text><text x="1200" y="350" class="txt">Ext. Metadata</text>
+      <text x="1560" y="270" class="txt">PPR · CHMU</text><text x="1560" y="310" class="txt"><tspan class="zh">效能監控</tspan><tspan class="en">perf events</tspan></text><text x="1560" y="350" class="txt"><tspan class="zh">勘誤 + ECN</tspan><tspan class="en">errata + ECNs</tspan></text>
+    </g>
+    <text x="840" y="460" text-anchor="middle" class="txt-muted" font-size="28"><tspan class="zh">每一版都向下相容 · CXL 3.2 參照 PCIe Base 6.2</tspan><tspan class="en">Each revision is backward compatible · CXL 3.2 references PCIe Base 6.2</tspan></text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">簡單看一下版本演進。1.0 在 2019 年發布，1.1 補上勘誤和相容性測試，今天所說的 RCD 模式就是以前的 1.1 模式。2.0 加入單層 Switch、跨主機的記憶體池化、多邏輯裝置，以及 IDE 加密。3.0 把速度加倍到 64 GT/s，使用 256 位元組的 Flit，並加入 Back-Invalidate、首次引入 PBR 交換架構的多層 Fabric，以及點對點存取。3.1 補上 PBR Fabric 的解碼、路由和管理 API，以及機密運算的 TSP，3.2 則是勘誤加上 RAS 和監控相關的增強。每一版都向下相容。</p>
+    <p class="en">A quick look at the revisions. 1.0 came out in 2019, and 1.1 added errata and compliance testing; today's RCD mode was formerly called 1.1 mode. 2.0 added single-level switching, pooling across hosts, multi-logical devices and IDE encryption. 3.0 doubled the rate to sixty-four gigatransfers per second with two hundred fifty-six byte flits, and added back-invalidate, multi-level fabrics with the first port-based routing, or PBR, switches, and peer-to-peer access. 3.1 defined PBR fabric decoding, routing and manager APIs, plus TSP for confidential computing, and 3.2 is errata plus RAS and monitoring enhancements. Every revision is backward compatible.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">常見誤解</span><span class="en">Common misconceptions</span></h2>
+  <div class="cols">
+    <div class="card warn">
+      <p class="small"><span class="zh">✗ CXL 要新插槽和新 PHY</span><span class="en">✗ CXL needs a new slot and PHY</span></p>
+      <p class="small"><span class="zh">✗ BIOS 或驅動把 Link 切到 CXL</span><span class="en">✗ BIOS or a driver switches the link to CXL</span></p>
+      <p class="small"><span class="zh">✗ CXL 會取代所有 PCIe 裝置</span><span class="en">✗ CXL will replace every PCIe device</span></p>
+      <p class="small"><span class="zh">✗ x16 64 GT/s = 128 GB/s 可用頻寬</span><span class="en">✗ x16 64 GT/s = 128 GB/s usable</span></p>
+    </div>
+    <div class="card ok">
+      <p class="small"><span class="zh">✓ 沿用 PCIe 電氣與外形</span><span class="en">✓ Uses PCIe electricals and form factors</span></p>
+      <p class="small"><span class="zh">✓ 兩端硬體在 Link Training 協商</span><span class="en">✓ Hardware negotiates during training</span></p>
+      <p class="small"><span class="zh">✓ 串流型裝置用 PCIe 就夠（§2.0）</span><span class="en">✓ Streaming devices are fine on PCIe (§2.0)</span></p>
+      <p class="small"><span class="zh">✓ 原始單向速率，效率約 60–90%</span><span class="en">✓ Raw one-way rate; ~60–90% efficiency</span></p>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">整理四個常見誤解。第一，CXL 不需要新插槽，Flex Bus 沿用 PCIe 的電氣特性和外形規格。第二，不是 BIOS 或驅動把 Link 切到 CXL，而是兩端硬體在 Link Training 時協商。第三，CXL 不會取代所有 PCIe 裝置，規格 2.0 節自己就說，處理資料串流的傳統裝置用 PCIe 就夠了。第四，x16 在 64 GT/s 的一百二十八 GB/s 是單向原始速率，不是可用的記憶體頻寬。</p>
+    <p class="en">Four common misconceptions. First, CXL does not need a new slot; Flex Bus uses PCIe electricals and form factors. Second, it is not the BIOS or a driver that switches the link to CXL; the hardware at both ends negotiates during link training. Third, CXL will not replace every PCIe device; section two point zero itself says traditional streaming devices are fine with PCIe. Fourth, one hundred twenty-eight gigabytes per second for x16 at sixty-four gigatransfers is the raw one-way rate, not usable memory bandwidth.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">回到規格</span><span class="en">Back to the spec</span></h2>
+  <table>
+    <tr><th>§</th><th><span class="zh">內容</span><span class="en">Content</span></th><th></th></tr>
+    <tr><td class="mono">1.4.1, 1.4.2</td><td><span class="zh">CXL 是什麼、三個協定、Flex Bus</span><span class="en">What CXL is, three protocols, Flex Bus</span></td><td><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+    <tr><td class="mono">1.5, 1.6</td><td><span class="zh">速率與寬度、分層（Fig. 1-9）</span><span class="en">Rates and widths, layering (Fig. 1-9)</span></td><td><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+    <tr><td class="mono">1.7, 2.0</td><td><span class="zh">各章摘要、裝置類型總覽</span><span class="en">Chapter summaries, device types</span></td><td><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+    <tr><td class="mono">6.4.1</td><td><span class="zh">PCIe / CXL 模式選擇</span><span class="en">PCIe vs CXL mode selection</span></td><td><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+    <tr><td class="mono">13.1</td><td><span class="zh">頻寬表與延遲建議值</span><span class="en">Bandwidth and latency targets</span></td><td><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+  </table>
+  <p class="small muted" style="margin-top:30px"><span class="zh">下一章：三種裝置、三個協定</span><span class="en">Next: three device types, three protocols</span></p>
+  <aside class="notes">
+    <p class="zh">最後回到規格。第一次閱讀時，先讀第一章的 1.4.1 和 1.4.2 節，了解 CXL 是什麼和 Flex Bus；接著讀 1.5 節的速率和寬度、1.6 節的分層圖，再讀 1.7 節的各章摘要，它就是整本規格的地圖，以及 2.0 節的裝置類型總覽。6.4.1 節的模式協商和 13.1 節的效能表先略讀。下一章我們要仔細看 Type 1、2、3 三種裝置，以及三個協定怎麼分工。</p>
+    <p class="en">Finally, back to the spec. On a first pass, read sections one point four point one and one point four point two for what CXL is and Flex Bus. Then read section one point five for rates and widths, one point six for the layering figure, one point seven for the chapter summaries, which are a map of the whole spec, and two point zero for the device type overview. Skim the mode negotiation in six point four point one and the performance tables in thirteen point one. Next chapter looks closely at Type 1, 2 and 3 devices and how the three protocols divide the work.</p>
+  </aside>
+</section>
+
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/slides.js"></script>

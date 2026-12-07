@@ -30,7 +30,7 @@ pip install edge-tts playwright      # plus ffmpeg on PATH and Google Chrome ins
 python PCIe/tools/build_video.py                  # all PCIe chapters, zh + en
 python CXL/tools/build_video.py 05-hdm-decoders   # one chapter
 ```
-Narration comes from each slide's `<aside class="notes">`. [README_gpu.md](README_gpu.md) describes the Windows offline workflow. See [AUTHORING.md](PCIe/AUTHORING.md) for content conventions.
+Narration comes from each slide's `<aside class="notes">`. [README_gpt.md](README_gpt.md) describes the Windows offline workflow. See [AUTHORING.md](PCIe/AUTHORING.md) for content conventions.
 
 ## Note
 Keep local specification files in `spec/`, which Git ignores. The courses cite the [PCI-SIG baseline](https://pcisig.com/PCIExpress/Spec/Base/_6.4) and the [CXL Consortium specifications](https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf).
