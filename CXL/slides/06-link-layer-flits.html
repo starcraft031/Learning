@@ -3,62 +3,342 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Link Layer、Flit、ARB/MUX 與 Flex Bus</title>
+<title>06 Slides</title>
 <link rel="stylesheet" href="../assets/slides.css">
 </head>
 <body data-ch="06">
-
 <div class="deck">
+
 <section class="slide title-slide">
-  <div class="kicker">CXL · Rev 3.2 · 06</div>
-  <h1><span class="zh">Link Layer、Flit、ARB/MUX 與 Flex Bus</span><span class="en">Link layer, flits, ARB/MUX &amp; Flex Bus</span></h1>
-  <div class="sub"><span class="zh">68B 與 256B Flit、Slot 與重送、ARB/MUX 的 vLSM，以及 PCIe/CXL 模式協商。</span><span class="en">68B vs 256B flits, slots and retry, ARB/MUX vLSMs, and PCIe/CXL mode negotiation.</span></div>
-  <aside class="notes"><p class="zh">這一章來看Link Layer、Flit、ARB/MUX 與 Flex Bus。68B 與 256B Flit、Slot 與重送、ARB/MUX 的 vLSM，以及 PCIe/CXL 模式協商。</p><p class="en">This chapter looks at link layer, flits, ARB/MUX &amp; Flex Bus. 68B vs 256B flits, slots and retry, ARB/MUX vLSMs, and PCIe/CXL mode negotiation.</p></aside>
+  <div class="kicker">CXL · CHAPTER 06</div>
+  <h1><span class="zh">Link Layer、Flit、ARB/MUX 與 Flex Bus</span><span class="en">Link Layer, Flits, ARB/MUX &amp; Flex Bus</span></h1>
+  <div class="sub"><span class="zh">三個協定怎麼共用一條 Link，以及 68B 與 256B Flit 的差別</span><span class="en">How three protocols share one link, and how 68B and 256B flits differ</span></div>
+  <div class="meta">Compute Express Link Specification Rev 3.2 · Ch 4, §5.1, §6.2, §6.4.1</div>
+  <aside class="notes">
+    <p class="zh">歡迎來到 CXL 規格導讀第六章。前幾章都在交易層，看 CXL.io、CXL.cache 和 CXL.mem 的訊息。這一章往下走，看這些訊息怎麼裝進 Flit、怎麼在出錯時重送，以及三個協定怎麼共用同一條實體 Link。重點是兩種 Flit 格式：CXL 2.0 的 68B Flit，和 CXL 3.0 起的 256B Flit。兩者的差別不只是大小，連誰負責重送都不一樣。</p>
+    <p class="en">Welcome to chapter six of the CXL spec guide. So far we've stayed in the transaction layer, looking at CXL.io, CXL.cache and CXL.mem messages. Now we go down a level: how those messages are packed into flits, how they're resent after errors, and how three protocols share one physical link. The focus is two flit formats: the 68B flit from CXL 2.0, and the 256B flit from CXL 3.0 on. They differ in more than size; even the layer responsible for retry changes.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
-  <div class="card tl"><p class="zh">分析一段 CXL trace，記錄中同時出現 CXL.io 流量及 CXL.mem 請求。為何要先確認 Flit mode？</p><p class="en">A CXL trace shows CXL.io traffic and CXL.mem requests. Why should you check the flit mode first?</p></div>
-  <aside class="notes"><p class="zh">分析一段 CXL trace，記錄中同時出現 CXL.io 流量及 CXL.mem 請求。為何要先確認 Flit mode？</p><p class="en">A CXL trace shows CXL.io traffic and CXL.mem requests. Why should you check the flit mode first?</p></aside>
+  <h2><span class="zh">先預測</span><span class="en">Make a prediction</span></h2>
+  <div class="cols">
+    <div class="card warn">
+      <h3><span class="zh">主機 A：CXL 2.0</span><span class="en">Host A: CXL 2.0</span></h3>
+      <ul class="small">
+        <li><span class="zh">不支援 PCIe Flit Mode</span><span class="en">no PCIe Flit Mode</span></li>
+        <li>32 GT/s x16</li>
+      </ul>
+    </div>
+    <div class="card tl">
+      <h3><span class="zh">主機 B：CXL 3.x</span><span class="en">Host B: CXL 3.x</span></h3>
+      <ul class="small">
+        <li><span class="zh">PCIe Flit Mode＋Latency-Optimized</span><span class="en">PCIe Flit Mode + latency-optimized</span></li>
+        <li>32 GT/s x16</li>
+      </ul>
+    </div>
+  </div>
+  <p class="small muted" style="margin-top:20px"><span class="zh">兩台主機都不支援 PBR；兩條 Link 都支援 68B／VH，並啟用 CXL.mem</span><span class="en">neither host supports PBR; both links support 68B / VH and enable CXL.mem</span></p>
+  <p class="small" style="margin-top:12px"><span class="zh">同一張 Type 3 卡（支援 PCIe Flit Mode、LOpt）：① 各用哪種 Flit？② CXL.mem CRC 錯了誰重送？③ 主機 A 能用 BISnp 嗎？</span><span class="en">Same Type 3 card (PCIe Flit Mode, LOpt): ① which flit? ② who resends after a CXL.mem CRC error? ③ can host A use BISnp?</span></p>
+  <aside class="notes">
+    <p class="zh">先做個預測。同一張 CXL 3.x 的 Type 3 記憶體卡，支援 PCIe Flit Mode 和 Latency-Optimized 256B Flit。把它插在兩台主機上，兩條 Link 都訓練到 32 GT/s x16。主機 A 是 CXL 2.0 平台，不支援 PCIe Flit Mode；主機 B 是 CXL 3.x 平台，兩種都支援。兩台主機都不支援 PBR，兩條 Link 都會啟用 CXL.mem。請想一想：兩條 Link 各用哪種 Flit？某個 CXL.mem Flit 的 CRC 錯了，各由誰重送？主機 A 那條 Link 能用 Back-Invalidate Snoop 嗎？</p>
+    <p class="en">Let's start with a prediction. One CXL 3.x Type 3 memory card supports PCIe Flit Mode and latency-optimized 256B flits. Plug it into two hosts; both links train to 32 GT/s x16. Host A is a CXL 2.0 platform without PCIe Flit Mode; host B is a CXL 3.x platform that supports both. Neither host supports PBR, and both links enable CXL.mem. Which flit does each link use? If a CXL.mem flit fails its CRC, who resends it in each case? And can host A's link use Back-Invalidate Snoop?</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">分清交易和 Link Layer</span><span class="en">Separate transactions from the link layer</span></h2>
-  <div class="card tl"><p class="zh">Transaction Layer 定義訊息含義，Link Layer 處理可靠傳輸及封裝。先判斷 trace 看到的是 Opcode、Flit 欄位或實體層訓練符號。</p><p class="en">The transaction layer defines message meaning. The link layer handles packaging and reliable transfer. First determine whether a trace shows an opcode, a flit field, or a physical training symbol.</p></div>
-  <aside class="notes"><p class="zh">Transaction Layer 定義訊息含義，Link Layer 處理可靠傳輸及封裝。先判斷 trace 看到的是 Opcode、Flit 欄位或實體層訓練符號。</p><p class="en">The transaction layer defines message meaning. The link layer handles packaging and reliable transfer. First determine whether a trace shows an opcode, a flit field, or a physical training symbol.</p></aside>
+  <h2><span class="zh">分層：兩個 Link Layer、一個 ARB/MUX</span><span class="en">Layers: two link layers, one ARB/MUX</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 520">
+    <defs><marker id="c3a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-acc"/></marker></defs>
+    <g font-size="32" text-anchor="middle">
+      <rect x="60" y="20" width="660" height="110" rx="16" class="dll" stroke-width="3"/><text x="390" y="68" class="txt" font-weight="700">CXL.io Link Layer</text><text x="390" y="110" class="txt-muted" font-size="26">= PCIe DLL (68B: LCRC, Ack/Nak)</text>
+      <rect x="880" y="20" width="660" height="110" rx="16" class="tl" stroke-width="3"/><text x="1210" y="68" class="txt" font-weight="700">CXL.cachemem Link Layer</text><text x="1210" y="110" class="txt-muted" font-size="26">CXL.cache + CXL.mem share it</text>
+      <rect x="60" y="200" width="1480" height="110" rx="16" class="sw" stroke-width="3"/><text x="800" y="248" class="txt" font-weight="700">ARB/MUX</text><text x="800" y="290" class="txt-muted" font-size="26">arbitrate · multiplex · one vLSM per link layer · ALMPs</text>
+      <rect x="60" y="380" width="1480" height="110" rx="16" class="phy" stroke-width="3"/><text x="800" y="428" class="txt" font-weight="700">Flex Bus Physical Layer</text><text x="800" y="470" class="txt-muted" font-size="26">PCIe electrical · CXL logical PHY deltas</text>
+    </g>
+    <g class="s-acc" fill="none" stroke-width="5"><path d="M390 130 V192" marker-end="url(#c3a)"/><path d="M1210 130 V192" marker-end="url(#c3a)"/><path d="M800 310 V372" marker-end="url(#c3a)"/></g>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">CXL 的三個協定並不是各有一套堆疊。CXL.io 的 Link Layer 就是 PCIe 的 Data Link Layer；在 68B 模式，TLP 照樣有 LCRC 和 Ack/Nak。CXL.cache 和 CXL.mem 共用一個 CXL.cachemem Link Layer，以固定大小的 Flit 傳輸。兩個 Link Layer 往下都交給 ARB/MUX，由它仲裁、多工到同一條 Flex Bus 實體層。Flex Bus 的電氣部分就是 PCIe，邏輯部分在 PCIe 之上加了 CXL 的差異。PCIe 模式時，ARB/MUX 被旁路。</p>
+    <p class="en">CXL's three protocols don't each get a full stack. The CXL.io link layer is simply the PCIe Data Link Layer, so in 68B mode TLPs still get an LCRC and Ack/Nak. CXL.cache and CXL.mem share one CXL.cachemem link layer that moves fixed-size flits. Both link layers hand their output to the ARB/MUX, which arbitrates and multiplexes it onto a single Flex Bus physical layer. Flex Bus is electrically PCIe, and its logical PHY adds CXL-specific deltas on top of PCIe. In PCIe mode, the ARB/MUX is bypassed.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">68B 與 256B 有各自格式</span><span class="en">68B and 256B have distinct formats</span></h2>
-  <div class="card dll"><p class="zh">CXL.cachemem 的 68B 與 256B Flit 有各自的 packing 和 Link 保護方式。實際支援取決於兩端能力與協商。</p><p class="en">The 68B and 256B formats for CXL.cachemem have distinct packing and link protection. Actual use depends on both ends&#x27; capabilities and negotiation.</p></div>
-  <aside class="notes"><p class="zh">CXL.cachemem 的 68B 與 256B Flit 有各自的 packing 和 Link 保護方式。實際支援取決於兩端能力與協商。</p><p class="en">The 68B and 256B formats for CXL.cachemem have distinct packing and link protection. Actual use depends on both ends&#x27; capabilities and negotiation.</p></aside>
+  <h2><span class="zh">兩種 Flit 模式</span><span class="en">Two flit modes</span></h2>
+  <table>
+    <tr><th></th><th><span class="zh">68B Flit</span><span class="en">68B flit</span></th><th><span class="zh">256B Flit</span><span class="en">256B flit</span></th></tr>
+    <tr><td><span class="zh">版本</span><span class="en">Since</span></td><td>CXL 1.1 / 2.0</td><td>CXL 3.0</td></tr>
+    <tr><td><span class="zh">速度</span><span class="en">Speed</span></td><td>8 / 16 / 32 GT/s</td><td><span class="zh">8～64 GT/s；64 必用</span><span class="en">8–64 GT/s; required at 64</span></td></tr>
+    <tr><td><span class="zh">基礎</span><span class="en">Based on</span></td><td><span class="zh">PCIe 非 Flit（128b/130b）</span><span class="en">PCIe non-flit (128b/130b)</span></td><td>PCIe Flit Mode</td></tr>
+    <tr><td><span class="zh">cachemem 重送</span><span class="en">cachemem retry</span></td><td><span class="zh">Link Layer（LLR）</span><span class="en">link layer (LLR)</span></td><td><span class="zh">實體層（Replay）</span><span class="en">physical layer (replay)</span></td></tr>
+    <tr><td><span class="zh">只有這裡有</span><span class="en">Only here</span></td><td>—</td><td>CacheID · BISnp · PBR</td></tr>
+  </table>
+  <aside class="notes">
+    <p class="zh">Flit 格式有兩大類，訓練時決定，整條 Link 的所有協定都用同一種。68B Flit 來自 CXL 1.1 和 2.0，最高 32 GT/s，建立在 PCIe 的 128b/130b 編碼上，CXL.cachemem 自己做 CRC 和重送。256B Flit 從 CXL 3.0 開始，可以用在任何速度，超過 32 GT/s 時一定要用；它沿用 PCIe Flit Mode，CRC、FEC 和重送都搬到實體層。CacheID、Back-Invalidate Snoop 和 Port Based Routing 只能在 256B Flit 使用。</p>
+    <p class="en">There are two families of flit format. Training picks one, and every protocol on the link uses it. The 68B flit comes from CXL 1.1 and 2.0, runs up to 32 GT/s on PCIe 128b/130b encoding, and CXL.cachemem does its own CRC and retry. The 256B flit starts in CXL 3.0, works at any speed and is required above 32 GT/s. It builds on PCIe Flit Mode, which moves CRC, FEC and retry into the physical layer. CacheID, Back-Invalidate Snoop and Port Based Routing exist only with 256B flits.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">ARB/MUX 共享實體連結</span><span class="en">ARB/MUX shares a physical link</span></h2>
-  <div class="card phy"><p class="zh">有多種協定流量可送時，ARB/MUX 依模式執行仲裁與多工，對端再依封裝規則拆分。它與交易層協定各有責任。</p><p class="en">When several protocol flows are ready, ARB/MUX arbitrates and multiplexes according to mode. The receiver separates the streams according to framing rules.</p></div>
-  <aside class="notes"><p class="zh">有多種協定流量可送時，ARB/MUX 依模式執行仲裁與多工，對端再依封裝規則拆分。它與交易層協定各有責任。</p><p class="en">When several protocol flows are ready, ARB/MUX arbitrates and multiplexes according to mode. The receiver separates the streams according to framing rules.</p></aside>
+  <h2><span class="zh">68B Flit：4 個 16B Slot</span><span class="en">The 68B flit: four 16B slots</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 440">
+    <g font-size="28" text-anchor="middle">
+      <text x="300" y="60" class="txt-muted" font-size="26">Slot 0 (16B)</text>
+      <text x="1000" y="60" class="txt-muted" font-size="26">CXL.cachemem link layer: 528 bits = 64B + 2B CRC</text>
+      <rect x="40" y="80" width="100" height="110" class="sw" stroke-width="3"/><text x="90" y="130" class="txt">PID</text><text x="90" y="168" class="txt-muted" font-size="24">2B</text>
+      <rect x="140" y="80" width="110" height="110" class="acc" stroke-width="3"/><text x="195" y="130" class="txt">Hdr</text><text x="195" y="168" class="txt-muted" font-size="24">4B</text>
+      <rect x="250" y="80" width="300" height="110" class="tl" stroke-width="3"/><text x="400" y="130" class="txt">Slot 0 body</text><text x="400" y="168" class="txt-muted" font-size="24">12B</text>
+      <rect x="550" y="80" width="300" height="110" class="tl" stroke-width="3"/><text x="700" y="145" class="txt">G-Slot 1</text>
+      <rect x="850" y="80" width="300" height="110" class="tl" stroke-width="3"/><text x="1000" y="145" class="txt">G-Slot 2</text>
+      <rect x="1150" y="80" width="300" height="110" class="tl" stroke-width="3"/><text x="1300" y="145" class="txt">G-Slot 3</text>
+      <rect x="1450" y="80" width="110" height="110" class="dll" stroke-width="3"/><text x="1505" y="145" class="txt">CRC</text>
+      <text x="90" y="230" class="txt-muted" font-size="24">ARB/MUX</text>
+    </g>
+    <g font-size="30">
+      <text x="40" y="300" class="txt">Hdr: Type · Ak · BE · Sz · ReqCrd · DataCrd · RspCrd · slot formats</text>
+      <text x="40" y="355" class="txt">PID: FFFFh CXL.io · 5555h CXL.cachemem · 9999h NULL · CCCCh ALMP</text>
+      <text x="40" y="410" class="txt-muted" font-size="28">CXL.cachemem layout · All Data Flit: four 16B data chunks, no header</text>
+    </g>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">68B 的名字來自線上的大小。CXL.cachemem Link Layer 產生 528 bits：64 bytes 的 Slot，加上 2 bytes 的 CRC；ARB/MUX 再在前面加 2 bytes 的 Protocol ID。對 CXL.cachemem 來說，64 bytes 分成 4 個 16 bytes 的 Slot。Slot 0 的前 4 bytes 是 Flit Header，裡面有 Ack、三種 Credit 歸還，以及各 Slot 的格式代碼。Protocol ID 告訴接收端這個 Flit 屬於誰：FFFFh 是 CXL.io，5555h 是 CXL.cachemem，CCCCh 是 ALMP。如果四個 Slot 全是資料，就是沒有 Header 的 All Data Flit。</p>
+    <p class="en">The name 68B comes from the size on the wire. The CXL.cachemem link layer produces 528 bits: 64 bytes of slots plus 2 bytes of CRC. The ARB/MUX adds a 2-byte Protocol ID in front. For CXL.cachemem, the 64 bytes form four 16-byte slots. The first 4 bytes of slot 0 are the flit header, holding the Ack bit, three kinds of credit return and each slot's format code. The Protocol ID says whose flit it is: FFFFh for CXL.io, 5555h for CXL.cachemem, CCCCh for ALMPs. When all four slots are data, it's an all data flit with no header.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">錯誤處理依承載模式</span><span class="en">Recovery follows the transport mode</span></h2>
-  <div class="card sw"><p class="zh">遇到錯誤先確認是 Link 保護、重送或交易回應。依當前模式讀 CRC、FEC 與 retry 規則，並用 Flit 識別資訊追蹤重送。</p><p class="en">On error, identify whether you are seeing link protection, retry, or a transaction response. Use the selected mode&#x27;s CRC, FEC, and retry rules to follow the affected flit.</p></div>
-  <aside class="notes"><p class="zh">遇到錯誤先確認是 Link 保護、重送或交易回應。依當前模式讀 CRC、FEC 與 retry 規則，並用 Flit 識別資訊追蹤重送。</p><p class="en">On error, identify whether you are seeing link protection, retry, or a transaction response. Use the selected mode&#x27;s CRC, FEC, and retry rules to follow the affected flit.</p></aside>
+  <h2><span class="zh">256B Flit：Standard 與 Latency-Optimized</span><span class="en">256B flits: standard and latency-optimized</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 470">
+    <text x="40" y="45" class="txt" font-size="32" font-weight="700">Standard 256B (CXL.cachemem)</text>
+    <g font-size="26" text-anchor="middle">
+      <rect x="40" y="65" width="40" height="100" class="phy" stroke-width="2"/>
+      <rect x="80" y="65" width="80" height="100" class="tl" stroke-width="2"/><text x="120" y="125" class="txt">S0</text>
+      <rect x="160" y="65" width="1220" height="100" class="tl" stroke-width="2"/><text x="770" y="125" class="txt">Slots 1–14 (16B G-Slots)</text>
+      <rect x="1380" y="65" width="30" height="100" class="sw" stroke-width="2"/>
+      <rect x="1410" y="65" width="80" height="100" class="phy" stroke-width="2"/><text x="1450" y="125" class="txt" font-size="22">CRC</text>
+      <rect x="1490" y="65" width="70" height="100" class="phy" stroke-width="2"/><text x="1525" y="125" class="txt" font-size="22">FEC</text>
+    </g>
+    <text x="40" y="205" class="txt-muted" font-size="26">2B HDR · 14B H-Slot · 14 × 16B · 2B CRD · 8B CRC · 6B FEC → PHY owns 16B</text>
+    <text x="40" y="275" class="txt" font-size="32" font-weight="700">Latency-Optimized (two 128B halves)</text>
+    <g font-size="26" text-anchor="middle">
+      <rect x="40" y="295" width="40" height="100" class="phy" stroke-width="2"/>
+      <rect x="80" y="295" width="680" height="100" class="tl" stroke-width="2"/><text x="420" y="355" class="txt">S0–S6, part of S7</text>
+      <rect x="760" y="295" width="60" height="100" class="phy" stroke-width="2"/><text x="790" y="355" class="txt" font-size="22">CRC</text>
+      <rect x="820" y="295" width="530" height="100" class="tl" stroke-width="2"/><text x="1085" y="355" class="txt">S8 (10B), rest of S7, S9–S14</text>
+      <rect x="1350" y="295" width="30" height="100" class="sw" stroke-width="2"/>
+      <rect x="1380" y="295" width="30" height="100" class="tl" stroke-width="2"/>
+      <rect x="1410" y="295" width="75" height="100" class="phy" stroke-width="2"/><text x="1447" y="355" class="txt" font-size="22">FEC</text>
+      <rect x="1485" y="295" width="75" height="100" class="phy" stroke-width="2"/><text x="1522" y="355" class="txt" font-size="22">CRC</text>
+    </g>
+    <text x="40" y="440" class="txt-muted" font-size="26">each half has a 6B CRC → use the first half early · tail: CRD, last 2B of S8, FEC, CRC · no PBR</text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">256B Flit 有兩種。Standard 256B 裡，實體層管 16 bytes：2 bytes 的 Flit Header、8 bytes 的 CRC 和 6 bytes 的 FEC；其餘是一個 14 bytes 的 H-Slot、14 個 16 bytes 的 G-Slot，以及 2 bytes 的 Credit 歸還。Latency-Optimized 把 Flit 分成兩個 128 bytes 的半邊，各有 6 bytes 的 CRC。沒有錯誤時，接收端不必等整個 Flit 到齊，就能先使用前半。代價是 Slot 8 縮成 12 bytes，Slot 7 跨在兩半之間，而且 PBR 訊息不能用這種格式。</p>
+    <p class="en">There are two kinds of 256B flit. In the standard one, the physical layer owns 16 bytes: a 2-byte flit header, an 8-byte CRC and a 6-byte FEC. The rest is a 14-byte H-slot, fourteen 16-byte G-slots and 2 bytes of credit return. The latency-optimized flit splits into two 128-byte halves, each with its own 6-byte CRC. With no error, the receiver can use the first half before the whole flit arrives. The cost: slot 8 shrinks to 12 bytes, slot 7 straddles the halves, and PBR messages can't use this format.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
-  <div class="card ok"><p class="zh">不同運作模式有不同的 Flit 格式、封裝、CRC 與重送規則。先確認訓練結果及目前模式，再依對應章節解碼。</p><p class="en">Different modes select different flit formats, framing, CRC, and retry rules. Confirm link negotiation and the active mode before choosing the correct decoder rules.</p></div>
-  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">協定訊息</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Protocol messages</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">待送流量</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Queued traffic</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">ARB/MUX</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">ARB/MUX</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">依模式封裝</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Frame by mode</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">Flex Bus Link</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Flex Bus link</text></svg></div>
-  <aside class="notes"><p class="zh">不同運作模式有不同的 Flit 格式、封裝、CRC 與重送規則。先確認訓練結果及目前模式，再依對應章節解碼。</p><p class="en">Different modes select different flit formats, framing, CRC, and retry rules. Confirm link negotiation and the active mode before choosing the correct decoder rules.</p></aside>
+  <h2><span class="zh">Credit 與 Ack（68B）</span><span class="en">Credits and Acks (68B)</span></h2>
+  <div class="cols">
+    <div class="card tl">
+      <h3>Credit</h3>
+      <ul class="small">
+        <li><span class="zh">ReqCrd、DataCrd、RspCrd 搭在 Flit Header</span><span class="en">ReqCrd, DataCrd, RspCrd ride in the flit header</span></li>
+        <li><span class="zh">一則資料訊息（32B／64B）＝1 個 Data Credit</span><span class="en">one data message (32B / 64B) = 1 data credit</span></li>
+        <li><span class="zh">256B：cachemem Flit 的 2B CRD</span><span class="en">256B: 2B CRD in cachemem flits</span></li>
+      </ul>
+    </div>
+    <div class="card dll">
+      <h3>Ack</h3>
+      <ul class="small">
+        <li><span class="zh">Ak = 1 → 確認 8 個 Flit</span><span class="en">Ak = 1 → acknowledges 8 flits</span></li>
+        <li><span class="zh">反方向沒流量 → 送 LLCRD（Full_Ack）</span><span class="en">no reverse traffic → send LLCRD (Full_Ack)</span></li>
+        <li><span class="zh">觸發：Ack Force Threshold 或計時器</span><span class="en">trigger: Ack Force Threshold or timer</span></li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">CXL.cachemem 用 Credit 做流量控制，概念和 PCIe 一樣：接收端有多少緩衝，就給多少 Credit，處理完再歸還。68B 模式在 Flit Header 歸還 Request、Data、Response 三類 Credit；一則資料訊息，包括 Header 和 32 或 64 bytes 資料，只用一個 Data Credit。Ack 也搭在反方向 Protocol Flit 的 Header：Ak 等於一代表確認收到 8 個 Flit。如果反方向沒有流量可搭，接收端在 Ack 累積到門檻、或計時器到期時，會主動送一個 LLCRD 控制 Flit。</p>
+    <p class="en">CXL.cachemem uses credits for flow control, the same idea as PCIe: the receiver hands out as many credits as it has buffers and returns them as it frees space. In 68B mode the flit header returns request, data and response credits, and one data message, header plus 32 or 64 bytes, uses a single data credit. Acks also ride on reverse protocol flit headers: an Ak bit of one acknowledges eight flits. If there's no reverse traffic to ride on, the receiver sends an LLCRD control flit when pending Acks reach a threshold or a timer expires.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
-  <div class="card warn"><p class="zh">ARB/MUX 解決什麼？</p><p class="en">What does ARB/MUX handle?</p></div>
-  <p class="zh">Flit 用於傳輸與鏈路保護，交易層的請求或資料可能依模式拆裝到 Flit。讀 trace 時應分別標註兩層。</p><p class="en">A flit is a unit of transport and link protection. Transaction-layer requests and data are packed according to mode. Annotate both levels in a trace.</p>
-  <aside class="notes"><p class="zh">ARB/MUX 解決什麼？Flit 用於傳輸與鏈路保護，交易層的請求或資料可能依模式拆裝到 Flit。讀 trace 時應分別標註兩層。這一題的答案是共享 Link 上的仲裁與多工。</p><p class="en">What does ARB/MUX handle? A flit is a unit of transport and link protection. Transaction-layer requests and data are packed according to mode. Annotate both levels in a trace. The answer is Arbitration and multiplexing on the shared link.</p></aside>
+  <h2><span class="zh">68B 的 Link Layer Retry</span><span class="en">68B Link Layer Retry</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 500">
+    <defs><marker id="c8a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-acc"/></marker></defs>
+    <g font-size="30" text-anchor="middle"><text x="220" y="40" class="txt" font-weight="700">Sender (LLRB)</text><text x="1380" y="40" class="txt" font-weight="700">Receiver (ESeq)</text></g>
+    <line x1="220" y1="60" x2="220" y2="490" class="s-muted" stroke-width="4"/><line x1="1380" y1="60" x2="1380" y2="490" class="s-muted" stroke-width="4"/>
+    <g font-size="28" fill="none" stroke-width="4">
+      <path d="M220 90 L1370 120" class="s-acc" marker-end="url(#c8a)"/><text x="800" y="90" text-anchor="middle" class="txt" stroke="none">flit 6 ✓</text>
+      <path d="M220 160 L1370 190" class="s-phy" stroke-dasharray="14 10"/><text x="800" y="160" text-anchor="middle" class="txt" stroke="none">flit 7 ✗ CRC · ESeq stays 7</text>
+      <path d="M1380 250 L230 280" class="s-acc" marker-end="url(#c8a)"/><text x="800" y="245" text-anchor="middle" class="txt" stroke="none">5 × RETRY.Frame + RETRY.Req (seq 7)</text>
+      <path d="M220 330 L1370 360" class="s-acc" marker-end="url(#c8a)"/><text x="800" y="325" text-anchor="middle" class="txt" stroke="none">RdPtr = 7 · 5 × RETRY.Frame + RETRY.Ack</text>
+      <path d="M220 410 L1370 440" class="s-acc" marker-end="url(#c8a)"/><text x="800" y="405" text-anchor="middle" class="txt" stroke="none">replay 7, 8, … from the LLRB</text>
+    </g>
+    <text x="800" y="490" text-anchor="middle" class="txt-muted" font-size="26">retries reach MAX_NUM_RETRY → vLSM Retrain → LLR resumes · limit hit again → RETRY_ABORT</text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">68B 模式的 CXL.cachemem 用 Link Layer Retry。和 PCIe 最大的不同是：Sequence Number 不放在每個 Flit 裡，兩端從零開始各自計數。發送端把每個可重送的 Flit 存進 LLRB，收到 Ack 才釋放。接收端的 CRC 錯了，ESeq 就停住，送出五個 RETRY.Frame 和一個 RETRY.Req，指出要從哪個 Flit 重送。發送端把讀取指標設到那裡，回 RETRY.Ack，從 LLRB 依序重送。重試次數達到上限，就要求實體層重新訓練，恢復後再繼續；重新訓練也達到上限，就回報 Link 失效。</p>
+    <p class="en">In 68B mode, CXL.cachemem uses Link Layer Retry. The big difference from PCIe: sequence numbers aren't carried in each flit; both ends start at zero and count on their own. The sender stores every retryable flit in its LLRB and frees entries only when Acks arrive. When the receiver sees a CRC error, ESeq stops, and it sends five RETRY.Frame flits and a RETRY.Req naming the flit to resend from. The sender points its read pointer there, answers with RETRY.Ack and replays from the LLRB in order. When retries reach a limit, the PHY retrains and LLR resumes; if retraining also hits its limit, the link is reported as failed.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
-  <p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
-  <ul><li><span class="mono">§4.1–4.3</span> <span class="zh">比較 CXL.io Link Layer、68B 與 256B Flit。</span><span class="en">Compare CXL.io link operation with the 68B and 256B formats.</span></li><li><span class="mono">第 5、6 章 / Ch 5–6</span> <span class="zh">查 ARB/MUX、Flex Bus framing、訓練及 retry buffer。</span><span class="en">Locate arbitration, Flex Bus framing, training, and retry buffers.</span></li></ul>
-  <p class="zh">接著閱讀第 07 章。</p><p class="en">Continue with Chapter 7.</p>
-  <aside class="notes"><p class="zh">比較 CXL.io Link Layer、68B 與 256B Flit。查 ARB/MUX、Flex Bus framing、訓練及 retry buffer。接著閱讀第 07 章。</p><p class="en">Compare CXL.io link operation with the 68B and 256B formats. Locate arbitration, Flex Bus framing, training, and retry buffers. Continue with Chapter 7.</p></aside>
+  <h2><span class="zh">256B：重送在實體層</span><span class="en">256B: retry lives in the PHY</span></h2>
+  <div class="cols">
+    <div class="card phy">
+      <h3><span class="zh">256B 模式</span><span class="en">256B mode</span></h3>
+      <ul class="small">
+        <li><span class="zh">沿用 PCIe Flit Mode 的 Replay</span><span class="en">PCIe Flit Mode replay</span></li>
+        <li><span class="zh">FEC 修正後 CRC 仍錯 → Replay Command 要求重送</span><span class="en">CRC still bad after FEC → Replay Command asks for replay</span></li>
+        <li><span class="zh">LOpt：整個 256B 重送</span><span class="en">LOpt: the whole 256B flit is replayed</span></li>
+        <li><span class="zh">CXL.io、cachemem、ALMP 都進 Replay Buffer</span><span class="en">CXL.io, cachemem and ALMPs all use it</span></li>
+        <li><span class="zh">Link Layer 看不到 CRC 錯誤</span><span class="en">the link layer never sees the CRC error</span></li>
+      </ul>
+    </div>
+    <div class="card dll">
+      <h3><span class="zh">68B 模式的 CXL.io</span><span class="en">CXL.io in 68B mode</span></h3>
+      <ul class="small">
+        <li><span class="zh">PCIe DLL：LCRC、Ack/Nak、Replay</span><span class="en">PCIe DLL: LCRC, Ack/Nak, replay</span></li>
+        <li><span class="zh">與 cachemem 的 LLR 互不相干</span><span class="en">independent of cachemem LLR</span></li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">256B 模式完全不同。重送緩衝搬到實體層，沿用 PCIe Flit Mode 的機制：每個 Flit 的 Header 帶 10 位元的序號和 Replay Command。FEC 修正之後 CRC 仍然錯誤，接收端就用 Replay Command 要求重送；Latency-Optimized Flit 一律整個重送。CXL.io、CXL.cachemem 和 ALMP 都進同一個 Replay Buffer，所以 ALMP 也保證無錯送達，而 Link Layer 根本看不到這個錯誤。至於 68B 模式的 CXL.io，一直是用 PCIe Data Link Layer 自己的 Ack/Nak 和 Replay，與 CXL.cachemem 的 LLR 互不相干。</p>
+    <p class="en">256B mode is entirely different. The replay buffer moves to the physical layer and follows PCIe Flit Mode: each flit header carries a 10-bit sequence field and a Replay Command. If the CRC still fails after FEC correction, the receiver requests a replay with the Replay Command; a latency-optimized flit is always replayed whole. CXL.io, CXL.cachemem and ALMPs all share the same replay buffer, so ALMPs are delivered error-free too, and the link layer never sees the error. As for CXL.io in 68B mode, it always uses the PCIe Data Link Layer's own Ack/Nak and replay, independent of CXL.cachemem's LLR.</p>
+  </aside>
 </section>
+
+<section class="slide">
+  <h2><span class="zh">ARB/MUX、vLSM 與 ALMP</span><span class="en">ARB/MUX, vLSMs and ALMPs</span></h2>
+  <div class="cols">
+    <table style="font-size:28px">
+      <tr><th>vLSM</th><th><span class="zh">意義</span><span class="en">Meaning</span></th></tr>
+      <tr><td>Active</td><td><span class="zh">正常運作</span><span class="en">normal</span></td></tr>
+      <tr><td>L1.0</td><td><span class="zh">省電，經 Retrain 回 Active</span><span class="en">power save, via Retrain</span></td></tr>
+      <tr><td>SLEEP_L2</td><td><span class="zh">必須經過 Reset</span><span class="en">must go through Reset</span></td></tr>
+      <tr><td>Retrain</td><td><span class="zh">過渡，回到 Active</span><span class="en">transitory → Active</span></td></tr>
+      <tr><td>LinkReset / Error / Disable</td><td><span class="zh">所有介面同步、優先</span><span class="en">synced, take priority</span></td></tr>
+    </table>
+    <div class="card sw">
+      <h3><span class="zh">化成一個請求</span><span class="en">Resolve to one request</span></h3>
+      <p class="small"><span class="zh">CXL.io 要 L1、CXL.mem 還是 Active</span><span class="en">CXL.io wants L1, CXL.mem is Active</span></p>
+      <p class="small"><b><span class="zh">→ 實體層維持 Active</span><span class="en">→ the PHY stays Active</span></b></p>
+      <p class="small muted"><span class="zh">兩端用 ALMP 交換請求與狀態</span><span class="en">ALMPs carry requests and status</span></p>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">ARB/MUX 除了仲裁和多工，還要管理狀態。它為每個 Link Layer 各維護一個虛擬 Link State Machine，叫 vLSM。主要狀態有 Active、省電的 L1.0、更深的 SLEEP_L2，以及過渡的 Retrain；LinkReset、LinkError 和 LinkDisable 則所有介面同步，而且優先處理。省電狀態可以每個協定不同，ARB/MUX 依 Table 5-2 把它們化成一個請求：例如 CXL.io 想進 L1，但 CXL.mem 還在 Active，實體層就維持 Active。兩端用 ALMP 交換請求與狀態。</p>
+    <p class="en">Besides arbitrating and multiplexing, the ARB/MUX manages state. It keeps a virtual link state machine, a vLSM, for each link layer. The main states are Active, the power-saving L1.0, the deeper SLEEP_L2, and the transitory Retrain; LinkReset, LinkError and LinkDisable are synchronised across all interfaces and take priority. Power states can differ per protocol, and the ARB/MUX resolves them into one request with Table 5-2. For example, if CXL.io wants L1 but CXL.mem is still Active, the physical layer stays Active. The two sides exchange requests and status with ALMPs.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">訓練時決定模式</span><span class="en">Training decides the mode</span></h2>
+  <div class="cols">
+    <div class="card tl">
+      <h3><span class="zh">流程（§6.4.1）</span><span class="en">Flow (§6.4.1)</span></h3>
+      <ul class="small">
+        <li><span class="zh">照 PCIe LTSSM 訓練</span><span class="en">train with the PCIe LTSSM</span></li>
+        <li><span class="zh">2.5 GT/s Configuration：Modified TS1/TS2</span><span class="en">Configuration at 2.5 GT/s: modified TS1/TS2</span></li>
+        <li><span class="zh">DSP 宣告 → USP 提案 → DSP 決定 → USP 確認</span><span class="en">DSP advertises → USP proposes → DSP decides → USP acks</span></li>
+        <li><span class="zh">CXL 模式需 ≥ 8 GT/s</span><span class="en">CXL mode needs ≥ 8 GT/s</span></li>
+        <li><span class="zh">PCIe Flit Mode 依 PCIe 規則先決定</span><span class="en">PCIe Flit Mode settled earlier, per PCIe</span></li>
+      </ul>
+    </div>
+    <table style="font-size:28px">
+      <tr><th><span class="zh">兩端都支援</span><span class="en">Both support</span></th><th><span class="zh">結果</span><span class="en">Result</span></th></tr>
+      <tr><td>Flit + PBR</td><td>PBR (256B)</td></tr>
+      <tr><td>Flit + LOpt</td><td>LOpt 256B</td></tr>
+      <tr><td><span class="zh">只有 Flit</span><span class="en">Flit only</span></td><td>Standard 256B</td></tr>
+      <tr><td><span class="zh">沒有 Flit，有 68B／VH</span><span class="en">no Flit, 68B / VH</span></td><td>68B</td></tr>
+    </table>
+  </div>
+  <aside class="notes">
+    <p class="zh">Flex Bus Link 一開始完全照 PCIe 的 LTSSM 訓練。在 2.5 GT/s 的 Configuration 狀態，Downstream Port 用 Modified TS1 宣告自己的 CXL 能力，Upstream Port 依自己的能力回提案，Downstream Port 再用 Modified TS2 宣布結果，Upstream Port 確認。這些都在進入 L0 之前完成，之後才升速；CXL 模式至少要 8 GT/s。Flit 格式依 Table 6-13 決定，只有兩端都支援的功能才會被採用：兩端都支援 PCIe Flit Mode 才用 256B，再看 PBR 或 Latency-Optimized。</p>
+    <p class="en">A Flex Bus link starts training exactly like a PCIe LTSSM. In the Configuration state at 2.5 GT/s, the downstream port advertises its CXL capabilities in modified TS1s, the upstream port answers with a proposal, and the downstream port announces the result in modified TS2s, which the upstream port acknowledges. This all finishes before L0, and the speed is raised afterwards; CXL mode needs at least 8 GT/s. Table 6-13 sets the flit format, and only features both ends support are used: 256B needs PCIe Flit Mode on both ends, then PBR or latency-optimized are considered.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">核對預測</span><span class="en">Check the prediction</span></h2>
+  <div class="cols">
+    <div class="card warn">
+      <h3><span class="zh">主機 A → 68B</span><span class="en">Host A → 68B</span></h3>
+      <ul class="small">
+        <li><span class="zh">主機沒有 PCIe Flit Mode</span><span class="en">host lacks PCIe Flit Mode</span></li>
+        <li><span class="zh">CRC 錯：cachemem Link Layer 的 LLR</span><span class="en">CRC error: cachemem link-layer LLR</span></li>
+        <li><span class="zh">BISnp：<b>不能用</b></span><span class="en">BISnp: <b>not available</b></span></li>
+      </ul>
+    </div>
+    <div class="card ok">
+      <h3><span class="zh">主機 B → LOpt 256B</span><span class="en">Host B → LOpt 256B</span></h3>
+      <ul class="small">
+        <li><span class="zh">兩端都有 Flit＋LOpt，沒有 PBR</span><span class="en">both have Flit + LOpt, no PBR</span></li>
+        <li><span class="zh">CRC 錯：實體層 Replay</span><span class="en">CRC error: PHY replay</span></li>
+        <li><span class="zh">BISnp：格式支援（還需 BI 能力與啟用）</span><span class="en">BISnp: format supports it (needs BI + enabling)</span></li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">回到預測。主機 A 不支援 PCIe Flit Mode，所以雙方只剩 68B Flit。CXL.mem 的 CRC 錯誤由 CXL.cachemem Link Layer 的 LLR 處理：接收端送 RETRY.Req，發送端從 LLRB 重送。BISnp 只能在 256B Flit 使用，所以這條 Link 不能用。主機 B 與裝置都支援 PCIe Flit Mode 和 Latency-Optimized，都不支援 PBR，結果是 Latency-Optimized 256B。CRC 錯誤由實體層的 Replay 機制重送，Link Layer 看不到；這種 Flit 也能承載 BISnp，實際使用還需要雙方支援並由軟體啟用。</p>
+    <p class="en">Back to the prediction. Host A lacks PCIe Flit Mode, so the only common choice is 68B flits. A CXL.mem CRC error is handled by the CXL.cachemem link layer's LLR: the receiver sends RETRY.Req and the sender replays from its LLRB. BISnp needs 256B flits, so it's not available on this link. Host B and the device both support PCIe Flit Mode and latency-optimized, and neither supports PBR, so they use latency-optimized 256B. The physical layer replays the flit, the link layer never sees the error. This flit format can carry BISnp, though using it also requires support on both sides and software enabling.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">常見誤解</span><span class="en">Common misconceptions</span></h2>
+  <ul class="zh">
+    <li>❌ CXL.io 也用 LLR → ✅ CXL.io 用 PCIe DLL</li>
+    <li>❌ 每個 68B Flit 帶 Sequence Number → ✅ 只在 RETRY 時交換</li>
+    <li>❌ 256B 也有 RETRY.Req → ✅ 重送在實體層</li>
+    <li>❌ LOpt Flit 比較短 → ✅ 一樣 256B，多一組 CRC</li>
+    <li>❌ 各協定可用不同 Flit → ✅ 整條 Link 同一種</li>
+    <li>❌ 進 L1 只看 CXL.io → ✅ 所有 vLSM 化成一個請求</li>
+  </ul>
+  <ul class="en">
+    <li>❌ CXL.io uses LLR too → ✅ CXL.io uses the PCIe DLL</li>
+    <li>❌ Every 68B flit has a sequence number → ✅ only RETRY exchanges them</li>
+    <li>❌ 256B still has RETRY.Req → ✅ retry is in the PHY</li>
+    <li>❌ LOpt flits are shorter → ✅ still 256B, with an extra CRC</li>
+    <li>❌ Protocols may use different flits → ✅ one format per link</li>
+    <li>❌ L1 depends only on CXL.io → ✅ all vLSMs resolve to one request</li>
+  </ul>
+  <aside class="notes">
+    <p class="zh">整理常見誤解。第一，CXL.io 不用 LLR，它用的是 PCIe 的 Data Link Layer。第二，68B Flit 不帶 Sequence Number，只有在 RETRY 時才交換。第三，256B 模式沒有 Link Layer 的 RETRY.Req，重送在實體層。第四，Latency-Optimized Flit 一樣是 256 bytes，只是多一組 CRC，Slot 反而少了。第五，Flit 格式是整條 Link 一起決定的。第六，要進 L1，ARB/MUX 會把所有 vLSM 化成一個請求，不是只看 CXL.io。</p>
+    <p class="en">Let's list the common misconceptions. First, CXL.io doesn't use LLR; it uses the PCIe Data Link Layer. Second, 68B flits carry no sequence number; numbers are exchanged only during a retry. Third, 256B mode has no link-layer RETRY.Req; retry happens in the physical layer. Fourth, a latency-optimized flit is still 256 bytes, just with an extra CRC and slightly fewer slot bytes. Fifth, the flit format is chosen for the whole link. Sixth, for L1 the ARB/MUX resolves every vLSM into one request, not just CXL.io's.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">回到規格：該讀哪裡</span><span class="en">Back to the spec: what to read</span></h2>
+  <table>
+    <tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">重點</span><span class="en">Focus</span></th></tr>
+    <tr><td>§4.1, §4.2.1–4.2.2</td><td><span class="zh">兩個 Link Layer、68B Flit 與 Flit Header</span><span class="en">the two link layers, 68B flit and header</span></td></tr>
+    <tr><td>§4.2.8</td><td><span class="zh">68B 的 LLR</span><span class="en">68B LLR</span></td></tr>
+    <tr><td>§4.3.1–4.3.3</td><td><span class="zh">Standard／LOpt 256B Flit 與 Slot</span><span class="en">standard / LOpt 256B flits and slots</span></td></tr>
+    <tr><td>§5.1</td><td><span class="zh">ARB/MUX、vLSM（Table 5-1、5-2）</span><span class="en">ARB/MUX, vLSMs (Tables 5-1, 5-2)</span></td></tr>
+    <tr><td>§6.2.2–6.2.3, §6.4.1</td><td><span class="zh">Protocol ID、Flit Type、模式協商（Table 6-13）</span><span class="en">Protocol IDs, Flit Type, mode negotiation (Table 6-13)</span></td></tr>
+  </table>
+  <p class="small muted" style="margin-top:24px"><span class="zh">下一章：Switching、Pooling 與 Fabric →</span><span class="en">Next: switching, pooling and fabrics →</span></p>
+  <aside class="notes">
+    <p class="zh">現在可以回到規格了。先讀 4.1 節和 4.2.1 到 4.2.2 節，了解兩個 Link Layer 的分工和 68B Flit。接著讀 4.2.8 節的 Link Layer Retry，再讀 4.3.1 到 4.3.3 節的 256B Flit。ARB/MUX 和 vLSM 在 5.1 節，記得看 Table 5-1 和 5-2。最後讀 6.2.2、6.2.3 和 6.4.1 節，看 Protocol ID、Flit Type 和模式協商的 Table 6-13。下一章，我們要看 CXL 的 Switch、記憶體 Pooling 和 Fabric。</p>
+    <p class="en">Now you're ready for the spec. Start with section 4.1 and sections 4.2.1 to 4.2.2 for the two link layers and the 68B flit. Then read Link Layer Retry in section 4.2.8, followed by 256B flits in sections 4.3.1 to 4.3.3. The ARB/MUX and vLSMs are in section 5.1; look at Tables 5-1 and 5-2. Finally, read sections 6.2.2, 6.2.3 and 6.4.1 for Protocol IDs, Flit Type and the mode-negotiation results in Table 6-13. Next chapter, we'll look at CXL switching, memory pooling and fabrics.</p>
+  </aside>
+</section>
+
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/slides.js"></script>

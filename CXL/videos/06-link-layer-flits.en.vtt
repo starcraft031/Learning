@@ -1,70 +1,453 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:05.869
-This chapter looks at link layer, flits, ARB/MUX & Flex Bus.
+1
+00:00:00.000 --> 00:00:03.387
+Welcome to chapter six of the CXL spec guide.
 
-00:00:05.952 --> 00:00:16.780
-68B vs 256B flits, slots and retry, ARB/MUX vLSMs, and PCIe/CXL mode negotiation.
+2
+00:00:03.387 --> 00:00:10.614
+So far we've stayed in the transaction layer, looking at CXL.io, CXL.cache and CXL.mem messages.
 
-00:00:17.200 --> 00:00:23.603
-A CXL trace shows CXL.io traffic and CXL.mem requests.
+3
+00:00:10.614 --> 00:00:17.991
+Now we go down a level: how those messages are packed into flits, how they're resent after errors,
 
-00:00:23.687 --> 00:00:26.601
-Why should you check the flit mode first?
+4
+00:00:17.991 --> 00:00:21.605
+and how three protocols share one physical link.
 
-00:00:27.200 --> 00:00:30.499
-The transaction layer defines message meaning.
+5
+00:00:21.605 --> 00:00:28.530
+The focus is two flit formats: the 68B flit from CXL 2.0, and the 256B flit from CXL 3.0 on.
 
-00:00:30.582 --> 00:00:34.376
-The link layer handles packaging and reliable transfer.
+6
+00:00:28.530 --> 00:00:30.789
+They differ in more than size;
 
-00:00:34.459 --> 00:00:40.872
-First determine whether a trace shows an opcode, a flit field, or a physical training symbol.
+7
+00:00:30.789 --> 00:00:34.176
+even the layer responsible for retry changes.
 
-00:00:41.400 --> 00:00:48.498
-The 68B and 256B formats for CXL.cachemem have distinct packing and link protection.
+8
+00:00:34.900 --> 00:00:37.318
+Let's start with a prediction.
 
-00:00:48.581 --> 00:00:52.920
-Actual use depends on both ends' capabilities and negotiation.
+9
+00:00:37.318 --> 00:00:44.410
+One CXL 3.x Type 3 memory card supports PCIe Flit Mode and latency-optimized 256B flits.
 
-00:00:53.400 --> 00:01:00.068
-When several protocol flows are ready, ARB/MUX arbitrates and multiplexes according to mode.
+10
+00:00:44.410 --> 00:00:46.264
+Plug it into two hosts;
 
-00:01:00.151 --> 00:01:04.225
-The receiver separates the streams according to framing rules.
+11
+00:00:46.264 --> 00:00:48.843
+both links train to 32 GT/s x16.
 
-00:01:04.800 --> 00:01:11.998
-On error, identify whether you are seeing link protection, retry, or a transaction response.
+12
+00:00:48.843 --> 00:00:53.034
+Host A is a CXL 2.0 platform without PCIe Flit Mode;
 
-00:01:12.082 --> 00:01:18.715
-Use the selected mode's CRC, FEC, and retry rules to follow the affected flit.
+13
+00:00:53.034 --> 00:00:56.903
+host B is a CXL 3.x platform that supports both.
 
-00:01:19.200 --> 00:01:26.034
-Different modes select different flit formats, framing, CRC, and retry rules.
+14
+00:00:56.903 --> 00:01:01.497
+Neither host supports PBR, and both links enable CXL.mem.
 
-00:01:26.117 --> 00:01:31.665
-Confirm link negotiation and the active mode before choosing the correct decoder rules.
+15
+00:01:01.497 --> 00:01:03.915
+Which flit does each link use?
 
-00:01:32.200 --> 00:01:34.884
-What does ARB/MUX handle?
+16
+00:01:03.915 --> 00:01:08.831
+If a CXL.mem flit fails its CRC, who resends it in each case?
 
-00:01:34.967 --> 00:01:38.586
-A flit is a unit of transport and link protection.
+17
+00:01:08.831 --> 00:01:12.700
+And can host A's link use Back-Invalidate Snoop?
 
-00:01:38.669 --> 00:01:43.033
-Transaction-layer requests and data are packed according to mode.
+18
+00:01:13.400 --> 00:01:17.349
+CXL's three protocols don't each get a full stack.
 
-00:01:43.116 --> 00:01:45.815
-Annotate both levels in a trace.
+19
+00:01:17.349 --> 00:01:25.879
+The CXL.io link layer is simply the PCIe Data Link Layer, so in 68B mode TLPs still get an LCRC and Ack/Nak.
 
-00:01:45.899 --> 00:01:49.997
-The answer is Arbitration and multiplexing on the shared link.
+20
+00:01:25.879 --> 00:01:32.514
+CXL.cache and CXL.mem share one CXL.cachemem link layer that moves fixed-size flits.
 
-00:01:50.600 --> 00:01:56.488
-Compare CXL.io link operation with the 68B and 256B formats.
+21
+00:01:32.514 --> 00:01:36.463
+Both link layers hand their output to the ARB/MUX,
 
-00:01:56.572 --> 00:02:02.505
-Locate arbitration, Flex Bus framing, training, and retry buffers.
+22
+00:01:36.463 --> 00:01:42.307
+which arbitrates and multiplexes it onto a single Flex Bus physical layer.
 
-00:02:02.589 --> 00:02:05.003
-Continue with Chapter 7.
+23
+00:01:42.307 --> 00:01:49.495
+Flex Bus is electrically PCIe, and its logical PHY adds CXL-specific deltas on top of PCIe.
+
+24
+00:01:49.495 --> 00:01:52.496
+In PCIe mode, the ARB/MUX is bypassed.
+
+25
+00:01:53.200 --> 00:01:56.583
+There are two families of flit format.
+
+26
+00:01:56.583 --> 00:02:01.836
+Training picks one, and every protocol on the link uses it.
+
+27
+00:02:01.836 --> 00:02:09.581
+The 68B flit comes from CXL 1.1 and 2.0, runs up to 32 GT/s on PCIe 128b/130b encoding,
+
+28
+00:02:09.581 --> 00:02:13.498
+and CXL.cachemem does its own CRC and retry.
+
+29
+00:02:13.498 --> 00:02:20.798
+The 256B flit starts in CXL 3.0, works at any speed and is required above 32 GT/s.
+
+30
+00:02:20.798 --> 00:02:28.277
+It builds on PCIe Flit Mode, which moves CRC, FEC and retry into the physical layer.
+
+31
+00:02:28.277 --> 00:02:35.488
+CacheID, Back-Invalidate Snoop and Port Based Routing exist only with 256B flits.
+
+32
+00:02:36.200 --> 00:02:39.910
+The name 68B comes from the size on the wire.
+
+33
+00:02:39.910 --> 00:02:46.917
+The CXL.cachemem link layer produces 528 bits: 64 bytes of slots plus 2 bytes of CRC.
+
+34
+00:02:46.917 --> 00:02:50.791
+The ARB/MUX adds a 2-byte Protocol ID in front.
+
+35
+00:02:50.791 --> 00:02:55.325
+For CXL.cachemem, the 64 bytes form four 16-byte slots.
+
+36
+00:02:55.325 --> 00:03:01.013
+The first 4 bytes of slot 0 are the flit header, holding the Ack bit,
+
+37
+00:03:01.013 --> 00:03:05.712
+three kinds of credit return and each slot's format code.
+
+38
+00:03:05.712 --> 00:03:13.709
+The Protocol ID says whose flit it is: FFFFh for CXL.io, 5555h for CXL.cachemem, CCCCh for ALMPs.
+
+39
+00:03:13.709 --> 00:03:19.232
+When all four slots are data, it's an all data flit with no header.
+
+40
+00:03:19.932 --> 00:03:22.359
+There are two kinds of 256B flit.
+
+41
+00:03:22.359 --> 00:03:30.300
+In the standard one, the physical layer owns 16 bytes: a 2-byte flit header, an 8-byte CRC and a 6-byte FEC.
+
+42
+00:03:30.300 --> 00:03:36.477
+The rest is a 14-byte H-slot, fourteen 16-byte G-slots and 2 bytes of credit return.
+
+43
+00:03:36.477 --> 00:03:43.021
+The latency-optimized flit splits into two 128-byte halves, each with its own 6-byte CRC.
+
+44
+00:03:43.021 --> 00:03:48.978
+With no error, the receiver can use the first half before the whole flit arrives.
+
+45
+00:03:48.978 --> 00:03:56.772
+The cost: slot 8 shrinks to 12 bytes, slot 7 straddles the halves, and PBR messages can't use this format.
+
+46
+00:03:57.472 --> 00:04:00.365
+CXL.cachemem uses credits for flow control,
+
+47
+00:04:00.365 --> 00:04:07.765
+the same idea as PCIe: the receiver hands out as many credits as it has buffers and returns them as it frees s
+
+48
+00:04:07.765 --> 00:04:08.101
+pace.
+
+49
+00:04:08.101 --> 00:04:14.357
+In 68B mode the flit header returns request, data and response credits, and one data message,
+
+50
+00:04:14.357 --> 00:04:17.990
+header plus 32 or 64 bytes, uses a single data credit.
+
+51
+00:04:17.990 --> 00:04:24.112
+Acks also ride on reverse protocol flit headers: an Ak bit of one acknowledges eight flits.
+
+52
+00:04:24.112 --> 00:04:26.870
+If there's no reverse traffic to ride on,
+
+53
+00:04:26.870 --> 00:04:33.328
+the receiver sends an LLCRD control flit when pending Acks reach a threshold or a timer expires.
+
+54
+00:04:34.072 --> 00:04:37.325
+In 68B mode, CXL.cachemem uses Link Layer Retry.
+
+55
+00:04:37.325 --> 00:04:42.407
+The big difference from PCIe: sequence numbers aren't carried in each flit;
+
+56
+00:04:42.407 --> 00:04:45.592
+both ends start at zero and count on their own.
+
+57
+00:04:45.592 --> 00:04:51.759
+The sender stores every retryable flit in its LLRB and frees entries only when Acks arrive.
+
+58
+00:04:51.759 --> 00:04:54.944
+When the receiver sees a CRC error, ESeq stops,
+
+59
+00:04:54.944 --> 00:05:00.569
+and it sends five RETRY.Frame flits and a RETRY.Req naming the flit to resend from.
+
+60
+00:05:00.569 --> 00:05:07.346
+The sender points its read pointer there, answers with RETRY.Ack and replays from the LLRB in order.
+
+61
+00:05:07.346 --> 00:05:11.479
+When retries reach a limit, the PHY retrains and LLR resumes;
+
+62
+00:05:11.479 --> 00:05:15.952
+if retraining also hits its limit, the link is reported as failed.
+
+63
+00:05:16.672 --> 00:05:19.002
+256B mode is entirely different.
+
+64
+00:05:19.002 --> 00:05:27.011
+The replay buffer moves to the physical layer and follows PCIe Flit Mode: each flit header carries a 10-bit se
+
+65
+00:05:27.011 --> 00:05:29.486
+quence field and a Replay Command.
+
+66
+00:05:29.486 --> 00:05:36.767
+If the CRC still fails after FEC correction, the receiver requests a replay with the Replay Command;
+
+67
+00:05:36.767 --> 00:05:40.407
+a latency-optimized flit is always replayed whole.
+
+68
+00:05:40.407 --> 00:05:47.906
+CXL.io, CXL.cachemem and ALMPs all share the same replay buffer, so ALMPs are delivered error-free too,
+
+69
+00:05:47.906 --> 00:05:50.818
+and the link layer never sees the error.
+
+70
+00:05:50.818 --> 00:05:57.517
+As for CXL.io in 68B mode, it always uses the PCIe Data Link Layer's own Ack/Nak and replay,
+
+71
+00:05:57.517 --> 00:05:59.992
+independent of CXL.cachemem's LLR.
+
+72
+00:06:00.692 --> 00:06:05.249
+Besides arbitrating and multiplexing, the ARB/MUX manages state.
+
+73
+00:06:05.249 --> 00:06:10.019
+It keeps a virtual link state machine, a vLSM, for each link layer.
+
+74
+00:06:10.019 --> 00:06:17.068
+The main states are Active, the power-saving L1.0, the deeper SLEEP_L2, and the transitory Retrain;
+
+75
+00:06:17.068 --> 00:06:23.761
+LinkReset, LinkError and LinkDisable are synchronised across all interfaces and take priority.
+
+76
+00:06:23.761 --> 00:06:30.881
+Power states can differ per protocol, and the ARB/MUX resolves them into one request with Table 5-2.
+
+77
+00:06:30.881 --> 00:06:37.503
+For example, if CXL.io wants L1 but CXL.mem is still Active, the physical layer stays Active.
+
+78
+00:06:37.503 --> 00:06:41.348
+The two sides exchange requests and status with ALMPs.
+
+79
+00:06:42.092 --> 00:06:46.405
+A Flex Bus link starts training exactly like a PCIe LTSSM.
+
+80
+00:06:46.405 --> 00:06:54.511
+In the Configuration state at 2.5 GT/s, the downstream port advertises its CXL capabilities in modified TS1s,
+
+81
+00:06:54.511 --> 00:07:02.320
+the upstream port answers with a proposal, and the downstream port announces the result in modified TS2s,
+
+82
+00:07:02.320 --> 00:07:05.071
+which the upstream port acknowledges.
+
+83
+00:07:05.071 --> 00:07:09.831
+This all finishes before L0, and the speed is raised afterwards;
+
+84
+00:07:09.831 --> 00:07:12.136
+CXL mode needs at least 8 GT/s.
+
+85
+00:07:12.136 --> 00:07:20.316
+Table 6-13 sets the flit format, and only features both ends support are used: 256B needs PCIe Flit Mode on bo
+
+86
+00:07:20.316 --> 00:07:24.332
+th ends, then PBR or latency-optimized are considered.
+
+87
+00:07:25.032 --> 00:07:26.707
+Back to the prediction.
+
+88
+00:07:26.707 --> 00:07:31.661
+Host A lacks PCIe Flit Mode, so the only common choice is 68B flits.
+
+89
+00:07:31.661 --> 00:07:39.673
+A CXL.mem CRC error is handled by the CXL.cachemem link layer's LLR: the receiver sends RETRY.Req and the send
+
+90
+00:07:39.673 --> 00:07:41.494
+er replays from its LLRB.
+
+91
+00:07:41.494 --> 00:07:45.792
+BISnp needs 256B flits, so it's not available on this link.
+
+92
+00:07:45.792 --> 00:07:52.930
+Host B and the device both support PCIe Flit Mode and latency-optimized, and neither supports PBR,
+
+93
+00:07:52.930 --> 00:07:55.480
+so they use latency-optimized 256B.
+
+94
+00:07:55.480 --> 00:08:00.797
+The physical layer replays the flit, the link layer never sees the error.
+
+95
+00:08:00.797 --> 00:08:08.664
+This flit format can carry BISnp, though using it also requires support on both sides and software enabling.
+
+96
+00:08:09.364 --> 00:08:12.298
+Let's list the common misconceptions.
+
+97
+00:08:12.298 --> 00:08:14.677
+First, CXL.io doesn't use LLR;
+
+98
+00:08:14.677 --> 00:08:17.294
+it uses the PCIe Data Link Layer.
+
+99
+00:08:17.294 --> 00:08:20.705
+Second, 68B flits carry no sequence number;
+
+100
+00:08:20.705 --> 00:08:24.035
+numbers are exchanged only during a retry.
+
+101
+00:08:24.035 --> 00:08:27.604
+Third, 256B mode has no link-layer RETRY.Req;
+
+102
+00:08:27.604 --> 00:08:30.459
+retry happens in the physical layer.
+
+103
+00:08:30.459 --> 00:08:38.865
+Fourth, a latency-optimized flit is still 256 bytes, just with an extra CRC and slightly fewer slot bytes.
+
+104
+00:08:38.865 --> 00:08:42.989
+Fifth, the flit format is chosen for the whole link.
+
+105
+00:08:42.989 --> 00:08:49.492
+Sixth, for L1 the ARB/MUX resolves every vLSM into one request, not just CXL.io's.
+
+106
+00:08:50.192 --> 00:08:53.017
+Now you're ready for the spec.
+
+107
+00:08:53.017 --> 00:09:01.682
+Start with section 4.1 and sections 4.2.1 to 4.2.2 for the two link layers and the 68B flit.
+
+108
+00:09:01.682 --> 00:09:10.629
+Then read Link Layer Retry in section 4.2.8, followed by 256B flits in sections 4.3.1 to 4.3.3.
+
+109
+00:09:10.629 --> 00:09:14.491
+The ARB/MUX and vLSMs are in section 5.1;
+
+110
+00:09:14.491 --> 00:09:17.034
+look at Tables 5-1 and 5-2.
+
+111
+00:09:17.034 --> 00:09:22.967
+Finally, read sections 6.2.2, 6.2.3 and 6.4.1 for Protocol IDs,
+
+112
+00:09:22.967 --> 00:09:28.335
+Flit Type and the mode-negotiation results in Table 6-13.
+
+113
+00:09:28.335 --> 00:09:34.928
+Next chapter, we'll look at CXL switching, memory pooling and fabrics.

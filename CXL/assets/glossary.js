@@ -1,5 +1,7 @@
 /* CXL glossary: key = term as written in text. zh/en = short beginner-friendly definition. */
 window.GLOSSARY = {
+  "ALMP": {"full": "ARB/MUX Link Management Packet", "zh": "兩端 ARB/MUX 之間交換的管理封包，用來同步各協定 vLSM 的狀態（Active、L1、Retrain…）。", "en": "A management packet exchanged between the two ARB/MUXes to synchronise each protocol's vLSM state (Active, L1, Retrain…)."},
+  "LLR": {"full": "Link Layer Retry", "zh": "68B Flit 模式下 CXL.cachemem Link Layer 的重送機制：發送端把 Flit 存在 LLRB，收到 RETRY.Req 就從指定的 Flit 重送。", "en": "The CXL.cachemem link-layer retry scheme in 68B flit mode: the sender keeps flits in the LLRB and resends from the requested flit on a RETRY.Req."},
   "ARB/MUX": {"zh": "把 CXL.io 與 CXL.cachemem 兩個 Link Layer 的流量仲裁、多工到同一條實體 Link 的子層。", "en": "The sub-layer that arbitrates and multiplexes CXL.io and CXL.cachemem link-layer traffic onto one physical link."},
   "BI": {"full": "Back-Invalidate", "zh": "CXL 3.0 起裝置透過 CXL.mem 要求主機失效其快取行的機制（BISnp/BIRsp）。", "en": "The CXL 3.0+ mechanism by which a device asks the host, over CXL.mem, to invalidate cached lines (BISnp/BIRsp)."},
   "BISnp": {"full": "Back-Invalidate Snoop", "zh": "HDM-DB 裝置在 S2M 通道送給主機的 Snoop（BISnpCur/Data/Inv），主機以 M2S BIRsp 回應。僅 256B/PBR Flit。", "en": "A snoop sent by an HDM-DB device to the host on the S2M channel (BISnpCur/Data/Inv), answered with M2S BIRsp. 256B/PBR flits only."},
