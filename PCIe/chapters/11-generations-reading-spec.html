@@ -3,123 +3,380 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>世代演進與如何閱讀規格</title>
+<title>11 世代演進與如何閱讀規格</title>
 <link rel="stylesheet" href="../assets/site.css">
 </head>
 <body data-root="../" data-page="chapter" data-ch="11">
-
 <div class="layout">
 <aside class="sidebar"></aside>
 <main class="content">
+
 <header class="ch-head">
-  <div class="kicker">PCIe · CHAPTER 11</div>
+  <span class="kicker">CHAPTER 11</span>
   <h1><span class="zh">世代演進與如何閱讀規格</span><span class="en">Generations &amp; how to read the spec</span></h1>
-  <div class="ch-meta"><span class="pill">Base 6.4</span><span class="pill spec">Ch 8, Revision History</span></div>
+  <div class="ch-meta">
+    <span class="pill spec">PCIe Base 6.4 · §1.2, §4.2.3, §7.5.3, Ch 8, Revision History</span>
+    <span class="pill">⏱ 35 min</span>
+    <span class="pill"><span class="zh">先備：第 03 章（DLL）、第 04 章（實體層、LTSSM）</span><span class="en">Prereq: Ch 03 (DLL), Ch 04 (physical layer, LTSSM)</span></span>
+  </div>
 </header>
+
 <div class="box goals">
-  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
-  <ul>
-    <li><span class="zh">解釋「分開版本與協商結果」與「從線速估算單向上限」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
-    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
-    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  <div class="box-title">🎯 <span class="zh">學完本章，你能夠…</span><span class="en">After this chapter you can…</span></div>
+  <ul class="zh">
+    <li>分辨「規格版本」（Base 5.0、6.4）與「資料速率」（32 GT/s），並說明為什麼規格本身不建議說「Gen3」。</li>
+    <li>說出每次速率翻倍時換了什麼：8b/10b → 128b/130b → PAM4＋1b/1b＋Flit（含 FEC）。</li>
+    <li>從 GT/s、Lane 數與編碼算出單向頻寬上限，並說明實際 Payload 速率還要扣掉哪些開銷。</li>
+    <li>從 Link Capabilities 2、Link Status、Link Status 2 讀出一條 Link 支援與實際協商的速率、寬度和 Flit Mode。</li>
+    <li>知道規格的章節分工、文件慣例與暫存器屬性，並能從一個問題一路查到規範文字與暫存器。</li>
+  </ul>
+  <ul class="en">
+    <li>Tell a spec revision (Base 5.0, 6.4) from a data rate (32 GT/s), and explain why the spec itself discourages saying "Gen3".</li>
+    <li>Say what changed each time the rate doubled: 8b/10b → 128b/130b → PAM4 + 1b/1b + Flit (with FEC).</li>
+    <li>Compute a one-way bandwidth bound from GT/s, lane count and encoding, and list the overheads that reduce real payload throughput.</li>
+    <li>Read a link's supported and negotiated speed, width and Flit Mode from Link Capabilities 2, Link Status and Link Status 2.</li>
+    <li>Know how the spec is organized, its conventions and register attributes, and trace a question all the way to normative text and registers.</li>
   </ul>
 </div>
-<div class="box tldr"><p class="zh">Gen1→Gen8 速度與編碼對照、電氣子區塊概觀，以及閱讀 2000 頁規格的方法。</p><p class="en">Gen1→Gen8 speeds and encodings, electrical overview, and how to navigate a 2000-page spec.</p></div>
-<div class="box predict">
-  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
-  <p class="zh">兩張卡都標為 PCIe 6.0。如何判斷插到同一台主機時會用同一個速率和頻寬？</p><p class="en">Two cards advertise PCIe 6.0. How do you tell whether they will run at the same speed and bandwidth in one host?</p>
+
+<div class="box tldr">
+  <div class="box-title">💡 <span class="zh">一句話總結</span><span class="en">In one sentence</span></div>
+  <p class="zh">每一代 PCIe 把每條 Lane 的速率翻倍，但手段不同：前兩代靠提高時脈，Gen3 換成 128b/130b 把編碼開銷從 20% 降到約 1.5%，64 GT/s 則改用 PAM4 並強制 Flit Mode，用固定 256 byte 的 Flit 加上 FEC 對付更高的錯誤率；一條 Link 實際跑多快由兩端在訓練時協商，查暫存器才算數；而讀規格的訣竅是先知道它的章節分工與慣例，再從問題出發去查。</p>
+  <p class="en">Every PCIe generation doubles the per-lane rate, but by different means: the first two raised the clock, Gen3 switched to 128b/130b to cut encoding overhead from 20% to about 1.5%, and 64 GT/s moved to PAM4 with mandatory Flit Mode, using fixed 256-byte flits plus FEC to cope with a higher error rate; how fast a link actually runs is negotiated by both ends during training, and only the registers tell you; and the trick to reading the spec is knowing its structure and conventions, then starting from a question.</p>
 </div>
-<h2 id="concept-1"><span class="zh">1. 分開版本與協商結果</span><span class="en">1. Distinguish spec revision from negotiation</span></h2>
-<p class="zh">Base Specification 版本描述一套規則。Link Status 顯示目前協商到的速率及寬度，部署時兩者都應記錄。</p><p class="en">A Base Specification revision identifies a rule set. Link Status reports the trained speed and width. Record both for a deployment.</p>
-<h2 id="concept-2"><span class="zh">2. 從線速估算單向上限</span><span class="en">2. Estimate a one-way line-rate bound</span></h2>
-<p class="zh">用 32 GT/s、x4、128b/130b 做例子。乘上四條 Lane 和 128 除以 130 的比例，再除以 8，可得約 15.75 GB/s 的單向編碼後上限。</p><p class="en">For 32 GT/s, x4, and 128b/130b, multiply by four lanes and the ratio 128 over 130, then divide by eight. The one-way upper bound after line coding is about 15.75 gigabytes per second.</p>
-<h2 id="concept-3"><span class="zh">3. 量測時把開銷列出</span><span class="en">3. Account for overhead in measurements</span></h2>
-<p class="zh">實際有效負載還受到 Header、Completion 形態、封包尺寸、Credit、平台路徑及軟體影響。先固定方向與工作負載，再做公平比較。</p><p class="en">Actual payload rate also depends on headers, completion shape, packet size, credits, the platform path, and software. Hold direction and workload constant when comparing results.</p>
-<h2 id="concept-4"><span class="zh">4. 依問題選規格入口</span><span class="en">4. Choose the spec entry by question</span></h2>
-<p class="zh">拓樸先回第 1 章，交易從第 2 章，重送翻第 3 章，訓練看第 4 章，暫存器查第 7 章。切換規格版本時先看 Revision History 與適用的勘誤。</p><p class="en">Start with Chapter 1 for topology, 2 for transactions, 3 for replay, 4 for training, and 7 for registers. Review revision history and relevant errata when changing baselines.</p>
-<h3><span class="zh">用速率比對世代</span><span class="en">Compare generations by transfer rate</span></h3>
+
+<div class="box predict">
+  <div class="box-title">🤔 <span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">一顆 NVMe SSD 的規格表寫「PCIe 5.0 x4」，行銷文案寫「約 16 GB/s」。（a）這 16 GB/s 是單向還是雙向合計？（b）順序讀取真的跑得到 16 GB/s 嗎？（c）把它插到只支援 16 GT/s 的插槽，會發生什麼？先寫下答案，在第 3 節對答案。</p>
+  <p class="en">An NVMe SSD's datasheet says "PCIe 5.0 x4" and the marketing says "about 16 GB/s". (a) Is that 16 GB/s one way or both directions combined? (b) Can sequential reads really reach 16 GB/s? (c) What happens if you plug it into a slot that only supports 16 GT/s? Write down your answers; check them in section 3.</p>
+</div>
+
+<h2 id="names"><span class="zh">1. 版本、速率與「Gen」</span><span class="en">1. Revisions, rates and "Gen"</span></h2>
+<p class="zh">日常說的「Gen5」混了兩件事：<b>規格版本</b>（例如 <i>PCI Express Base Specification Revision 5.0</i>）定義一套規則；<b>資料速率</b>（例如 32.0 GT/s）是一條 Link 實際跑的速度。規格自己在 §1.2 的註腳說「PCIe Gen3」這類說法<b>有歧義，應該避免</b>：它可能指符合 Base 3.0、符合 3.1、符合 3.0 且支援 8.0 GT/s，或符合 3.0 以後任何版本且支援 8.0 GT/s。一個符合 Base 6.4 的裝置完全可以只支援 2.5 GT/s。</p>
+<p class="en">Everyday "Gen5" mixes up two things: a <b>spec revision</b> (say, <i>PCI Express Base Specification Revision 5.0</i>) defines a rule set, while a <b>data rate</b> (say, 32.0 GT/s) is how fast a link actually runs. The spec itself says in a §1.2 footnote that terms like "PCIe Gen3" are <b>ambiguous and should be avoided</b>: it could mean compliant with Base 3.0, with 3.1, with 3.0 and supporting 8.0 GT/s, or with 3.0 or later and supporting 8.0 GT/s. A device compliant with Base 6.4 may support only 2.5 GT/s.</p>
+<p class="zh">另一個常被誤解的單位是 <b>GT/s</b>（GigaTransfers per second）。規格定義它是「一條 Lane 單一方向每秒傳送的<b>編碼後</b>位元數」（§1.2）。所以 GT/s 不等於 Gb/s 的有用資料，要先扣掉編碼開銷，再乘上 Lane 數、除以 8，才是 GB/s。</p>
+<p class="en">Another frequently misread unit is <b>GT/s</b> (gigatransfers per second). The spec defines it as "the number of <b>encoded</b> bits transferred in a second on a direction of a Lane" (§1.2). So GT/s isn't Gb/s of useful data: remove the encoding overhead first, then multiply by the lane count and divide by 8 to get GB/s.</p>
+
+<h2 id="gens"><span class="zh">2. 每一代換了什麼</span><span class="en">2. What changed in each generation</span></h2>
+<p class="zh">§1.2 的表 1-1 整理了 Base 6.x 涵蓋的六種速率。下表加上 x16 單向、只扣編碼開銷的頻寬，以及 6.4 範圍以外的兩代：</p>
+<p class="en">Table 1-1 in §1.2 summarizes the six data rates Base 6.x covers. The table below adds the x16 one-way bandwidth after encoding overhead only, plus two generations beyond 6.4:</p>
 <div class="table-wrap"><table>
-  <thead><tr><th><span class="zh">世代</span><span class="en">Generation</span></th><th><span class="zh">速率（GT/s／Lane）</span><span class="en">Rate (GT/s per lane)</span></th><th><span class="zh">編碼或模式</span><span class="en">Coding or mode</span></th></tr></thead>
-  <tbody>
-    <tr><th scope="row">1, 2</th><td>2.5, 5</td><td>NRZ, 8b/10b</td></tr>
-    <tr><th scope="row">3, 4, 5</th><td>8, 16, 32</td><td>NRZ, 128b/130b</td></tr>
-    <tr><th scope="row">6, 7</th><td>64, 128</td><td>PAM4, Flit Mode</td></tr>
-    <tr><th scope="row">8 <span class="zh">草案</span><span class="en">draft</span></th><td>256 <span class="zh">規劃目標</span><span class="en">target</span></td><td><span class="zh">請以定稿條件為準</span><span class="en">Use the final specification for requirements.</span></td></tr>
-  </tbody>
+<tr><th><span class="zh">資料速率</span><span class="en">Data rate</span></th><th><span class="zh">首次出現</span><span class="en">First in</span></th><th><span class="zh">調變</span><span class="en">Modulation</span></th><th><span class="zh">編碼</span><span class="en">Encoding</span></th><th><span class="zh">每 Lane 有效</span><span class="en">Effective / lane</span></th><th><span class="zh">x16 單向</span><span class="en">x16 one way</span></th></tr>
+<tr><td>2.5 GT/s</td><td>Base 1.0</td><td>NRZ</td><td>8b/10b</td><td>2 Gb/s</td><td>4 GB/s</td></tr>
+<tr><td>5.0 GT/s</td><td>Base 2.0</td><td>NRZ</td><td>8b/10b</td><td>4 Gb/s</td><td>8 GB/s</td></tr>
+<tr><td>8.0 GT/s</td><td>Base 3.0</td><td>NRZ</td><td>128b/130b</td><td>~8 Gb/s</td><td>~15.75 GB/s</td></tr>
+<tr><td>16.0 GT/s</td><td>Base 4.0</td><td>NRZ</td><td>128b/130b</td><td>~16 Gb/s</td><td>~31.5 GB/s</td></tr>
+<tr><td>32.0 GT/s</td><td>Base 5.0</td><td>NRZ</td><td>128b/130b</td><td>~32 Gb/s</td><td>~63 GB/s</td></tr>
+<tr><td>64.0 GT/s</td><td>Base 6.0</td><td>PAM4</td><td>1b/1b + Flit</td><td>64 Gb/s</td><td><span class="zh">128 GB/s（未扣 Flit 開銷）</span><span class="en">128 GB/s (before flit overhead)</span></td></tr>
+<tr><td>128.0 GT/s</td><td>PCIe 7.0</td><td>PAM4</td><td>1b/1b + Flit</td><td>—</td><td><span class="zh">不在 Base 6.4 範圍</span><span class="en">outside Base 6.4</span></td></tr>
+<tr><td><span class="zh">256 GT/s（目標）</span><span class="en">256 GT/s (target)</span></td><td><span class="zh">PCIe 8.0（開發中）</span><span class="en">PCIe 8.0 (in development)</span></td><td>—</td><td>—</td><td>—</td><td><span class="zh">以正式規格為準</span><span class="en">check the final spec</span></td></tr>
 </table></div>
-<p><a href="https://pcisig.com/pci-express-6.0-specification">PCIe 6.0</a> · <a href="https://pcisig.com/faq?field_category_value%255B%5D=pci_express_4.0&amp;page=3">PCIe 7.0 FAQ</a> · <a href="https://pcisig.com/blog/pcier-80-specification-draft-05-now-available-track-2560-gts-transfer-speeds-2028">PCIe 8.0 draft announcement</a></p>
-<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
-<div class="widget lesson-trace" data-lesson-trace>
-  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
+<p class="zh">三次關鍵轉折：</p>
+<p class="en">Three key turning points:</p>
+<ul class="zh">
+  <li><b>8b/10b → 128b/130b（8.0 GT/s）</b>：8b/10b 每 8 bit 資料送 10 bit，開銷 20%。如果 Gen3 照舊，要 10 GT/s 才能比 Gen2 翻倍；改用 128b/130b（每 128 bit 加 2 bit Sync Header，約 1.5%），8 GT/s 就幾乎翻倍。代價是需要<b>擾碼</b>維持直流平衡，以及<b>等化（Equalization）</b>流程（§4.2.4）。</li>
+  <li><b>NRZ → PAM4（64.0 GT/s）</b>：NRZ 每個 UI 1 bit，PAM4 用四個電壓位準每個 UI 送 2 bit，所以 64 GT/s 的符號率和 32 GT/s 一樣，通道損耗不必再翻倍。代價是眼圖變成三個小眼，<b>位元錯誤率高很多</b>。</li>
+  <li><b>Flit Mode（64.0 GT/s 強制）</b>：為了對付 PAM4 的錯誤率，資料改裝成固定 256 byte 的 <b>Flit</b>，帶輕量 <b>FEC</b> 與強 CRC，錯誤先由 FEC 修正，FEC 修不了（或 Replay 計時器逾時）才重送（第 03 章）。Flit Mode 在較低速率也可以用（表 4-1），兩端與中間的 Pseudo-Port 都支援、且沒被關掉時就會選它。</li>
+</ul>
+<ul class="en">
+  <li><b>8b/10b → 128b/130b (8.0 GT/s)</b>: 8b/10b sends 10 bits per 8 data bits, 20% overhead. Keeping it, Gen3 would have needed 10 GT/s to double Gen2; with 128b/130b (2 sync-header bits per 128, about 1.5%), 8 GT/s nearly doubles it. The price: <b>scrambling</b> for DC balance and an <b>equalization</b> procedure (§4.2.4).</li>
+  <li><b>NRZ → PAM4 (64.0 GT/s)</b>: NRZ carries 1 bit per UI; PAM4 uses four voltage levels to carry 2 bits per UI, so 64 GT/s has the same symbol rate as 32 GT/s and channel loss doesn't double again. The price: the eye becomes three small eyes and the <b>bit error rate rises sharply</b>.</li>
+  <li><b>Flit Mode (mandatory at 64.0 GT/s)</b>: to handle PAM4's error rate, data is packed into fixed 256-byte <b>flits</b> with lightweight <b>FEC</b> and a strong CRC; FEC corrects errors first, and a replay happens only for errors FEC can't fix (or on a replay timeout) (Chapter 03). Flit Mode can also run at lower rates (Table 4-1) and is chosen when both ends and every pseudo-port in between support it and it isn't disabled.</li>
+</ul>
+
+<figure>
+<div class="fig"><svg viewBox="0 0 760 150" aria-hidden="true">
+  <g font-size="13" text-anchor="middle">
+    <rect x="20" y="30" width="620" height="56" class="tl" stroke-width="2"/><text x="330" y="55" class="txt" font-weight="700"><tspan class="zh">TLP 位元組（0–235）</tspan><tspan class="en">TLP bytes (0–235)</tspan></text><text x="330" y="74" class="txt-muted" font-size="11.5">236 B</text>
+    <rect x="640" y="30" width="32" height="56" class="dll" stroke-width="2"/><text x="656" y="63" class="txt" font-size="11">DLP</text>
+    <rect x="672" y="30" width="38" height="56" class="sw" stroke-width="2"/><text x="691" y="63" class="txt" font-size="11">CRC</text>
+    <rect x="710" y="30" width="32" height="56" class="phy" stroke-width="2"/><text x="726" y="63" class="txt" font-size="11">ECC</text>
+    <text x="656" y="104" class="txt-muted" font-size="11">6 B</text><text x="691" y="104" class="txt-muted" font-size="11">8 B</text><text x="726" y="104" class="txt-muted" font-size="11">6 B</text>
+  </g>
+  <path d="M20 120 L742 120" class="s-sw" stroke-width="3"/><text x="365" y="140" text-anchor="middle" class="txt" font-size="12"><tspan class="zh">CRC 保護 TLP＋DLP；ECC（3 組交錯）保護整個 Flit，含 CRC</tspan><tspan class="en">CRC covers TLP + DLP; ECC (3 interleaved groups) covers the whole flit, CRC included</tspan></text>
+  <text x="20" y="20" class="txt" font-size="12" font-weight="700"><tspan class="zh">一個 Flit = 256 B</tspan><tspan class="en">One flit = 256 B</tspan></text>
+</svg></div>
+<figcaption><span class="zh">圖 11-1　Flit 的位元組分配（§4.2.3.3）。ECC 只有 PAM4 的高錯誤率才真正需要，但為了一致性在較低速率的 Flit Mode 也照樣帶著；Link 層重送時只重送 TLP 部分。</span><span class="en">Figure 11-1. Byte allocation in a flit (§4.2.3.3). The ECC is only really needed for PAM4's high error rate, but is kept at lower Flit Mode rates for consistency; a link-level replay resends only the TLP part.</span></figcaption>
+</figure>
+
+<h2 id="bandwidth"><span class="zh">3. 算頻寬：上限與實際</span><span class="en">3. Bandwidth: bound vs reality</span></h2>
+<p class="zh">單向頻寬上限的公式很簡單：</p>
+<p class="en">The one-way bound is simple:</p>
+<div class="box ok"><p class="mono" style="margin:0">GB/s ≈ GT/s × <span class="zh">Lane 數</span><span class="en">lanes</span> × <span class="zh">編碼效率</span><span class="en">encoding efficiency</span> ÷ 8　　(8b/10b = 0.8, 128b/130b ≈ 0.985, 1b/1b = 1)</p></div>
+<p class="zh">但這只扣了編碼。真正的資料（TLP Payload）還要扣：每個 TLP 的 <b>Header</b>（Non-Flit 是 3 或 4 DW；Flit Mode 是依類型而定的 Header Base，再加 0–7 DW 的 OHC）；Non-Flit Mode 每個 TLP 的 <b>Framing、Sequence Number 與 LCRC</b>（約 8 byte）加上 <b>DLLP</b>（Ack、Flow Control），或 Flit Mode 每 256 byte 中的 <b>20 byte</b> DLP／CRC／ECC（Ack 與 FC 資訊已經在 DLP 裡）；<b>SKP Ordered Set</b>；讀取時 Completion 可能在 RCB 邊界被切開，以及 Read Request 往返延遲與 Credit 不足造成的空檔。Payload 越小，Header 佔比越高，這就是為什麼 Max_Payload_Size 很重要（第 02 章）。</p>
+<p class="en">But that only removes encoding. Real data (TLP payload) also loses: each TLP's <b>header</b> (3 or 4 DW in Non-Flit; in Flit Mode a type-dependent header base plus 0–7 DW of OHC); in Non-Flit Mode each TLP's <b>framing, sequence number and LCRC</b> (about 8 bytes) plus <b>DLLPs</b> (Ack, flow control), or in Flit Mode <b>20 bytes</b> of DLP/CRC/ECC in every 256 (Ack and FC information already ride in the DLP); <b>SKP ordered sets</b>; for reads, completions that may be split at RCB boundaries, plus gaps from read round-trip latency and credit starvation. The smaller the payload, the larger the header's share, which is why Max_Payload_Size matters (Chapter 02).</p>
+
+<div class="widget" id="bw">
+  <div class="w-head">📶 <span class="zh">Link 頻寬估算器</span><span class="en">Link bandwidth estimator</span><span class="hint" id="bw-hint"></span></div>
   <div class="w-body">
-    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
+    <div class="w-controls" style="flex-wrap:wrap">
+      <label><span class="zh">速率</span><span class="en">Rate</span> <select id="bw-rate"><option value="2.5">2.5 GT/s</option><option value="5">5.0 GT/s</option><option value="8">8.0 GT/s</option><option value="16">16.0 GT/s</option><option value="32" selected>32.0 GT/s</option><option value="64">64.0 GT/s</option></select></label>
+      <label><span class="zh">寬度</span><span class="en">Width</span> <select id="bw-w"><option>1</option><option>2</option><option selected>4</option><option>8</option><option>16</option></select></label>
+      <label><span class="zh">模式</span><span class="en">Mode</span> <select id="bw-mode"><option value="nf">Non-Flit</option><option value="f">Flit</option></select></label>
+      <label><span class="zh">TLP 類型</span><span class="en">TLP type</span> <select id="bw-tlp"><option value="12">MWr 32-bit (3 DW)</option><option value="16">MWr 64-bit (4 DW)</option><option value="12" selected>CplD (3 DW)</option></select></label>
+      <label>OHC <select id="bw-ohc"><option value="0">0 DW</option><option value="1">1 DW</option><option value="2">2 DW</option></select> <span class="txt-muted" style="font-size:.85em">(Flit)</span></label>
+      <label>Payload <select id="bw-pl"><option>64</option><option>128</option><option selected>256</option><option>512</option></select> B</label>
+    </div>
+    <div id="bw-out"></div>
+  </div>
+</div>
+
+<div class="box ok">
+  <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
+  <p class="zh">（a）<b>單向</b>：32 × 4 × 128/130 ÷ 8 ≈ 15.75 GB/s，兩個方向各有這麼多。（b）<b>跑不到</b>：SSD 讀取時，資料是 SSD 主動 DMA 寫進主機記憶體，也就是 Posted 的 MWr；256 byte Payload 加上 16 byte Header（64 位元位址，4 DW）與約 8 byte 的 Framing／LCRC，上限約 14.4 GB/s，再扣 DLLP、SKP 與裝置內部限制，實測通常更低。（c）若訊號品質允許，Link 會訓練到兩端共同支援的最高速率 <b>16 GT/s</b>、x4（第 04 章的 LTSSM），若仍維持 x4，上限減半到約 7.9 GB/s，仍然可以運作。</p>
+  <p class="en">(a) <b>One way</b>: 32 × 4 × 128/130 ÷ 8 ≈ 15.75 GB/s, in each direction. (b) <b>No</b>: on an SSD read, the SSD DMAs the data into host memory as posted MWr TLPs; with a 256-byte payload plus a 16-byte header (64-bit address, 4 DW) and about 8 bytes of framing/LCRC, the bound is about 14.4 GB/s, and DLLPs, SKPs and device limits push real numbers lower. (c) Signal quality permitting, the link trains to the highest rate both ends support, <b>16 GT/s</b> at x4 (the LTSSM, Chapter 04); if it stays at x4, the bound halves to about 7.9 GB/s, and it still works.</p>
+</div>
+
+<h2 id="nego"><span class="zh">4. 這條 Link 實際跑多快？看暫存器</span><span class="en">4. How fast is this link really? Read the registers</span></h2>
+<p class="zh">Link 的速率、寬度與 Flit Mode 都是兩端在訓練時自己協商的，不需要韌體或 OS 參與（§1.2）。每條 Link 都從 2.5 GT/s 開始訓練，進入 L0 後再經過 Recovery 換到兩端共同支援的更高速率（第 04 章）。訊號品質差時，Link 可能只訓練到較低速率或較窄的寬度，所以<b>規格表上的數字不代表實際狀態</b>。要看 PCI Express Capability 裡這幾個欄位：</p>
+<p class="en">A link's speed, width and Flit Mode are negotiated by the two ends during training, with no firmware or OS involvement (§1.2). Every link trains first at 2.5 GT/s, then after reaching L0 goes through Recovery to change to the highest rate both support (Chapter 04). With poor signal integrity a link may settle at a lower rate or a narrower width, so <b>the datasheet number is not the actual state</b>. Check these fields in the PCI Express capability:</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">暫存器（§7.5.3）</span><span class="en">Register (§7.5.3)</span></th><th><span class="zh">欄位</span><span class="en">Field</span></th><th><span class="zh">意義</span><span class="en">Meaning</span></th></tr>
+<tr><td>Link Capabilities 2 (2Ch)</td><td>Supported Link Speeds Vector</td><td><span class="zh">每個 bit 代表一種支援的速率（Vector bit 0 = 暫存器 bit 1 = 2.5 GT/s …）</span><span class="en">one bit per supported rate (vector bit 0 = register bit 1 = 2.5 GT/s …)</span></td></tr>
+<tr><td>Link Capabilities (0Ch)</td><td>Max Link Speed / Maximum Link Width</td><td><span class="zh">這個 Port 的上限</span><span class="en">this port's maximums</span></td></tr>
+<tr><td>Link Control 2 (30h)</td><td>Target Link Speed</td><td><span class="zh">軟體設定的目標速率上限（Downstream Port 上限制正常運作的速率）</span><span class="en">a target set by software (on downstream ports it caps the normal operating rate)</span></td></tr>
+<tr><td>Link Status (12h)</td><td>Current Link Speed / Negotiated Link Width</td><td><span class="zh"><b>實際協商結果</b>；速率編碼指向 Vector 的 bit 位置（0001b = Vector bit 0）</span><span class="en"><b>the negotiated result</b>; the speed encoding names a vector bit (0001b = vector bit 0)</span></td></tr>
+<tr><td>Link Status 2 (32h)</td><td>Flit Mode Status</td><td><span class="zh">Link 正在或將要以 Flit Mode 運作（何時有效依 Port 類型而定）</span><span class="en">the link is or will be operating in Flit Mode (validity depends on the port type)</span></td></tr>
+</table></div>
+<p class="zh">Flit Mode 的選擇規則（§4.2）：若沒有被 Link Control 的 Flit Mode Disable 關掉，且兩端（以及中間所有 Pseudo-Port，例如 Retimer）都支援，就選 Flit Mode；否則 Non-Flit。Flit Mode 是在<b>第一次</b>訓練時決定的，之後換速率也不會改變；到了 64 GT/s 則一定是 Flit Mode，所以設了 Flit Mode Disable 也就排除了 64 GT/s。</p>
+<p class="en">The Flit Mode rule (§4.2): unless disabled by Flit Mode Disable in Link Control, and if both ports (and every pseudo-port in between, such as retimers) support it, Flit Mode is chosen; otherwise Non-Flit. Flit Mode is decided during <b>initial</b> training and doesn't change with later speed changes; 64 GT/s is always Flit Mode, so setting Flit Mode Disable also rules out 64 GT/s.</p>
+
+<h2 id="elec"><span class="zh">5. 電氣：第 8 章在講什麼</span><span class="en">5. Electrical: what Chapter 8 covers</span></h2>
+<p class="zh">從 Base 4.0 起，電氣規格從第 4 章搬到獨立的<b>第 8 章 Electrical Sub-Block</b>，第 4 章只留邏輯部分並新增 Retimer 一節（§4.2 註腳）。第 8 章的主題：</p>
+<p class="en">Since Base 4.0 the electrical spec moved from Chapter 4 into a separate <b>Chapter 8, Electrical Sub-Block</b>; Chapter 4 keeps the logical part and gained a retimer section (§4.2 footnote). Chapter 8 covers:</p>
+<ul class="zh">
+  <li><b>發送端（§8.3）</b>：Tx 等化 Preset、抖動、電壓擺幅。8.0 GT/s 及以上通常要做兩端協商的等化（§4.2.4 定義流程，也允許所有元件都宣告不需要時略過；第 8 章定義 Preset 數值）。</li>
+  <li><b>接收端（§8.4）</b>：在參考通道下的眼圖、抖動容忍度與 CTLE／DFE 參考模型。</li>
+  <li><b>通道容許度（§8.5）</b>：封閉通道（captive channel）的損耗預算；非封閉通道的分配交給 CEM 等外形規格。</li>
+  <li><b>參考時脈（§8.6）</b>：Common Refclk、SRNS（各自時脈、不展頻）與 SRIS（各自時脈、各自獨立展頻，需要更頻繁的 SKP，§4.2.8）。</li>
+  <li><b>Lane Margining（§4.2.18，在第 4 章）</b>：在不中斷 L0 的情況下量測接收端的時間餘裕（電壓餘裕視支援而定），是量產測試與除錯的重要工具。</li>
+</ul>
+<ul class="en">
+  <li><b>Transmitter (§8.3)</b>: Tx equalization presets, jitter, voltage swing. At 8.0 GT/s and above, equalization negotiated by both ends is normally performed (§4.2.4 defines the procedure, which may be skipped when all components advertise it isn't needed; Chapter 8 defines the preset values).</li>
+  <li><b>Receiver (§8.4)</b>: eye and jitter tolerance over reference channels, and CTLE/DFE reference models.</li>
+  <li><b>Channel tolerancing (§8.5)</b>: loss budgets for captive channels; non-captive allocation is left to form-factor specs such as CEM.</li>
+  <li><b>Reference clocks (§8.6)</b>: common refclk, SRNS (separate clocks, no spread spectrum) and SRIS (separate clocks with independent spread spectrum, which needs more frequent SKPs, §4.2.8).</li>
+  <li><b>Lane Margining (§4.2.18, in Chapter 4)</b>: measures a receiver's timing margin (and voltage margin where supported) without leaving L0, a key tool for production test and debug.</li>
+</ul>
+<p class="zh">對大多數讀者（韌體、驅動、驗證、系統架構）來說，第 8 章是「知道有這回事、需要時再查」的章節；真正要逐字讀它的是 SerDes 與板級設計者，而他們還會用到 PCI-SIG 的 CEM（卡片機電）等規格。</p>
+<p class="en">For most readers (firmware, drivers, validation, system architecture), Chapter 8 is a "know it exists, look it up when needed" chapter; SerDes and board designers read it word by word, alongside PCI-SIG companion specs such as CEM (card electromechanical).</p>
+
+<h2 id="read"><span class="zh">6. 規格怎麼組織</span><span class="en">6. How the spec is organized</span></h2>
+<p class="zh">Base 6.4 超過 2,200 頁。從頭讀到尾不實際，先知道每章負責什麼：</p>
+<p class="en">Base 6.4 runs over 2,200 pages. Reading it cover to cover isn't realistic; first learn what each chapter is responsible for:</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">章</span><span class="en">Ch</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">本課程</span><span class="en">This course</span></th></tr>
+<tr><td>1</td><td><span class="zh">導論：Link、拓撲、分層</span><span class="en">Introduction: links, topology, layering</span></td><td>00</td></tr>
+<tr><td>2</td><td><span class="zh">交易層：TLP、路由、排序、Flow Control、Completion Timeout</span><span class="en">Transaction layer: TLPs, routing, ordering, flow control, completion timeout</span></td><td>02, 03</td></tr>
+<tr><td>3</td><td><span class="zh">資料鏈結層：DLLP、Ack/Nak、重送</span><span class="en">Data link layer: DLLPs, Ack/Nak, replay</span></td><td>03</td></tr>
+<tr><td>4</td><td><span class="zh">實體層邏輯：編碼、Flit、LTSSM、等化、Retimer</span><span class="en">Physical logical: encoding, flits, LTSSM, equalization, retimers</span></td><td>04</td></tr>
+<tr><td>5</td><td><span class="zh">電源管理</span><span class="en">Power management</span></td><td>08</td></tr>
+<tr><td>6</td><td><span class="zh">系統架構：錯誤、Reset、ACS、DOE、IDE…（各種功能的「大雜燴」）</span><span class="en">System architecture: errors, reset, ACS, DOE, IDE… (the feature grab bag)</span></td><td>05–07, 09, 10</td></tr>
+<tr><td>7</td><td><span class="zh">軟體初始化與設定：Config Space 與<b>大多數暫存器</b>（MMIO 型與虛擬化相關的部分暫存器在第 6、9 章）</span><span class="en">Software init and configuration: config space and <b>most registers</b> (some MMIO and virtualization registers live in Chapters 6 and 9)</span></td><td>01</td></tr>
+<tr><td>8</td><td><span class="zh">電氣</span><span class="en">Electrical</span></td><td>11</td></tr>
+<tr><td>9–11</td><td><span class="zh">SR-IOV／SIOV、ATS、TDISP</span><span class="en">SR-IOV/SIOV, ATS, TDISP</span></td><td>09, 10</td></tr>
+<tr><td>12</td><td><span class="zh">架構化的頻外管理（也有自己的暫存器）</span><span class="en">Architectural out-of-band management (with some registers of its own)</span></td><td>—</td></tr>
+</table></div>
+<p class="zh">一個實用的規律：<b>行為</b>在第 2–6 章描述，<b>暫存器</b>大多集中在第 7 章（以及 9–12 章各自的 Capability 或暫存器）。查一個功能時，通常兩邊都要看。</p>
+<p class="en">A useful rule of thumb: <b>behavior</b> is described in Chapters 2–6, while <b>registers</b> are mostly gathered in Chapter 7 (plus capabilities or registers in Chapters 9–12). When looking up a feature, you usually need both.</p>
+
+<h3><span class="zh">文件慣例與規範強度</span><span class="en">Conventions and normative strength</span></h3>
+<ul class="zh">
+  <li><b>must／required／shall</b> 是強制；<b>should／recommended</b> 是建議；<b>may／permitted</b> 是允許。6.x 另有 <b>MUST@FLIT</b>：支援 Flit Mode 的元件必須做，其他元件強烈建議做。</li>
+  <li><b>Implementation Note 不是規格的一部分</b>，只用來說明與舉例；<b>Note</b> 描述文件本身；<b>Issue</b> 是未解決的事項。</li>
+  <li>大寫開頭的術語（如 Memory Write、Completion）有特定定義，全小寫則是一般意義；定義集中在 Terms and Acronyms。</li>
+  <li>數字：<code>80h</code> 是十六進位、<code>1001b</code> 是二進位，其他是十進位；超過四位的十六進位與二進位數每四位用空格分開。</li>
+</ul>
+<ul class="en">
+  <li><b>must / required / shall</b> are mandatory; <b>should / recommended</b> are advisory; <b>may / permitted</b> are allowed. 6.x adds <b>MUST@FLIT</b>: mandatory for components that support Flit Mode, strongly recommended for others.</li>
+  <li><b>Implementation Notes are not part of the specification</b>; they clarify and illustrate. <b>Notes</b> describe the document itself; <b>Issues</b> are open items.</li>
+  <li>Capitalized terms (Memory Write, Completion) carry specific definitions; all-lowercase words have their common meaning. Definitions live in Terms and Acronyms.</li>
+  <li>Numbers: <code>80h</code> is hex, <code>1001b</code> is binary, everything else decimal; long hex and binary values are grouped by four with spaces.</li>
+</ul>
+
+<h3><span class="zh">暫存器屬性（表 7-2）</span><span class="en">Register attributes (Table 7-2)</span></h3>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">屬性</span><span class="en">Attribute</span></th><th><span class="zh">意義</span><span class="en">Meaning</span></th></tr>
+<tr><td class="mono">RO</td><td><span class="zh">唯讀；可能反映會變動的硬體狀態</span><span class="en">read-only; may reflect changing hardware state</span></td></tr>
+<tr><td class="mono">HwInit</td><td><span class="zh">由硬體、Strap 或韌體初始化後固定；只在 Conventional Reset 後才可能改變，FLR 不影響</span><span class="en">set by hardware, strapping or firmware, then fixed; changes only after a conventional reset, not by FLR</span></td></tr>
+<tr><td class="mono">RW / RW1C</td><td><span class="zh">可讀寫／寫 1 清除的狀態位元，寫 0 無作用</span><span class="en">read-write / write-1-to-clear status; writing 0 has no effect</span></td></tr>
+<tr><td class="mono">ROS / RWS / RW1CS</td><td><span class="zh">Sticky 版本：Hot Reset 與 FLR 都不會清除（錯誤紀錄常用）</span><span class="en">sticky versions: not cleared by hot reset or FLR (common for error logs)</span></td></tr>
+<tr><td class="mono">RsvdP</td><td><span class="zh">保留、讀回 0；軟體寫入時<b>保留讀到的值</b>（讀-改-寫）</span><span class="en">reserved, reads 0; software must <b>preserve the value read</b> on writes (read-modify-write)</span></td></tr>
+<tr><td class="mono">RsvdZ</td><td><span class="zh">保留、讀回 0；軟體寫入時<b>必須寫 0</b>（未來可能是 RW1C）</span><span class="en">reserved, reads 0; software must <b>write 0</b> (it may become RW1C later)</span></td></tr>
+</table></div>
+
+<h3><span class="zh">版本、ECN 與 Errata</span><span class="en">Revisions, ECNs and errata</span></h3>
+<p class="zh">規格不是一次寫完的。新功能先以 <b>ECN</b>（Engineering Change Notice）發布，錯誤以 <b>Errata</b> 修正，之後再併入下一個版本；文件開頭的 <b>Revision History</b> 列出每個版本併入了哪些 ECN（例如 3.1 併入 DPC、SRIS、PASID）。引用規則時，請寫出<b>版本與章節號碼</b>，因為章節號碼在不同版本間會移動。</p>
+<p class="en">The spec isn't written in one go. New features first ship as <b>ECNs</b> (Engineering Change Notices), mistakes are fixed through <b>errata</b>, and both get merged into the next revision; the <b>Revision History</b> at the front lists which ECNs each revision absorbed (3.1, for example, merged DPC, SRIS and PASID). When citing a rule, give the <b>revision and section number</b>, because section numbers move between revisions.</p>
+
+<h2 id="lookup"><span class="zh">7. 實戰：從問題查到暫存器</span><span class="en">7. Practice: from a question to the registers</span></h2>
+<p class="zh">問題：「我的 Endpoint 可以關掉 Completion Timeout 嗎？沒有設定時，逾時是多久？」照下面五步查：</p>
+<p class="en">Question: "May my endpoint disable Completion Timeout? And with no configuration, how long is the timeout?" Follow these five steps:</p>
+<div class="widget lesson-trace" data-lesson-trace>
+  <div class="w-head">🔎 <span class="zh">查一條規則，逐步走</span><span class="en">Looking up a rule, step by step</span></div>
+  <div class="w-body">
+    <div class="fig"><svg viewBox="0 0 700 110" aria-hidden="true">
+      <g data-node="0"><rect x="5" y="25" width="120" height="60" rx="10" class="tl" stroke-width="3"/><text x="65" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700"><tspan class="zh">定位章節</tspan><tspan class="en">Locate</tspan></text><text x="65" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">§2.8</text></g>
+      <path d="M125 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="1"><rect x="139" y="25" width="120" height="60" rx="10" class="sw" stroke-width="3"/><text x="199" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700"><tspan class="zh">讀規範文字</tspan><tspan class="en">Read rules</tspan></text><text x="199" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">must / MUST@FLIT</text></g>
+      <path d="M259 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="2"><rect x="273" y="25" width="120" height="60" rx="10" class="dll" stroke-width="3"/><text x="333" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700"><tspan class="zh">找暫存器</tspan><tspan class="en">Registers</tspan></text><text x="333" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">§7.5.3.15–16</text></g>
+      <path d="M393 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="3"><rect x="407" y="25" width="140" height="60" rx="10" class="phy" stroke-width="3"/><text x="477" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700"><tspan class="zh">屬性與例外</tspan><tspan class="en">Attributes</tspan></text><text x="477" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">RO / HwInit / VF</text></g>
+      <path d="M547 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="4"><rect x="561" y="25" width="134" height="60" rx="10" class="acc" stroke-width="3"/><text x="628" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700"><tspan class="zh">版本與引用</tspan><tspan class="en">Cite</tspan></text><text x="628" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">Rev + §</text></g>
+    </svg></div>
     <div class="w-controls">
       <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
       <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
       <span class="hint" data-trace-progress aria-live="polite"></span>
     </div>
-    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">分開版本與協商結果</span><span class="en">Distinguish spec revision from negotiation</span></span></h3><p class="zh">Base Specification 版本描述一套規則。Link Status 顯示目前協商到的速率及寬度，部署時兩者都應記錄。</p><p class="en">A Base Specification revision identifies a rule set. Link Status reports the trained speed and width. Record both for a deployment.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">從線速估算單向上限</span><span class="en">Estimate a one-way line-rate bound</span></span></h3><p class="zh">用 32 GT/s、x4、128b/130b 做例子。乘上四條 Lane 和 128 除以 130 的比例，再除以 8，可得約 15.75 GB/s 的單向編碼後上限。</p><p class="en">For 32 GT/s, x4, and 128b/130b, multiply by four lanes and the ratio 128 over 130, then divide by eight. The one-way upper bound after line coding is about 15.75 gigabytes per second.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">量測時把開銷列出</span><span class="en">Account for overhead in measurements</span></span></h3><p class="zh">實際有效負載還受到 Header、Completion 形態、封包尺寸、Credit、平台路徑及軟體影響。先固定方向與工作負載，再做公平比較。</p><p class="en">Actual payload rate also depends on headers, completion shape, packet size, credits, the platform path, and software. Hold direction and workload constant when comparing results.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">依問題選規格入口</span><span class="en">Choose the spec entry by question</span></span></h3><p class="zh">拓樸先回第 1 章，交易從第 2 章，重送翻第 3 章，訓練看第 4 章，暫存器查第 7 章。切換規格版本時先看 Revision History 與適用的勘誤。</p><p class="en">Start with Chapter 1 for topology, 2 for transactions, 3 for replay, 4 for training, and 7 for registers. Review revision history and relevant errata when changing baselines.</p></div>
-    <div data-trace-step class="lesson-step" hidden><p class="zh">同時確認兩端的能力、實際訓練得到的速率與寬度、運作模式和應用封包。測量時分清單方向、雙方向總和及有效資料量。</p><p class="en">Confirm both ends&#x27; capabilities, the trained speed and width, the active mode, and the workload packet mix. Distinguish one-way throughput, bidirectional total, and useful payload.</p></div>
+    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">① 定位章節</span><span class="en">① Locate the section</span></span></h3><p class="zh">Completion 是交易層的概念，所以從第 2 章找起。目錄裡就有 <b>§2.8 Completion Timeout Mechanism</b>。如果不確定術語，先查 Terms and Acronyms；也可以用 PDF 搜尋，但要搜<b>大寫開頭</b>的正式名稱，例如 "Completion Timeout"。</p><p class="en">Completions are a transaction-layer concept, so start in Chapter 2. The table of contents lists <b>§2.8 Completion Timeout Mechanism</b>. If unsure of a term, check Terms and Acronyms first; PDF search works too, but search for the <b>capitalized</b> formal name, such as "Completion Timeout".</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">② 讀規範文字</span><span class="en">② Read the normative text</span></span></h3><p class="zh">§2.8 說：軟體可以透過 Completion Timeout Disable 機制關閉逾時。若 Function 不支援設定逾時值，支援 Flit Mode 的元件 <b>MUST@FLIT</b> 使用 40–50 ms；Flit Mode Supported 為 0 的元件則必須落在 50 µs–50 ms，並強烈建議至少 10 ms。可設定時，Completion Timeout Value 的預設值 0000b 也對應同樣的範圍。注意分辨 must、should 與 MUST@FLIT 的強度。</p><p class="en">§2.8 says software may disable the timeout through the Completion Timeout Disable mechanism. If a function doesn't support programming the value, components supporting Flit Mode <b>MUST@FLIT</b> use 40–50 ms; with Flit Mode Supported clear, the value must be 50 µs–50 ms, strongly recommended at least 10 ms. When programmable, the default Completion Timeout Value 0000b selects the same ranges. Note the different strengths of must, should and MUST@FLIT.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">③ 找暫存器</span><span class="en">③ Find the registers</span></span></h3><p class="zh">§2.8 引用了 §7.5.3.15 與 §7.5.3.16。<b>Device Capabilities 2</b> 有 Completion Timeout Ranges Supported 與 Completion Timeout Disable Supported；<b>Device Control 2</b> 有 Completion Timeout Value 與 Completion Timeout Disable。能力在 Capabilities，開關在 Control，這是第 7 章的固定模式。</p><p class="en">§2.8 points to §7.5.3.15 and §7.5.3.16. <b>Device Capabilities 2</b> has Completion Timeout Ranges Supported and Completion Timeout Disable Supported; <b>Device Control 2</b> has Completion Timeout Value and Completion Timeout Disable. Capability in Capabilities, switch in Control: Chapter 7's standard pattern.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">④ 看屬性與例外</span><span class="en">④ Check attributes and exceptions</span></span></h3><p class="zh">欄位描述裡藏著關鍵規則：Completion Timeout Disable Supported 是 RO／HwInit，而且<b>自己送出 Non-Posted 或 UIO 請求的 Endpoint 必須支援</b>關閉機制。VF 的這個 bit 必須和 PF 相同，PF 的控制也套用到 VF。所以答案是：符合上述條件的 Endpoint 必須支援讓軟體關閉，而預設逾時落在上一步的範圍內。</p><p class="en">The field descriptions hide key rules: Completion Timeout Disable Supported is RO/HwInit, and the disable mechanism is <b>required for endpoints that issue non-posted or UIO requests on their own behalf</b>. A VF's bit must match its PF's, and the PF's control applies to its VFs. So the answer: an endpoint meeting those criteria must support letting software disable it, and the default timeout falls in the ranges from the previous step.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt acc"><span class="zh">⑤ 確認版本並引用</span><span class="en">⑤ Check the revision and cite it</span></span></h3><p class="zh">40–50 ms 的 MUST@FLIT 規則是 Flit Mode 時代才有的，舊版本只有 50 µs–50 ms。所以結論要寫成「PCIe Base 6.4 §2.8、§7.5.3.15–7.5.3.16」，並確認你的產品對應哪個版本、有沒有相關的 Errata。設計文件裡的引用不寫版本，幾年後就沒人知道它指的是哪條規則。</p><p class="en">The 40–50 ms MUST@FLIT rule arrived with Flit Mode; older revisions only had 50 µs–50 ms. So write the conclusion as "PCIe Base 6.4 §2.8, §7.5.3.15–7.5.3.16", and check which revision your product targets and whether any errata apply. A citation without a revision in a design doc becomes meaningless a few years later.</p></div>
   </div>
 </div>
-<div class="box ok">
-  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
-  <p class="zh">同時確認兩端的能力、實際訓練得到的速率與寬度、運作模式和應用封包。測量時分清單方向、雙方向總和及有效資料量。</p><p class="en">Confirm both ends&#x27; capabilities, the trained speed and width, the active mode, and the workload packet mix. Distinguish one-way throughput, bidirectional total, and useful payload.</p>
+
+<h2 id="pitfalls"><span class="zh">8. 常見誤解</span><span class="en">8. Common misconceptions</span></h2>
+<div class="box warn">
+<ul class="zh">
+  <li><b>「符合 PCIe 6.0 就是 64 GT/s」</b>：版本是規則集合，速率是另一回事；6.x 的裝置可以只支援 2.5 GT/s。</li>
+  <li><b>「GT/s 就是 Gb/s」</b>：GT/s 是編碼後的位元；8b/10b 要乘 0.8。</li>
+  <li><b>「x16 Gen5 是 128 GB/s」</b>：128 是兩個方向相加、還沒扣編碼的原始速率；扣掉編碼後單向約 63 GB/s，協定開銷還沒算。</li>
+  <li><b>「PAM4 讓時脈翻倍」</b>：PAM4 每個 UI 送 2 bit，符號率和 32 GT/s 相同。</li>
+  <li><b>「Flit Mode 只用在 64 GT/s」</b>：兩端都支援時，低速也會選 Flit Mode；64 GT/s 則一定是 Flit。</li>
+  <li><b>「Implementation Note 也是規定」</b>：它不屬於規格，只是說明。</li>
+  <li><b>「保留位元寫 0 就好」</b>：RsvdP 要保留讀到的值，RsvdZ 才寫 0。</li>
+</ul>
+<ul class="en">
+  <li><b>"Compliant with PCIe 6.0 means 64 GT/s."</b> A revision is a rule set, a rate is something else; a 6.x device may support only 2.5 GT/s.</li>
+  <li><b>"GT/s equals Gb/s."</b> GT/s counts encoded bits; for 8b/10b multiply by 0.8.</li>
+  <li><b>"x16 at 32 GT/s is 128 GB/s."</b> 128 is the raw rate for both directions combined, before encoding; after encoding it's about 63 GB/s each way, before protocol overhead.</li>
+  <li><b>"PAM4 doubles the clock."</b> PAM4 carries 2 bits per UI; the symbol rate matches 32 GT/s.</li>
+  <li><b>"Flit Mode is only for 64 GT/s."</b> It is chosen at lower rates too when both ends support it; at 64 GT/s it is mandatory.</li>
+  <li><b>"Implementation Notes are requirements."</b> They're not part of the specification, just explanation.</li>
+  <li><b>"Just write 0 to reserved bits."</b> RsvdP must preserve the value read; only RsvdZ takes 0.</li>
+</ul>
 </div>
-<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
-<div class="box warn"><p class="zh">GT/s 表示每條 Lane 的傳輸速率。把它換成有效 GB/s 前，先確定編碼、方向、Lane 數與封包開銷。</p><p class="en">GT/s expresses a transfer rate per lane. Before estimating useful GB/s, identify encoding, direction, lane count, and protocol overhead.</p></div>
-<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
-<p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
+
+<h2 id="spec"><span class="zh">9. 規格導讀</span><span class="en">9. Reading the spec</span></h2>
+<p class="zh">對應 <i>PCI Express Base Specification Rev 6.4</i>。<span class="read-1">必讀</span>＝第一次就讀；<span class="read-2">略讀/查閱</span>＝知道有這回事；<span class="read-3">先跳過</span>＝之後需要再查。</p>
+<p class="en">Refers to <i>PCI Express Base Specification Rev 6.4</i>. <span class="read-1">Read</span> = first pass; <span class="read-2">Skim / Look up</span> = know it exists; <span class="read-3">Skip</span> = later.</p>
 <div class="table-wrap"><table class="specmap">
-  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
-  <tbody>
-<tr><th scope="row">§1.2、Table 1-1</th><td><span class="zh">查速率、調變與編碼關係。</span><span class="en">Compare transfer rates, modulation, and coding.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
-<tr><th scope="row">第 8 章、Revision History</th><td><span class="zh">在相同基準版本下核對電氣條件和版本差異。</span><span class="en">Check electrical conditions and revision changes against a pinned baseline.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
-  </tbody>
+<tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr>
+<tr><td><span class="zh">前言：Documentation Conventions、Terms and Acronyms</span><span class="en">Front matter: Documentation Conventions, Terms and Acronyms</span></td><td><span class="zh">大小寫、數字、Implementation Note、MUST@FLIT。</span><span class="en">Capitalization, numbers, Implementation Notes, MUST@FLIT.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§1.2, <span class="zh">表</span><span class="en">Table</span> 1-1</td><td><span class="zh">GT/s 的定義、各速率的調變與編碼。</span><span class="en">The GT/s definition; modulation and encoding per rate.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§4.2, <span class="zh">表</span><span class="en">Table</span> 4-1, §4.2.3.3</td><td><span class="zh">編碼與 Data Stream 模式的組合；Flit 的位元組分配。</span><span class="en">Encoding and data-stream combinations; flit byte allocation.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§7.5.3.6–7.5.3.8, §7.5.3.18–7.5.3.20</td><td><span class="zh">Link Capabilities／Control／Status 與其第 2 組。</span><span class="en">Link Capabilities/Control/Status and their "2" registers.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td><span class="zh">表</span><span class="en">Table</span> 7-2</td><td><span class="zh">暫存器屬性：RO、HwInit、RW1C、Sticky、RsvdP／RsvdZ。</span><span class="en">Register attributes: RO, HwInit, RW1C, sticky, RsvdP/RsvdZ.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§4.2.4, §4.2.18</td><td><span class="zh">等化流程與 Lane Margining。</span><span class="en">Equalization procedure and lane margining.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td><span class="zh">第 8 章</span><span class="en">Chapter 8</span></td><td><span class="zh">電氣：Tx、Rx、通道、Refclk。</span><span class="en">Electrical: Tx, Rx, channel, refclk.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+<tr><td>Revision History</td><td><span class="zh">每個版本併入的 ECN 與 Errata。</span><span class="en">ECNs and errata absorbed by each revision.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
 </table></div>
-<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
+
+<h2 id="quiz"><span class="zh">10. 自我檢測</span><span class="en">10. Self-check</span></h2>
 <div class="quiz">
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">1. 一條 16.0 GT/s x8 的 Link，只扣編碼開銷的單向頻寬上限約是？</span><span class="en">1. For a 16.0 GT/s x8 link, the one-way bound after encoding overhead only is about?</span></div>
+    <label><input type="radio" value="a">16 GB/s</label>
+    <label><input type="radio" value="b">15.75 GB/s</label>
+    <label><input type="radio" value="c">31.5 GB/s</label>
+    <label><input type="radio" value="d">12.8 GB/s</label>
+    <div class="explain"><span class="zh">16 × 8 × 128/130 ÷ 8 ≈ 15.75 GB/s。12.8 是誤用 8b/10b 的結果；31.5 是兩個方向相加。</span><span class="en">16 × 8 × 128/130 ÷ 8 ≈ 15.75 GB/s. 12.8 wrongly applies 8b/10b; 31.5 adds both directions.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">2. 哪個欄位告訴你 Link 實際協商出的速率？</span><span class="en">2. Which field tells you the link's negotiated speed?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Link Capabilities 的 Max Link Speed</span><span class="en">Max Link Speed in Link Capabilities</span></label>
+    <label><input type="radio" value="b"><span class="zh">Link Control 2 的 Target Link Speed</span><span class="en">Target Link Speed in Link Control 2</span></label>
+    <label><input type="radio" value="c"><span class="zh">Link Status 的 Current Link Speed</span><span class="en">Current Link Speed in Link Status</span></label>
+    <label><input type="radio" value="d"><span class="zh">產品規格表上的版本號</span><span class="en">The revision on the datasheet</span></label>
+    <div class="explain"><span class="zh">Current Link Speed 是協商結果，編碼成 Supported Link Speeds Vector 中的 bit 位置。Max 與 Target 都只是上限。</span><span class="en">Current Link Speed is the negotiated result, encoded as a bit position in the Supported Link Speeds Vector. Max and Target are only upper limits.</span></div>
+  </div>
+  <div class="q" data-answer="d">
+    <div class="stem"><span class="zh">3. 關於 64.0 GT/s，哪一個正確？</span><span class="en">3. Which is true of 64.0 GT/s?</span></div>
+    <label><input type="radio" value="a"><span class="zh">使用 128b/130b 與 NRZ</span><span class="en">It uses 128b/130b and NRZ</span></label>
+    <label><input type="radio" value="b"><span class="zh">兩端協商後可選 Non-Flit Mode</span><span class="en">Both ends may negotiate Non-Flit Mode</span></label>
+    <label><input type="radio" value="c"><span class="zh">PAM4 讓符號率變成 64 GBaud</span><span class="en">PAM4 makes the symbol rate 64 GBaud</span></label>
+    <label><input type="radio" value="d"><span class="zh">使用 PAM4、1b/1b 編碼，而且一定是 Flit Mode</span><span class="en">It uses PAM4, 1b/1b encoding, and always Flit Mode</span></label>
+    <div class="explain"><span class="zh">表 4-1：64.0 GT/s 的 Flit Mode 是強制的，編碼是 1b/1b；PAM4 每個 UI 2 bit，符號率是 32 GBaud。</span><span class="en">Table 4-1: Flit Mode is mandatory at 64.0 GT/s with 1b/1b encoding; PAM4 carries 2 bits per UI, so the symbol rate is 32 GBaud.</span></div>
+  </div>
   <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">1. 哪些欄位能告訴你實際 Link 速率與寬度？</span><span class="en">1. What reports actual link speed and width?</span></div>
-    <label><input type="radio" value="a"><span class="zh">Link Status</span><span class="en">Link Status</span></label>
-    <label><input type="radio" value="b"><span class="zh">文件封面上的 Base Specification 版本</span><span class="en">The spec revision on a document cover</span></label>
-    <div class="explain"><span class="zh">答案為「Link Status」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Link Status.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+    <div class="stem"><span class="zh">4. 一個 256 byte 的 Flit 裡，有多少 byte 留給 TLP？</span><span class="en">4. How many bytes of a 256-byte flit carry TLPs?</span></div>
+    <label><input type="radio" value="a">236</label>
+    <label><input type="radio" value="b">242</label>
+    <label><input type="radio" value="c">250</label>
+    <label><input type="radio" value="d">256</label>
+    <div class="explain"><span class="zh">236 B TLP＋6 B DLP＋8 B CRC＋6 B ECC = 256 B（§4.2.3.3）。</span><span class="en">236 B TLP + 6 B DLP + 8 B CRC + 6 B ECC = 256 B (§4.2.3.3).</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">5. 規格某個 Implementation Note 建議了一種做法，你的設計沒照做。這違反規格嗎？</span><span class="en">5. An Implementation Note suggests an approach and your design doesn't follow it. Does that violate the spec?</span></div>
+    <label><input type="radio" value="a"><span class="zh">是，Implementation Note 和 must 一樣強制</span><span class="en">Yes, Implementation Notes are as binding as must</span></label>
+    <label><input type="radio" value="b"><span class="zh">只有支援 Flit Mode 時才違反</span><span class="en">Only if Flit Mode is supported</span></label>
+    <label><input type="radio" value="c"><span class="zh">不違反，Implementation Note 不屬於規格</span><span class="en">No, Implementation Notes aren't part of the specification</span></label>
+    <label><input type="radio" value="d"><span class="zh">要看 Revision History</span><span class="en">It depends on the Revision History</span></label>
+    <div class="explain"><span class="zh">Documentation Conventions 明說 Implementation Note 只用於說明與舉例。不過它通常反映了常見陷阱，值得認真看。</span><span class="en">Documentation Conventions says Implementation Notes are for clarification and illustration only. They often flag real pitfalls, though, so read them.</span></div>
   </div>
   <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">2. x4 的上限應先指定什麼條件？</span><span class="en">2. What should a quoted x4 bandwidth bound first specify?</span></div>
-    <label><input type="radio" value="a"><span class="zh">裝置的 BAR 數目</span><span class="en">The number of device BARs</span></label>
-    <label><input type="radio" value="b"><span class="zh">方向、速率及編碼</span><span class="en">Direction, rate, and encoding</span></label>
-    <div class="explain"><span class="zh">答案為「方向、速率及編碼」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Direction, rate, and encoding.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
-  </div>
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？Base Specification 版本描述一套規則。Link Status 顯示目前協商到的速率及寬度，部署時兩者都應記錄。</span><span class="en">3. Which concept explains the following? A Base Specification revision identifies a rule set. Link Status reports the trained speed and width. Record both for a deployment.</span></div>
-    <label><input type="radio" value="a"><span class="zh">分開版本與協商結果</span><span class="en">Distinguish spec revision from negotiation</span></label>
-    <label><input type="radio" value="b"><span class="zh">量測時把開銷列出</span><span class="en">Account for overhead in measurements</span></label>
-    <div class="explain"><span class="zh">Base Specification 版本描述一套規則。Link Status 顯示目前協商到的速率及寬度，部署時兩者都應記錄。</span><span class="en">A Base Specification revision identifies a rule set. Link Status reports the trained speed and width. Record both for a deployment.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？實際有效負載還受到 Header、Completion 形態、封包尺寸、Credit、平台路徑及軟體影響。先固定方向與工作負載，再做公平比較。</span><span class="en">4. Which concept explains the following? Actual payload rate also depends on headers, completion shape, packet size, credits, the platform path, and software. Hold direction and workload constant when comparing results.</span></div>
-    <label><input type="radio" value="a"><span class="zh">從線速估算單向上限</span><span class="en">Estimate a one-way line-rate bound</span></label>
-    <label><input type="radio" value="b"><span class="zh">量測時把開銷列出</span><span class="en">Account for overhead in measurements</span></label>
-    <div class="explain"><span class="zh">實際有效負載還受到 Header、Completion 形態、封包尺寸、Credit、平台路徑及軟體影響。先固定方向與工作負載，再做公平比較。</span><span class="en">Actual payload rate also depends on headers, completion shape, packet size, credits, the platform path, and software. Hold direction and workload constant when comparing results.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. PCIe 6.4 第 4 章的哪一節說明 Receiver Lane Margining？</span><span class="en">5. Which section in PCIe 6.4 Chapter 4 covers receiver lane margining?</span></div>
-    <label><input type="radio" value="a">§4.2.16</label>
-    <label><input type="radio" value="b">§4.2.18</label>
-    <div class="explain"><span class="zh">答案是 §4.2.18。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §4.2.18. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+    <div class="stem"><span class="zh">6. 軟體要寫一個含有 RsvdP 位元的暫存器，這些位元應該寫什麼？</span><span class="en">6. Software writes a register containing RsvdP bits. What should go in those bits?</span></div>
+    <label><input type="radio" value="a"><span class="zh">一律寫 0</span><span class="en">Always 0</span></label>
+    <label><input type="radio" value="b"><span class="zh">寫回先前讀到的值</span><span class="en">The value previously read</span></label>
+    <label><input type="radio" value="c"><span class="zh">一律寫 1</span><span class="en">Always 1</span></label>
+    <label><input type="radio" value="d"><span class="zh">任意值，硬體會忽略</span><span class="en">Anything; hardware ignores them</span></label>
+    <div class="explain"><span class="zh">RsvdP（Reserved and Preserved）是為未來的 RW 欄位保留，軟體必須保留讀到的值；RsvdZ 才是寫 0。</span><span class="en">RsvdP (Reserved and Preserved) is reserved for future RW fields, so software must preserve the value read; RsvdZ is the one that takes 0.</span></div>
   </div>
 </div>
-<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+
+<h2 id="media"><span class="zh">11. 投影片與教學影片</span><span class="en">11. Slides &amp; video</span></h2>
 <div class="media" data-slug="11-generations-reading-spec"></div>
+
 </main>
 <nav class="toc"></nav>
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/glossary.js"></script>
 <script src="../assets/site.js"></script>
+<script>
+/* ---------- Link bandwidth estimator ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const T = (o) => Site.t(o);
+  const f2 = (x) => x >= 100 ? x.toFixed(1) : x.toFixed(2);
+  function draw() {
+    const rate = parseFloat($('bw-rate').value), w = parseInt($('bw-w').value, 10);
+    const pl = parseInt($('bw-pl').value, 10);
+    const modeSel = $('bw-mode');
+    if (rate >= 64) { modeSel.value = 'f'; modeSel.disabled = true; } else modeSel.disabled = false;
+    const flit = modeSel.value === 'f';
+    $('bw-ohc').disabled = !flit;
+    const hdr = parseInt($('bw-tlp').value, 10) + (flit ? 4 * parseInt($('bw-ohc').value, 10) : 0);
+    const enc = rate <= 5 ? 0.8 : rate <= 32 ? 128 / 130 : 1;
+    const encName = rate <= 5 ? '8b/10b' : rate <= 32 ? '128b/130b' : '1b/1b (PAM4)';
+    const raw = rate * w / 8;                 // GB/s of encoded bits
+    const afterEnc = raw * enc;               // GB/s after encoding
+    const linkEff = flit ? 236 / 256 : 1;     // flit: DLP/CRC/ECC share
+    const perTlp = flit ? 0 : 8;              // non-flit: framing + seq + LCRC
+    const tlpEff = pl / (pl + hdr + perTlp);
+    const est = afterEnc * linkEff * tlpEff;
+    const rows = [
+      [T({ zh: '線路速率（GT/s × Lane ÷ 8，含編碼位元）', en: 'Line rate (GT/s × lanes ÷ 8, encoded bits)' }), f2(raw) + ' GB/s'],
+      [T({ zh: `扣編碼（${encName}）`, en: `After encoding (${encName})` }), '<b>' + f2(afterEnc) + ' GB/s</b>'],
+      [flit ? T({ zh: 'Flit：236/256 給 TLP', en: 'Flit: 236/256 for TLPs' }) : T({ zh: 'Non-Flit：每 TLP 加 8 B Framing／Seq／LCRC', en: 'Non-Flit: +8 B framing/seq/LCRC per TLP' }), flit ? f2(afterEnc * linkEff) + ' GB/s' : '—'],
+      [T({ zh: `TLP 效率：${pl} ÷ (${pl} + ${hdr}${perTlp ? ' + 8' : ''})`, en: `TLP efficiency: ${pl} ÷ (${pl} + ${hdr}${perTlp ? ' + 8' : ''})` }), (tlpEff * 100).toFixed(1) + '%'],
+      [T({ zh: 'Payload 上限（單向）', en: 'Payload bound (one way)' }), '<b>' + f2(est) + ' GB/s</b>']
+    ];
+    const pct = Math.round(est / raw * 100);
+    $('bw-out').innerHTML = `<div style="display:flex;gap:1em;flex-wrap:wrap;align-items:flex-start"><div class="table-wrap" style="flex:1;min-width:260px"><table>${rows.map(r => `<tr><td>${r[0]}</td><td class="mono" style="text-align:right;white-space:nowrap">${r[1]}</td></tr>`).join('')}</table></div>
+      <div style="flex:1;min-width:240px"><svg viewBox="0 0 300 70" style="width:100%;max-width:360px"><rect x="0" y="10" width="300" height="22" class="fill-soft stroke-line"/><rect x="0" y="10" width="${(300 * pct / 100).toFixed(1)}" height="22" class="tl"/><text x="4" y="52" class="txt" font-size="12">${T({ zh: `Payload ≈ 線路速率的 ${pct}%`, en: `Payload ≈ ${pct}% of the line rate` })}</text></svg>
+      <p class="txt-muted" style="margin:.3em 0;font-size:.9em">${(flit ? T({ zh: '尚未扣除：SKP Ordered Set、Completion 在 RCB 邊界切分、讀取往返延遲與 Credit 不足（Ack／FC 已含在 DLP）。雙向各有這麼多，不要相加。', en: 'Not yet subtracted: SKP ordered sets, completions split at RCB boundaries, read latency and credit starvation (Ack/FC already ride in the DLP). Each direction gets this much; don\'t add them.' }) : T({ zh: '尚未扣除：DLLP（Ack、FC）、SKP Ordered Set、Completion 在 RCB 邊界切分、讀取往返延遲與 Credit 不足。雙向各有這麼多，不要相加。', en: 'Not yet subtracted: DLLPs (Ack, FC), SKP ordered sets, completions split at RCB boundaries, read latency and credit starvation. Each direction gets this much; don\'t add them.' }))}</p>
+      ${rate >= 64 ? `<p style="margin:.3em 0;font-size:.9em">${T({ zh: '64.0 GT/s 一定是 Flit Mode（表 4-1）。', en: '64.0 GT/s is always Flit Mode (Table 4-1).' })}</p>` : ''}</div></div>`;
+    $('bw-hint').textContent = `${rate} GT/s x${w} · ${f2(est)} GB/s`;
+  }
+  ['bw-rate', 'bw-w', 'bw-mode', 'bw-tlp', 'bw-ohc', 'bw-pl'].forEach(id => $(id).addEventListener('input', draw));
+  Site.onLang(draw);
+  draw();
+})();
+</script>
 </body>
 </html>

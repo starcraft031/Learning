@@ -1,70 +1,437 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:07.074
-This chapter looks at security: DOE, SPDM, IDE, TDISP.
+1
+00:00:00.000 --> 00:00:02.162
+Welcome to chapter ten, security.
 
-00:00:07.157 --> 00:00:13.880
-Device attestation, link encryption and TEE-I/O: confidential computing for devices.
+2
+00:00:02.162 --> 00:00:06.028
+The first nine chapters assumed every component was honest.
 
-00:00:14.400 --> 00:00:19.123
-A host must authenticate an accelerator and protect data on the path.
+3
+00:00:06.028 --> 00:00:11.140
+In the era of cloud and confidential computing, a device may be tampered with,
 
-00:00:19.207 --> 00:00:22.021
-Which mechanisms address these needs?
+4
+00:00:11.140 --> 00:00:16.120
+someone may be probing the link, and even the hypervisor may not be trusted.
 
-00:00:22.600 --> 00:00:27.748
-The Data Object Exchange capability provides a transport for data objects.
+5
+00:00:16.120 --> 00:00:21.952
+In this chapter we'll see the toolbox PCIe uses: DOE is a mailbox in configuration space,
 
-00:00:27.832 --> 00:00:32.705
-Software can discover the data object protocols the endpoints support.
+6
+00:00:21.952 --> 00:00:28.111
+SPDM verifies a device's identity and firmware, IDE encrypts and authenticates protected TLPs,
 
-00:00:33.200 --> 00:00:41.618
-SPDM defines mechanisms for negotiation, certificates, challenges, measurements, and sessions.
+7
+00:00:28.111 --> 00:00:31.584
+and TDISP lets a confidential VM use a device safely.
 
-00:00:41.701 --> 00:00:45.915
-The host checks the device against its trust anchors and policy.
+8
+00:00:32.300 --> 00:00:34.240
+Let's start with a prediction.
 
-00:00:46.400 --> 00:00:52.878
-Integrity and Data Encryption provides confidentiality, integrity, and replay protection for
+9
+00:00:34.240 --> 00:00:39.737
+An attacker has placed an interposer between a GPU and its slot, able to see, change,
 
-00:00:52.961 --> 00:00:55.985
-traffic covered by a configured stream.
+10
+00:00:39.737 --> 00:00:41.483
+drop and reorder every bit.
 
-00:00:56.069 --> 00:00:59.433
-Verify which paths and traffic are in scope.
+11
+00:00:41.483 --> 00:00:44.329
+The GPU traffic runs on a secure IDE stream.
 
-00:01:00.000 --> 00:01:06.608
-The TEE Device Interface Security Protocol manages a trusted device interface's states and reports.
+12
+00:00:44.329 --> 00:00:50.343
+Which of these five can the attacker still do: read the data, silently change a write's data,
 
-00:01:06.691 --> 00:01:13.400
-The platform also coordinates DMA mappings, configuration, and validation before assignment.
+13
+00:00:50.343 --> 00:00:56.746
+replay an old write, see which address the GPU is reading, or drop packets to make the system fail?
 
-00:01:14.000 --> 00:01:19.393
-Start with a transport such as DOE and SPDM authentication and measurements.
+14
+00:00:56.746 --> 00:00:58.298
+Write down your answers;
 
-00:01:19.477 --> 00:01:22.526
-IDE protects configured streams.
+15
+00:00:58.298 --> 00:01:00.044
+we'll check them after IDE.
 
-00:01:22.609 --> 00:01:29.912
-When an interface is assigned to a confidential VM, also review TDISP interface and state rules.
+16
+00:01:00.744 --> 00:01:03.024
+The spec describes three attackers.
 
-00:01:30.400 --> 00:01:34.479
-Which mechanism protects data carried in a configured stream?
+17
+00:01:03.024 --> 00:01:05.500
+First, a malicious or tampered device,
 
-00:01:34.562 --> 00:01:40.871
-DOE, SPDM, IDE, and TDISP have distinct scopes.
+18
+00:01:05.500 --> 00:01:10.843
+which can fake a legitimate vendor ID and may run swapped or rolled-back firmware;
 
-00:01:40.954 --> 00:01:46.492
-List the trust anchor, protection boundary, and software lifecycle independently.
+19
+00:01:10.843 --> 00:01:15.925
+the countermeasure is CMA-SPDM, which verifies identity and measures firmware.
 
-00:01:46.576 --> 00:01:48.660
-The answer is IDE.
+20
+00:01:15.925 --> 00:01:21.138
+Second, a physical attacker on the link, such as an interposer or rogue retimer;
 
-00:01:49.200 --> 00:01:53.529
-Use DOE, CMA, and IDE headings to find each role.
+21
+00:01:21.138 --> 00:01:26.741
+the countermeasure is IDE, which encrypts and authenticates the TLPs in an IDE stream.
 
-00:01:53.612 --> 00:01:58.106
-Read TDISP trust boundaries and interface lifecycle.
+22
+00:01:26.741 --> 00:01:32.931
+Third, untrusted host software: the hypervisor is outside the confidential VM's trust boundary,
 
-00:01:58.189 --> 00:02:00.598
-Continue with Chapter 11.
+23
+00:01:32.931 --> 00:01:34.560
+and TDISP addresses that.
+
+24
+00:01:35.260 --> 00:01:38.961
+These mechanisms stack like a network protocol stack.
+
+25
+00:01:38.961 --> 00:01:42.522
+At the bottom are ordinary config reads and writes;
+
+26
+00:01:42.522 --> 00:01:44.407
+above them the DOE mailbox;
+
+27
+00:01:44.407 --> 00:01:47.899
+inside the mailbox run DMTF-defined SPDM messages;
+
+28
+00:01:47.899 --> 00:01:53.694
+once SPDM has a secure session, the PCI-SIG-defined IDE_KM and TDISP run inside it.
+
+29
+00:01:53.694 --> 00:01:58.582
+That's the control plane, set up by software and able to re-key later;
+
+30
+00:01:58.582 --> 00:02:00.887
+IDE_KM can also travel over MCTP.
+
+31
+00:02:00.887 --> 00:02:07.660
+IDE itself is the data plane: once keys are in place, hardware protects stream TLPs at line rate.
+
+32
+00:02:08.360 --> 00:02:11.237
+Security protocols exchange long messages;
+
+33
+00:02:11.237 --> 00:02:18.771
+a certificate chain alone can be several kilobytes, but configuration space is just a set of 32-bit registers.
+
+34
+00:02:18.771 --> 00:02:25.825
+DOE turns it into a mailbox: write one DW at a time, press Go, wait for Data Object Ready or DOE Error,
+
+35
+00:02:25.825 --> 00:02:27.674
+then read one DW at a time.
+
+36
+00:02:27.674 --> 00:02:33.359
+Living in config space means it works before any driver loads or BARs are assigned.
+
+37
+00:02:33.359 --> 00:02:40.208
+Beware: by default, a wrong length or unsupported type means the whole object is silently discarded.
+
+38
+00:02:40.908 --> 00:02:44.258
+One DOE instance may support several object types,
+
+39
+00:02:44.258 --> 00:02:50.958
+so the first step is to ask which languages it speaks: the Discovery feature every DOE must support.
+
+40
+00:02:50.958 --> 00:02:52.968
+Software starts at index zero;
+
+41
+00:02:52.968 --> 00:02:58.060
+the response gives the vendor ID and type at that index plus the next index,
+
+42
+00:02:58.060 --> 00:03:01.343
+and you keep asking until the next index is zero.
+
+43
+00:03:01.343 --> 00:03:08.646
+The PCI-SIG-defined types include Discovery, CMA-SPDM, Secured CMA-SPDM for messages inside a secure session,
+
+44
+00:03:08.646 --> 00:03:09.852
+and Async Message.
+
+45
+00:03:10.552 --> 00:03:12.340
+SPDM is a DMTF specification;
+
+46
+00:03:12.340 --> 00:03:14.869
+PCIe only defines how it is used on PCIe.
+
+47
+00:03:14.869 --> 00:03:20.974
+The flow first exchanges versions, capabilities and algorithms, then fetches the certificate chain.
+
+48
+00:03:20.974 --> 00:03:27.079
+Note that certificates are public and anyone can copy one, so having a certificate is only a claim.
+
+49
+00:03:27.079 --> 00:03:33.862
+Proof comes from CHALLENGE, or a certificate-authenticated KEY_EXCHANGE: the device signs a transcript that in
+
+50
+00:03:33.862 --> 00:03:34.911
+cludes our nonce.
+
+51
+00:03:34.911 --> 00:03:39.289
+Then GET_MEASUREMENTS returns firmware measurements, optionally signed,
+
+52
+00:03:39.289 --> 00:03:42.496
+and KEY_EXCHANGE and FINISH set up a secure session.
+
+53
+00:03:43.196 --> 00:03:46.165
+IDE sets up an IDE stream between two ports.
+
+54
+00:03:46.165 --> 00:03:53.521
+A link IDE stream protects TLPs of a given TC on one link, unless a selective stream claims them, hop by hop;
+
+55
+00:03:53.521 --> 00:03:58.987
+at a switch the TLP is decrypted and re-encrypted, so the switch must be trusted.
+
+56
+00:03:58.987 --> 00:04:05.532
+A selective IDE stream protects only selected TLPs, chosen for example by RID and address ranges,
+
+57
+00:04:05.532 --> 00:04:12.011
+and passes through switches end to end: the switch reads the routing header but not the payload,
+
+58
+00:04:12.011 --> 00:04:13.630
+and need not be trusted.
+
+59
+00:04:13.630 --> 00:04:16.532
+TEE-I/O devices must support selective IDE.
+
+60
+00:04:17.232 --> 00:04:19.511
+IDE uses AES-GCM with 256-bit keys.
+
+61
+00:04:19.511 --> 00:04:25.958
+The data payload is encrypted, while the header and IDE prefix are authenticated but not encrypted,
+
+62
+00:04:25.958 --> 00:04:29.735
+unless partial header encryption covers some address bits.
+
+63
+00:04:29.735 --> 00:04:35.335
+The IV is derived from counters at both ends, so both must see TLPs in the same order.
+
+64
+00:04:35.335 --> 00:04:40.153
+Because posted requests may pass others, each stream is split into posted,
+
+65
+00:04:40.153 --> 00:04:45.298
+non-posted and completion sub-streams, each strictly ordered with its own keys.
+
+66
+00:04:45.298 --> 00:04:48.879
+Replay or reordering within a sub-stream fails the MAC;
+
+67
+00:04:48.879 --> 00:04:52.200
+counters catch illegal cross-sub-stream reordering.
+
+68
+00:04:52.932 --> 00:04:57.820
+Keys travel via IDE_KM, which may only be carried inside an SPDM secure session;
+
+69
+00:04:57.820 --> 00:05:00.692
+anything received in the clear must be ignored.
+
+70
+00:05:00.692 --> 00:05:06.802
+First QUERY reads the port's capabilities, checked against the registers to guard against downgrade;
+
+71
+00:05:06.802 --> 00:05:10.163
+then KEY_PROG programs the chosen key set at both ends;
+
+72
+00:05:10.163 --> 00:05:12.118
+then K_SET_GO starts using them.
+
+73
+00:05:12.118 --> 00:05:16.579
+Order matters: enable the receivers at both ends before the transmitters,
+
+74
+00:05:16.579 --> 00:05:19.817
+or a port might receive packets it can't yet decrypt.
+
+75
+00:05:19.817 --> 00:05:22.078
+On an error the stream goes insecure;
+
+76
+00:05:22.078 --> 00:05:26.172
+recovery needs new keys and IVs, and Enable cleared then set again.
+
+77
+00:05:26.872 --> 00:05:27.672
+Let's check.
+
+78
+00:05:27.672 --> 00:05:31.805
+One: the attacker can't read the data, because it's encrypted.
+
+79
+00:05:31.805 --> 00:05:37.472
+Two: can't change it, because the MAC fails and the stream immediately goes insecure.
+
+80
+00:05:37.472 --> 00:05:43.739
+Three: replay doesn't work, because the IV has advanced and the old packet's MAC won't verify.
+
+81
+00:05:43.739 --> 00:05:49.539
+Four: yes, the address is visible, since the header is authenticated but not encrypted,
+
+82
+00:05:49.539 --> 00:05:52.272
+unless partial header encryption is used.
+
+83
+00:05:52.272 --> 00:05:54.005
+Five: yes, dropping works;
+
+84
+00:05:54.005 --> 00:06:01.072
+IDE can't prevent it, later traffic may expose the gap, and the spec assumes error reports may be blocked.
+
+85
+00:06:01.772 --> 00:06:07.263
+SR-IOV lets us assign a VF to a VM, but a confidential VM doesn't trust the hypervisor,
+
+86
+00:06:07.263 --> 00:06:09.787
+which is exactly what configures the VF.
+
+87
+00:06:09.787 --> 00:06:12.627
+TDISP lets the hypervisor configure as usual,
+
+88
+00:06:12.627 --> 00:06:19.064
+then locks the configuration and has the device report it in a trustworthy way so the VM can check it.
+
+89
+00:06:19.064 --> 00:06:25.122
+Each TDI has a state machine: unlocked, locked, then RUN via START after the report is approved.
+
+90
+00:06:25.122 --> 00:06:28.720
+Once locked, any security-relevant change leads to ERROR;
+
+91
+00:06:28.720 --> 00:06:34.652
+STOP from the TSM returns it to unlocked, as may automatic recovery once secrets are scrubbed.
+
+92
+00:06:35.372 --> 00:06:37.910
+Let's list the common misconceptions.
+
+93
+00:06:37.910 --> 00:06:41.202
+First, a certificate doesn't prove authenticity;
+
+94
+00:06:41.202 --> 00:06:47.101
+CHALLENGE or a certificate-based KEY_EXCHANGE proves the device holds the private key.
+
+95
+00:06:47.101 --> 00:06:49.364
+Second, IDE encrypts the payload;
+
+96
+00:06:49.364 --> 00:06:52.245
+the header is normally just authenticated.
+
+97
+00:06:52.245 --> 00:06:56.361
+Third, IDE detects tampering but can't stop dropped packets.
+
+98
+00:06:56.361 --> 00:06:58.899
+Fourth, SPDM is a DMTF specification.
+
+99
+00:06:58.899 --> 00:07:04.660
+Fifth, with link IDE the traffic is plaintext inside a switch, so use selective IDE.
+
+100
+00:07:04.660 --> 00:07:07.815
+Sixth, a TDI in ERROR cannot jump back to RUN;
+
+101
+00:07:07.815 --> 00:07:12.068
+it returns to unlocked, secrets scrubbed, and is locked again.
+
+102
+00:07:12.772 --> 00:07:15.218
+Now you're ready for the spec.
+
+103
+00:07:15.218 --> 00:07:17.094
+DOE is in section 6.30;
+
+104
+00:07:17.094 --> 00:07:21.008
+start with the data-object format and discovery.
+
+105
+00:07:21.008 --> 00:07:27.695
+CMA-SPDM is in section 6.31, though the messages themselves are in DMTF's DSP0274.
+
+106
+00:07:27.695 --> 00:07:35.034
+IDE is in section 6.33, including stream types, IDE_KM, the TLP format and error handling.
+
+107
+00:07:35.034 --> 00:07:36.665
+TDISP is chapter 11;
+
+108
+00:07:36.665 --> 00:07:41.558
+read sections 11.1, 11.2 and the threat model in 11.6 first.
+
+109
+00:07:41.558 --> 00:07:48.652
+The next chapter is the last: PCIe's generations, and how to read the spec effectively.

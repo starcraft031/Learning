@@ -336,7 +336,7 @@
 <h3><span class="zh">保護了什麼、沒保護什麼</span><span class="en">What is and is not protected</span></h3>
 <div class="table-wrap"><table>
 <tr><th><span class="zh">受保護</span><span class="en">Protected</span></th><th><span class="zh">不受保護</span><span class="en">Not protected</span></th></tr>
-<tr><td><ul class="zh"><li>TLP 資料 payload：加密＋完整性</li><li>TLP Header、IDE Prefix、E2E Prefix、OHC：完整性（竄改會被發現）</li><li>重送、刪除、非法重排：會被偵測（MAC／計數器）</li><li>裝置替換：沒有正確金鑰就無法產生合法 IDE TLP</li></ul><ul class="en"><li>TLP data payload: encrypted + integrity</li><li>TLP header, IDE prefix, E2E prefixes, OHC: integrity (tampering is detected)</li><li>Replay, deletion, illegal reordering: detected (MAC / counters)</li><li>Device substitution: without the keys a device can't produce valid IDE TLPs</li></ul></td>
+<tr><td><ul class="zh"><li>TLP 資料 payload：加密＋完整性</li><li>TLP Header、IDE Prefix、E2E Prefix、OHC：完整性（竄改會被發現）</li><li>重送、非法重排：會被偵測（MAC／計數器）；刪除只在後續流量出現時才會暴露</li><li>裝置替換：沒有正確金鑰就無法產生合法 IDE TLP</li></ul><ul class="en"><li>TLP data payload: encrypted + integrity</li><li>TLP header, IDE prefix, E2E prefixes, OHC: integrity (tampering is detected)</li><li>Replay, illegal reordering: detected (MAC / counters); deletion shows up only when later traffic arrives</li><li>Device substitution: without the keys a device can't produce valid IDE TLPs</li></ul></td>
 <td><ul class="zh"><li>Header 內容的<b>機密性</b>（位址、長度看得到；除非用 Partial Header Encryption）</li><li>DLLP 與 Ordered Set（IDE 只處理 TLP）</li><li>Selective Stream 中的 Local TLP Prefix</li><li>元件<b>內部</b>（IDE 只保護 Port 到 Port，晶片內要自己保護）</li><li><b>阻斷服務</b>：攻擊者可以丟包；連錯誤訊息都可能被擋</li></ul><ul class="en"><li><b>Confidentiality</b> of header contents (addresses, lengths are visible unless Partial Header Encryption is used)</li><li>DLLPs and Ordered Sets (IDE applies to TLPs only)</li><li>Local TLP Prefixes on a Selective stream</li><li>Inside a component (IDE is port to port; on-die protection is the implementer's job)</li><li><b>Denial of service</b>: the attacker can drop packets, even the error messages</li></ul></td></tr>
 </table></div>
 <p class="zh">一旦接收端發現 MAC 錯誤、計數器異常或 Sub-Stream 欄位錯誤，就是 <b>IDE Check Failed</b>：Stream 立即轉為 <b>Insecure</b>，之後該 Stream 的 TLP 全部丟棄，並送出 IDE Fail Message 給對端。Link 掉線（DL_Active 解除）也會讓所有 Stream 變 Insecure。要回到 Secure，必須用<b>新的</b>金鑰重新建立（§6.33.8）。</p>
@@ -344,8 +344,8 @@
 
 <div class="box ok">
   <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
-  <p class="zh">（1）不行，payload 被加密。（2）不行，MAC 會失敗、Stream 進入 Insecure。（3）不行，IV 是遞增的，舊 TLP 的 MAC 對不上。（4）<b>可以</b>，header 只被驗證、沒被加密（除非用 Partial Header Encryption）。（5）<b>可以</b>，IDE 偵測得到但阻止不了丟包；規格甚至假設攻擊者會擋掉錯誤回報（§6.33 威脅模型實作說明）。</p>
-  <p class="en">(1) No, the payload is encrypted. (2) No, the MAC fails and the stream goes Insecure. (3) No, the IV advances so an old TLP's MAC won't verify. (4) <b>Yes</b>, the header is authenticated but not encrypted (unless Partial Header Encryption is used). (5) <b>Yes</b>, IDE detects but cannot prevent dropping; the spec even assumes the attacker will block error reports (the §6.33 threat-model note).</p>
+  <p class="zh">（1）不行，payload 被加密。（2）不行，MAC 會失敗、Stream 進入 Insecure。（3）不行，IV 是遞增的，舊 TLP 的 MAC 對不上。（4）<b>可以</b>，header 只被驗證、沒被加密（除非用 Partial Header Encryption）。（5）<b>可以</b>，IDE 阻止不了丟包，只有後續流量出現時才可能察覺缺口；規格甚至假設攻擊者會擋掉錯誤回報（§6.33 威脅模型實作說明）。</p>
+  <p class="en">(1) No, the payload is encrypted. (2) No, the MAC fails and the stream goes Insecure. (3) No, the IV advances so an old TLP's MAC won't verify. (4) <b>Yes</b>, the header is authenticated but not encrypted (unless Partial Header Encryption is used). (5) <b>Yes</b>, IDE cannot prevent dropping, and only later traffic may expose the gap; the spec even assumes the attacker will block error reports (the §6.33 threat-model note).</p>
 </div>
 
 <h2 id="bringup"><span class="zh">5. 互動：從 DOE Discovery 到 IDE Stream 啟動</span><span class="en">5. Interactive: from DOE discovery to an active IDE stream</span></h2>
@@ -441,7 +441,7 @@
   </g>
 </svg>
 </div>
-<figcaption><span class="zh">圖 10-6　T bit（與 XT Mode 下的 XT bit）放在 IDE Prefix／OHC-C 裡，因此受 IDE 完整性保護。RUN 狀態的 TDI 只接受 T=1 且來自綁定 IDE Stream 的請求存取 TEE 記憶體（§11.2.1）。</span><span class="en">Figure 10-6. The T bit (and the XT bit in XT Mode) live in the IDE prefix / OHC-C, so IDE protects their integrity. A TDI in RUN lets only T=1 requests arriving on its bound IDE stream access TEE memory (§11.2.1).</span></figcaption>
+<figcaption><span class="zh">圖 10-6　T bit（與 XT Mode 下的 XT bit）放在 IDE Prefix／OHC-C 裡，因此受 IDE 完整性保護。需要 IDE 的拓撲中，RUN 狀態的 TDI 只接受 T=1 且來自綁定 IDE Stream 的請求存取 TEE 記憶體（§11.2.1；直連或 RCiEP 的情況見 §11.1）。</span><span class="en">Figure 10-6. The T bit (and the XT bit in XT Mode) live in the IDE prefix / OHC-C, so IDE protects their integrity. Where the topology requires IDE, a TDI in RUN lets only T=1 requests on its bound IDE stream access TEE memory (§11.2.1; direct-attach and RCiEP cases in §11.1).</span></figcaption>
 </figure>
 
 <p class="zh">下面的模型實作了 Figure 11-5 與 Table 11-4 的「合法狀態」欄。勾選「先猜再看」，送出訊息前先猜 TDI 會停在哪個狀態。</p>

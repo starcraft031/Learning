@@ -3,114 +3,440 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>開機、Reset、GPF 與電源管理</title>
+<title>09 開機、Reset、GPF 與電源管理</title>
 <link rel="stylesheet" href="../assets/site.css">
 </head>
 <body data-root="../" data-page="chapter" data-ch="09">
-
 <div class="layout">
 <aside class="sidebar"></aside>
 <main class="content">
+
 <header class="ch-head">
-  <div class="kicker">CXL · CHAPTER 09</div>
+  <span class="kicker">CHAPTER 09</span>
   <h1><span class="zh">開機、Reset、GPF 與電源管理</span><span class="en">Boot, reset, GPF &amp; power management</span></h1>
-  <div class="ch-meta"><span class="pill">Rev 3.2</span><span class="pill spec">§9.1–9.9, Ch 10</span></div>
+  <div class="ch-meta">
+    <span class="pill spec">CXL Spec Rev 3.2 · §3.1.2, §8.1.3, §9.1–9.8, Ch 10</span>
+    <span class="pill">⏱ 50 min</span>
+    <span class="pill"><span class="zh">先備：CXL 第 02 章（DVSEC）、第 05 章（HDM Decoder）、第 06 章（ARB/MUX、ALMP）；PCIe 第 07、08 章（Reset、電源管理）</span><span class="en">Prereq: CXL Ch 02 (DVSECs), Ch 05 (HDM decoders), Ch 06 (ARB/MUX, ALMPs); PCIe Ch 07–08 (reset, power management)</span></span>
+  </div>
 </header>
+
 <div class="box goals">
-  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
-  <ul>
-    <li><span class="zh">解釋「啟動包含多層準備」與「重置先確認影響範圍」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
-    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
-    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  <div class="box-title">🎯 <span class="zh">學完本章，你能夠…</span><span class="en">After this chapter you can…</span></div>
+  <ul class="zh">
+    <li>說明 CXL 為什麼要在 System Reset 與 Sx 之前先送「警告」，以及 <span class="g">CXL PM VDM</span>（AGENT_INFO、RESETPREP、PMREQ、GPF、CREDIT_RTN）各做什麼。</li>
+    <li>描述記憶體裝置開機後的就緒順序：Memory_Info_Valid、Memory_Active、HDM Decoder 與 Mem_Enable。</li>
+    <li>比較 FLR、CXL Reset 與 Conventional Reset 各自重置哪些狀態，並知道要清除 CXL.cache 時用哪組位元。</li>
+    <li>走一遍 <span class="g">GPF</span> 的兩個 Phase，算出 T1、T2 與能量預算。</li>
+    <li>說明 CXL 的電源管理：PkgC 的 PMReq／PMRsp／PMGo，以及 ARB/MUX 的三個 PM Entry Phase。</li>
+  </ul>
+  <ul class="en">
+    <li>Explain why CXL sends a warning before system reset and Sx, and what each <span class="g">CXL PM VDM</span> (AGENT_INFO, RESETPREP, PMREQ, GPF, CREDIT_RTN) does.</li>
+    <li>Describe the readiness sequence after a memory device boots: Memory_Info_Valid, Memory_Active, HDM decoders and Mem_Enable.</li>
+    <li>Compare what FLR, CXL Reset and Conventional Reset each reset, and which bits clear a device's CXL.cache.</li>
+    <li>Walk the two phases of <span class="g">GPF</span> and compute T1, T2 and the energy budget.</li>
+    <li>Explain CXL power management: PkgC with PMReq/PMRsp/PMGo, and the ARB/MUX's three PM entry phases.</li>
   </ul>
 </div>
-<div class="box tldr"><p class="zh">CXL 開機流程、各種 Reset、Global Persistent Flush、Hot-Plug 與省電狀態。</p><p class="en">CXL boot flow, resets, Global Persistent Flush, hot-plug and power states.</p></div>
-<div class="box predict">
-  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
-  <p class="zh">一張 CXL 記憶體卡正在提供系統記憶體，韌體準備執行重置。第一步該確認什麼？</p><p class="en">Firmware is about to reset a CXL card that currently provides system memory. What should it check first?</p>
+
+<div class="box tldr">
+  <div class="box-title">💡 <span class="zh">一句話總結</span><span class="en">In one sentence</span></div>
+  <p class="zh">PCIe 裝置被 Reset 時只會丟掉自己的狀態；CXL 裝置卻可能握著主機的 Cache Line 或主機正在用的記憶體，所以 CXL 在 Reset、睡眠與斷電之前先用 <b>PM VDM</b> 警告裝置把資料 flush 好，用 <b>CXL Reset</b> 重置 PCIe FLR 碰不到的 CXL.cache／CXL.mem 狀態，用 <b>GPF</b> 在斷電前把資料推進持久域，並由 <b>ARB/MUX</b> 協調各協定一起進入低功耗。</p>
+  <p class="en">A PCIe device that gets reset only loses its own state; a CXL device may hold the host's cache lines or memory the host is using. So before reset, sleep or power loss, CXL first warns the device with <b>PM VDMs</b> so it can flush, uses <b>CXL Reset</b> to reset the CXL.cache/CXL.mem state a PCIe FLR cannot touch, uses <b>GPF</b> to push data into the persistence domain before power fails, and lets the <b>ARB/MUX</b> coordinate the protocols into low power together.</p>
 </div>
-<h2 id="concept-1"><span class="zh">1. 啟動包含多層準備</span><span class="en">1. Initialization prepares several layers</span></h2>
-<p class="zh">先建立可訓練的 Link，接著驗證裝置、協定和控制暫存器。軟體再根據平台與解碼器資訊建立所需的記憶體路徑。</p><p class="en">Establish the link, then validate capabilities, protocols, and control registers. Software builds the memory path using platform information and decoder state.</p>
-<h2 id="concept-2"><span class="zh">2. 重置先確認影響範圍</span><span class="en">2. Check the reset scope first</span></h2>
-<p class="zh">FLR 與 CXL Reset 處理不同範圍與情境。根據模式、裝置類型和上層需求判斷是否需重新載入配置及離線 region。</p><p class="en">FLR and CXL Reset have distinct scopes and use cases. The active mode, device type, and software use determine whether regions need to be offlined and configuration restored.</p>
-<h2 id="concept-3"><span class="zh">3. Cache 和持久化各有條件</span><span class="en">3. Cache and persistence have their own conditions</span></h2>
-<p class="zh">在支援的工作流程中，先依平台要求管理快取與尚未完成的請求。若涉及持久記憶體，再查 GPF 等機制的適用範圍及完成條件。</p><p class="en">Follow platform requirements for caches and outstanding requests. If persistent memory is involved, look up the scope and completion conditions for mechanisms such as GPF.</p>
-<h2 id="concept-4"><span class="zh">4. 各協定的電源管理需要協調</span><span class="en">4. Power management coordinates the protocols</span></h2>
-<p class="zh">CXL.io 與 cachemem 共用連結，因此在省電和喚醒時要確認相關協定狀態、Link 狀態和裝置支援能力。</p><p class="en">CXL.io and cachemem share a link. Entry and wake behavior must account for protocol states, link state, and device capabilities.</p>
-<h3><span class="zh">從 Hot-Plug 後的 Region 檢查復原</span><span class="en">Verify region recovery after hot plug</span></h3>
-<p class="zh">依 §9.9 確認平台是否具備對應的 Hot-Plug 能力，並依軟體流程查 Link、列舉結果以及解碼配置。若原本視窗由韌體配置，還要確認它能涵蓋新增容量。</p><p class="en">Check §9.9 and platform support for hot plug, then verify the link, enumeration, and decoder setup in the software workflow. If firmware established the aperture, ensure it covers the added capacity.</p>
-<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
-<div class="widget lesson-trace" data-lesson-trace>
-  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
+
+<div class="box predict">
+  <div class="box-title">🤔 <span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">一張 Type 3 記憶體卡正提供 64 GB 系統記憶體。它的 CXL.mem 邏輯回報了一個錯誤，驅動程式想用 <b>FLR</b> 把它救回來。<b>FLR 能修好 CXL.mem 的錯誤嗎？FLR 之後，HDM 裡的資料和 HDM Decoder 設定會怎樣？</b>寫下答案，到第 4 節用重置範圍比較器驗證。</p>
+  <p class="en">A Type 3 memory card provides 64 GB of system memory. Its CXL.mem logic reports an error, and the driver wants to recover it with an <b>FLR</b>. <b>Can an FLR fix a CXL.mem error? After the FLR, what happens to the data in HDM and to the HDM decoder settings?</b> Write down your answer and check it with the reset-scope comparator in section 4.</p>
+</div>
+
+<h2 id="why"><span class="zh">1. 為什麼 CXL 的 Reset 要先警告</span><span class="en">1. Why CXL resets need a warning</span></h2>
+<p class="zh">和 PCIe 一樣，CXL 有三種 <b>Conventional Reset</b>（§9.1.1）：<b>Hot Reset</b>（經由 LTSSM 或 Link Down 觸發）、<b>Warm Reset</b>（PERST# 等外部訊號）、<b>Cold Reset</b>（拔掉主電源加 PERST#）。FLR 與 CXL Reset 都<b>不算</b> Conventional Reset。</p>
+<p class="en">As in PCIe, CXL has three <b>Conventional Resets</b> (§9.1.1): <b>Hot Reset</b> (via the LTSSM or link down), <b>Warm Reset</b> (PERST# or another external signal) and <b>Cold Reset</b> (main power removed plus PERST#). FLR and CXL Reset are <b>not</b> Conventional Resets.</p>
+<p class="zh">差別在於：PCIe 裝置通常分不出是哪個系統流程觸發了 Reset，也不需要分辨。但 CXL 裝置可能快取著主機記憶體的 Dirty Line，或者本身就是主機的記憶體；直接 Reset 會讓一致性網域壞掉。所以 CXL 規定（§9.1.1）：</p>
+<p class="en">The difference: a PCIe device usually can't tell which system flow triggered a reset, and doesn't need to. But a CXL device may cache dirty lines of host memory, or may itself be host memory; resetting it without warning breaks the coherency domain. So CXL requires (§9.1.1):</p>
+<ul class="zh">
+  <li>系統做 System Reset 或進入 Sx 之前，必須先對所有 CXL 裝置發<b>警告</b>。</li>
+  <li>警告用 <b>CXL PM VDM</b> 傳遞。裝置就算什麼都不用做，也必須回正確的 Ack；主機要有逾時，某個裝置不回應時就當作已回應繼續。</li>
+  <li>裝置必須能處理<b>沒有警告</b>的 Reset，例如上游 Port 設了 Secondary Bus Reset，或警告訊息因錯誤遺失。</li>
+</ul>
+<ul class="en">
+  <li>Before a system reset or Sx entry, the system must <b>warn</b> every CXL device.</li>
+  <li>Warnings travel as <b>CXL PM VDMs</b>. A device must answer with the correct Ack even if it has nothing to do; the host must have a timeout and proceed as if a silent device had answered.</li>
+  <li>A device must handle a reset that arrives <b>without</b> a warning, for example a Secondary Bus Reset from the port above, or a warning lost to an error.</li>
+</ul>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">情況</span><span class="en">Case</span></th><th>PCIe</th><th>CXL</th></tr>
+<tr><td>System Reset</td><td><span class="zh">無警告；LTSSM Hot Reset</span><span class="en">no warning; LTSSM Hot Reset</span></td><td><span class="zh">警告：RESETPREP（System Reset）；再 LTSSM Hot Reset</span><span class="en">warning: RESETPREP (System Reset); then LTSSM Hot Reset</span></td></tr>
+<tr><td>Surprise System Reset</td><td><span class="zh">無警告；Detect 或 PERST#</span><span class="en">no warning; Detect or PERST#</span></td><td><span class="zh">同 PCIe</span><span class="en">same as PCIe</span></td></tr>
+<tr><td>Sx Entry</td><td>PME_Turn_Off/Ack → PERST#</td><td><span class="zh">RESETPREP（Sx）＋ PME_Turn_Off/Ack → PERST#</span><span class="en">RESETPREP (Sx) + PME_Turn_Off/Ack → PERST#</span></td></tr>
+<tr><td><span class="zh">斷電</span><span class="en">Power failure</span></td><td><span class="zh">無警告</span><span class="en">no warning</span></td><td><span class="zh">GPF Phase 1、Phase 2（第 6 節）</span><span class="en">GPF Phase 1 and 2 (section 6)</span></td></tr>
+</table></div>
+<p class="zh">表 9-1 的摘要。「警告」的意思是：有一致性 Cache 或記憶體的裝置要完成未完成的交易、必要時 flush 內部 Cache、把記憶體放進安全狀態（例如 Self-refresh），全部做完才回 Ack。</p>
+<p class="en">A summary of Table 9-1. A "warning" means a device with coherent cache or memory completes outstanding transactions, flushes internal caches as needed, puts memory into a safe state such as self-refresh, and only then sends its Ack.</p>
+
+<h2 id="pmvdm"><span class="zh">2. CXL PM VDM：主機和裝置的電源對話</span><span class="en">2. CXL PM VDMs: the host–device power conversation</span></h2>
+<p class="zh">這些訊息都是 CXL.io 上的 Vendor Defined Message，由主機與裝置各自的 PM 控制器交換。主機送出的叫 <b>PM2IP</b>，裝置送回的叫 <b>IP2PM</b>（表 3-1）：</p>
+<p class="en">These are all Vendor Defined Messages on CXL.io, exchanged between the PM controllers of the host and the device. Host-to-device messages are <b>PM2IP</b>; device-to-host messages are <b>IP2PM</b> (Table 3-1):</p>
+<div class="table-wrap"><table>
+<tr><th>PM Logical Opcode</th><th><span class="zh">訊息</span><span class="en">Message</span></th><th><span class="zh">用途</span><span class="en">Purpose</span></th></tr>
+<tr><td class="mono">00h</td><td>AGENT_INFO</td><td><span class="zh">交換能力：CAPABILITY_VECTOR bit 0 固定為 1，<b>bit 1 = 支援 GPF</b></span><span class="en">exchange capabilities: CAPABILITY_VECTOR bit 0 is always 1, <b>bit 1 = GPF supported</b></span></td></tr>
+<tr><td class="mono">02h</td><td>RESETPREP</td><td><span class="zh">Reset／Sx 前的準備；ResetType：01h／03h／04h／05h = S0→S1／S3／S4／S5，10h = System Reset；PrepType 00h = General Prep</span><span class="en">preparation before reset/Sx; ResetType 01h/03h/04h/05h = S0→S1/S3/S4/S5, 10h = System Reset; PrepType 00h = General Prep</span></td></tr>
+<tr><td class="mono">04h</td><td>PMREQ（PMReq／PMRsp／PMGo）</td><td><span class="zh">PkgC 進出：交換延遲容忍度（LTR 格式）（第 7 節）</span><span class="en">PkgC entry/exit: exchange latency tolerance in LTR format (section 7)</span></td></tr>
+<tr><td class="mono">06h</td><td>GPF</td><td><span class="zh">Global Persistent Flush 的 Phase 1／2（第 6 節）</span><span class="en">Global Persistent Flush phases 1 and 2 (section 6)</span></td></tr>
+<tr><td class="mono">FEh</td><td>CREDIT_RTN</td><td><span class="zh">PM 訊息的流量控制 Credit</span><span class="en">flow-control credits for PM messages</span></td></tr>
+</table></div>
+<p class="zh"><b>Credit 與 PM 初始化</b>（§3.1.2.1）：這是 Link 兩端之間的事。Link 以 CXL 模式訓練起來後，下游 Port 的 PMU 用第一個 CREDIT_RTN 告訴對方自己能收幾個需要 Credit 的 PM 訊息，並用 TARGET_AGENT_ID 指派 PM Agent ID（CREDIT_RTN 本身不耗 Credit）；之後雙方用 AGENT_INFO 的 Request 與 Response 互換各自的 CAPABILITY_VECTOR。GPF 訊息例外：不用 Credit、也不回 CREDIT_RTN，處理時不依賴其他 PM 訊息；但 GPF 請求仍可能逾時。</p>
+<p class="en"><b>Credit and PM initialization</b> (§3.1.2.1) is link-local. Once a link trains in CXL mode, the downstream port's PMU sends its first CREDIT_RTN, telling the other side how many credit-dependent PM messages it can receive and assigning a PM Agent ID through TARGET_AGENT_ID (CREDIT_RTN itself consumes no credit); the two sides then exchange their CAPABILITY_VECTORs in the AGENT_INFO request and response. GPF messages are the exception: they use no credits, get no CREDIT_RTN, and are processed without depending on other PM messages, though a GPF request can still time out.</p>
+<p class="zh"><b>Switch 的角色</b>（§9.1.2.1，表 9-2）：Switch 把主機送來的 RESETPREP、PMREQ 轉給所有活動中的下游 CXL Link，收齊所有 IP2PM 回應後才回給上游（PMREQ 還要把各裝置的 LTR「合併」）；GPF 只轉給 AGENT_INFO 回報 bit 1 = 1 的 Link；PM2IP 絕不轉給 PCIe Link。對 MLD 的訊息兩個方向都帶 LD-ID。</p>
+<p class="en"><b>The switch's role</b> (§9.1.2.1, Table 9-2): a switch forwards RESETPREP and PMREQ from the host to every active downstream CXL link, gathers all the IP2PM responses, and only then answers upstream (for PMREQ it also conglomerates the devices' LTRs). GPF goes only to links that reported bit 1 = 1 in AGENT_INFO, and PM2IP messages are never forwarded to PCIe links. Messages to an MLD carry the LD-ID in both directions.</p>
+
+<h2 id="boot"><span class="zh">3. 開機：記憶體什麼時候可以用</span><span class="en">3. Boot: when the memory is usable</span></h2>
+<p class="zh">開機與上電順序依外形規格（form factor）而定（§9.2）。對一張記憶體裝置，從 Reset 解除到 OS 能用，大致是這個順序：</p>
+<p class="en">Power-up sequencing follows the form-factor specification (§9.2). For a memory device, the path from reset deassertion to usable memory looks roughly like this:</p>
+<figure>
+<div class="fig"><svg viewBox="0 0 760 300" role="img" aria-label="Memory device readiness sequence">
+  <defs><marker id="ab" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" class="c-acc"/></marker></defs>
+  <g font-size="12.5" text-anchor="middle">
+    <rect x="8" y="20" width="140" height="74" rx="9" class="phy" stroke-width="2"/><text x="78" y="46" class="txt" font-weight="700">① Link up</text><text x="78" y="64" class="txt-muted" font-size="11">Flex Bus <tspan class="zh">協商</tspan><tspan class="en">negotiation</tspan></text><text x="78" y="80" class="txt-muted" font-size="11">(Ch 06)</text>
+    <rect x="160" y="20" width="140" height="74" rx="9" class="tl" stroke-width="2"/><text x="230" y="46" class="txt" font-weight="700">② CXL.io</text><text x="230" y="64" class="txt-muted" font-size="11"><tspan class="zh">列舉、DVSEC</tspan><tspan class="en">enumeration, DVSEC</tspan></text><text x="230" y="80" class="txt-muted" font-size="11">CREDIT_RTN · AGENT_INFO</text>
+    <rect x="312" y="20" width="140" height="74" rx="9" class="sw" stroke-width="2"/><text x="382" y="46" class="txt" font-weight="700">③ Info_Valid</text><text x="382" y="64" class="txt-muted" font-size="11">Range Size <tspan class="zh">有效</tspan><tspan class="en">valid</tspan></text><text x="382" y="80" class="txt-muted" font-size="11">≤ 1 s</text>
+    <rect x="464" y="20" width="140" height="74" rx="9" class="acc" stroke-width="2"/><text x="534" y="46" class="txt" font-weight="700">④ Memory_Active</text><text x="534" y="64" class="txt-muted" font-size="11"><tspan class="zh">記憶體初始化完成</tspan><tspan class="en">memory initialized</tspan></text><text x="534" y="80" class="txt-muted" font-size="11">≤ Timeout (1–256 s)</text>
+    <rect x="616" y="20" width="136" height="74" rx="9" class="dll" stroke-width="2"/><text x="684" y="46" class="txt" font-weight="700">⑤ <tspan class="zh">軟體設定</tspan><tspan class="en">Software</tspan></text><text x="684" y="64" class="txt-muted" font-size="11">HDM · Mem_Enable</text><text x="684" y="80" class="txt-muted" font-size="11"><tspan class="zh">再上線</tspan><tspan class="en">then online</tspan></text>
+  </g>
+  <g class="s-acc" stroke-width="2.5" fill="none"><path d="M148 57h10" marker-end="url(#ab)"/><path d="M300 57h10" marker-end="url(#ab)"/><path d="M452 57h10" marker-end="url(#ab)"/><path d="M604 57h10" marker-end="url(#ab)"/></g>
+  <rect x="8" y="130" width="744" height="150" rx="10" class="fill-panel stroke-line"/>
+  <text x="24" y="160" class="txt" font-size="13" font-weight="700"><tspan class="zh">DVSEC CXL Range 1／2 Size Low 的狀態位元</tspan><tspan class="en">Status bits in DVSEC CXL Range 1/2 Size Low</tspan></text>
+  <text x="24" y="186" class="txt" font-size="12.5">bit 0  Memory_Info_Valid — <tspan class="zh">Range 大小有效；Reset 解除後 1 秒內必須設起</tspan><tspan class="en">range size is valid; must be set within 1 s of reset deassertion</tspan></text>
+  <text x="24" y="210" class="txt" font-size="12.5">bit 1  Memory_Active · bit 16 Memory_Active_Degraded — <tspan class="zh">可用（後者表示容量或效能下降，兩者互斥）</tspan><tspan class="en">usable (degraded = reduced capacity/perf; exclusive)</tspan></text>
+  <text x="24" y="234" class="txt" font-size="12.5">[15:13] Memory_Active_Timeout — 000b 1 s · 001b 4 s · 010b 16 s · 011b 64 s · 100b 256 s</text>
+  <text x="24" y="258" class="txt-muted" font-size="12"><tspan class="zh">Mem_HwInit_Mode = 1：裝置自己初始化，逾時兩個都沒設可視為失敗；= 0：由主機軟體（驅動）初始化</tspan><tspan class="en">Mem_HwInit_Mode = 1: device self-initializes (neither bit by the timeout = may assume failure); 0: a host driver does it</tspan></text>
+</svg></div>
+<figcaption><span class="zh">圖 9-1　記憶體裝置的就緒順序（§8.1.3.8、§9.2、§3.1.2.1）。</span><span class="en">Figure 9-1. A memory device's readiness sequence (§8.1.3.8, §9.2, §3.1.2.1).</span></figcaption>
+</figure>
+<p class="zh">兩個時間點要分清楚：<b>Memory_Info_Valid</b> 只表示「容量數字可以讀了」，軟體可以開始規劃位址；<b>Memory_Active</b>（或表示容量／效能下降但仍可用的 <b>Memory_Active_Degraded</b>）才表示「記憶體真的能存取」。第 08 章提過，Identify、Partition Info 與 CDAT 的容量資訊也要等 Memory_Info_Valid。軟體還要設定 HDM Decoder（第 05 章）與 DVSEC CXL Control 的 <b>Mem_Enable</b>，OS 才把記憶體上線；這些設定不一定要等到 Memory_Active 之後，例如由主機軟體初始化記憶體時，必須先設 Mem_Enable 才能初始化。圖中的順序是 OS 上線前的典型順序。Memory_Active_Timeout 對 MLD 的所有 LD 都必須相同。</p>
+<p class="en">Keep the two moments apart: <b>Memory_Info_Valid</b> only means "the capacity numbers can be read", so software can start planning addresses; <b>Memory_Active</b> (or <b>Memory_Active_Degraded</b>, usable but with reduced capacity or performance) means "the memory can actually be accessed". As Chapter 08 noted, the capacity in Identify, Partition Info and CDAT also waits for Memory_Info_Valid. Software must also program the HDM decoders (Chapter 05) and <b>Mem_Enable</b> in DVSEC CXL Control before the OS onlines the memory; these need not wait for Memory_Active, and when host software initializes the memory, Mem_Enable must be set before it can. The figure shows the typical order before the OS onlines memory. Memory_Active_Timeout must be the same for every LD of an MLD.</p>
+
+<h2 id="reset"><span class="zh">4. 三種重置，三種範圍</span><span class="en">4. Three kinds of reset, three scopes</span></h2>
+<p class="zh"><b>FLR</b>（§9.5）沿用 PCIe 的定義：只重置一個 Function 的 CXL.io 狀態。它<b>不影響 CXL.cache 與 CXL.mem</b>：CXL DVSEC 等控制暫存器、裝置內的相關狀態、管理 HDM 的記憶體控制器都不受影響。FLR 後 ATS 轉譯失效，所以在軟體重新啟用 ATS 之前，裝置的 Cache 無法存取任何 Line；裝置也不必在 FLR 時把 Cache 寫回。FLR 可能修好 CXL.io 的錯誤，但<b>修不好 CXL.cache 或 CXL.mem 的錯誤</b>。</p>
+<p class="en"><b>FLR</b> (§9.5) keeps the PCIe definition: it resets one function's CXL.io state. It <b>does not affect CXL.cache or CXL.mem</b>: the CXL DVSEC and other control registers, the related device state, and the memory controller hosting the HDM are untouched. FLR invalidates ATS translations, so the device cache can't access any line until software re-enables ATS, and the device need not write back its cache during FLR. FLR may recover CXL.io errors but <b>cannot recover CXL.cache or CXL.mem errors</b>.</p>
+<p class="zh"><b>CXL Reset</b>（§9.7）就是為此而設：它重置所有參與 CXL.cache／CXL.mem 的非虛擬 Function 的 CXL.cache 與 CXL.mem 狀態，CXL.io 部分則和 FLR 同範圍；它不影響非 CXL 的 Function，也不影響實體 Link。控制位元在 Function 0 的 DVSEC，但作用到整個裝置。SLD 裡參與 CXL.cache／mem 的 Function 必須支援 FLR 或 CXL Reset 其中之一；<b>MLD 必須支援 CXL Reset</b>，而且只影響發出 Reset 的主機所擁有的那個 LD。</p>
+<p class="en"><b>CXL Reset</b> (§9.7) exists for exactly this: it resets the CXL.cache and CXL.mem state of every non-virtual function that participates in them, with the CXL.io part scoped like FLR; it does not affect non-CXL functions or the physical link. Its controls live in Function 0's DVSEC but act on the whole device. In an SLD, functions that use CXL.cache/mem must support FLR or CXL Reset; <b>MLDs must support CXL Reset</b>, and it affects only the LD owned by the host that issued it.</p>
+
+<div class="widget" id="rs">
+  <div class="w-head">🧭 <span class="zh">重置範圍比較器</span><span class="en">Reset-scope comparator</span><span class="hint" id="rs-hint"></span></div>
   <div class="w-body">
-    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
+    <div class="w-controls" id="rs-btns" style="flex-wrap:wrap"></div>
+    <div class="w-controls"><label><input type="checkbox" id="rs-clr"> <span class="zh">CXL Reset 時啟用 Mem Clr（需 Mem Clr Capable）</span><span class="en">Enable Mem Clr for CXL Reset (needs Mem Clr Capable)</span></label></div>
+    <div id="rs-out"></div>
+  </div>
+</div>
+
+<div class="box ok">
+  <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
+  <p class="zh"><b>FLR 修不好 CXL.mem 的錯誤</b>（§9.5）。FLR 不碰 CXL.mem：HDM 的內容、HDM Decoder 與 CXL DVSEC 設定都維持原樣，記憶體控制器也不重置。正確做法是：先讓 OS 把這段 HDM <b>下線</b>、讓 Function 停止發 CXL.io 請求，再確認 CXL Reset Capable、設 Initiate CXL Reset，等 CXL Reset Complete（或 Error、逾時）；完成後重新初始化 Function 再上線。如果 CXL Reset 也失敗，才考慮 Conventional Reset 或重開機。</p>
+  <p class="en"><b>An FLR cannot fix a CXL.mem error</b> (§9.5). FLR leaves CXL.mem alone: HDM contents, HDM decoders and CXL DVSEC settings stay as they were, and the memory controller isn't reset. The right path: have the OS <b>offline</b> that HDM range and stop the functions from issuing CXL.io requests, check CXL Reset Capable, set Initiate CXL Reset, and wait for CXL Reset Complete (or Error, or the timeout); then re-initialize the functions and online again. If CXL Reset fails too, fall back to a Conventional Reset or a system restart.</p>
+</div>
+
+<h3><span class="zh">CXL Reset 的軟體步驟</span><span class="en">Software steps for CXL Reset</span></h3>
+<ol class="zh">
+  <li>讀 DVSEC CXL Capability 的 <b>CXL Reset Capable</b>。</li>
+  <li>準備：把揮發與非揮發 HDM 範圍<b>下線</b>（之後不再有 CXL.mem 交易）；讓 Function 停止發新的 CXL.io 請求（同 FLR）。</li>
+  <li>看 <b>CXL Reset Mem Clr Capable</b>；需要的話設 Control2 的 <b>CXL Reset Mem Clr Enable</b>。</li>
+  <li>讀 <b>CXL Reset Timeout</b>：000b 10 ms、001b 100 ms、010b 1 s、011b 10 s、100b 100 s（含清除記憶體所需時間）。</li>
+  <li>設 Control2 的 <b>Initiate CXL Reset = 1</b>。</li>
+  <li>在逾時之內等 Status2 的 <b>CXL Reset Complete = 1</b> 或 <b>CXL Reset Error = 1</b>；但觸發後前 100 ms 內任何 Config 存取（包括 Status2）結果都未定義，所以至少 100 ms 後才開始讀。</li>
+</ol>
+<ol class="en">
+  <li>Read <b>CXL Reset Capable</b> in DVSEC CXL Capability.</li>
+  <li>Prepare: <b>offline</b> the volatile and persistent HDM ranges (no more CXL.mem traffic), and stop the functions issuing new CXL.io requests (as for FLR).</li>
+  <li>Check <b>CXL Reset Mem Clr Capable</b>; if wanted, set <b>CXL Reset Mem Clr Enable</b> in Control2.</li>
+  <li>Read <b>CXL Reset Timeout</b>: 000b 10 ms, 001b 100 ms, 010b 1 s, 011b 10 s, 100b 100 s (including any memory clearing).</li>
+  <li>Set <b>Initiate CXL Reset = 1</b> in Control2.</li>
+  <li>Wait, up to the timeout, for <b>CXL Reset Complete = 1</b> or <b>CXL Reset Error = 1</b> in Status2; since every config access (Status2 included) is undefined for the first 100 ms, start reading only after 100 ms.</li>
+</ol>
+<p class="zh">觸發 Reset 的那筆 Config Write 必須成功完成。之後 100 ms 內存取裝置的 Config Space，行為未定義；100 ms 之後，除了 CXL Status2 以外，Function 可以對所有 Config 存取回 RRS，軟體在完成、逾時或錯誤之前也只該讀 Status2（§9.7.3）。FM 也可以發 CXL Reset，那時裝置裡未完成的命令會被默默丟棄。</p>
+<p class="en">The config write that triggers the reset must complete successfully. Config accesses within the next 100 ms have undefined results; after 100 ms the function may answer every config access except CXL Status2 with RRS, and software should touch only Status2 until completion, timeout or error (§9.7.3). The FM may also issue a CXL Reset, in which case commands outstanding in the device are silently discarded.</p>
+
+<h3><span class="zh">只清 Cache，不 Reset</span><span class="en">Clearing the cache without a reset</span></h3>
+<p class="zh">FLR 不要求裝置清 Cache，而 CPU 的 Cache flush 指令<b>不保證</b>會 flush 裝置 Cache 裡對應 HDM 的 Line（§9.6）。要確定一個 CXL.cache 裝置裡沒有有效的 Line，用 DVSEC 的三個位元：</p>
+<p class="en">FLR does not require a device to clear its cache, and CPU cache-flush instructions are <b>not guaranteed</b> to flush lines in the device cache that map to HDM (§9.6). To make sure a CXL.cache device holds no valid lines, use three DVSEC bits:</p>
+<ol class="zh">
+  <li>設 Control2 的 <b>Disable Caching = 1</b>。</li>
+  <li>設 <b>Initiate Cache Write Back and Invalidation = 1</b>（可以和上一步合成一次寫入）。</li>
+  <li>等 Status2 的 <b>Cache Invalid = 1</b>；可以用 Capability2 回報的 Cache 大小估計逾時。</li>
+</ol>
+<ol class="en">
+  <li>Set <b>Disable Caching = 1</b> in Control2.</li>
+  <li>Set <b>Initiate Cache Write Back and Invalidation = 1</b> (may be the same config write).</li>
+  <li>Wait for <b>Cache Invalid = 1</b> in Status2; the cache size in Capability2 helps pick a timeout.</li>
+</ol>
+<p class="zh">這個能力用 Capability 的 Cache Writeback and Invalidate Capable 宣告；除了 eRCD 只是強烈建議，其他 CXL.cache 裝置都必須支援。之後把 Disable Caching 清回 0 才會重新啟用 Cache，Cache Invalid 也跟著變 0。</p>
+<p class="en">The ability is advertised by Cache Writeback and Invalidate Capable; it is mandatory for every CXL.cache device except eRCDs, where it is strongly recommended. Clearing Disable Caching back to 0 re-enables caching, and Cache Invalid returns to 0.</p>
+
+<h3><span class="zh">System Reset 與 Sx 的 RESETPREP 流程</span><span class="en">RESETPREP for system reset and Sx</span></h3>
+<p class="zh">OS 主導的 Reset 或睡眠，通常裝置早已閒置、Context 已 flush。平台因致命錯誤觸發的 Reset 則不一定。主機送 <b>RESETPREP Request</b>（ResetType = System Reset 或 S0→Sx，PrepType = General Prep）；裝置把相關 Context flush 給主機、清理服務主機的資料、把裝置記憶體放進 Self-refresh 等安全狀態，做好讓主機進 Hot Reset（或 Sx 的 L2）所需的準備，再回 <b>RESETPREP Response</b>（§9.3、§9.4）。主機收到回應（或等到逾時）後才繼續；Surprise Reset 則完全沒有 RESETPREP。在這個計畫中的流程裡，握手完成後才可能拉 PERST#：Sx 流程一定會拉 PERST#；要在 S3 保留記憶體內容的 CXL.mem 卡可能需要輔助電源。PERST# 拉起時，沒有輔助電源的 Sticky 內容應清掉。</p>
+<p class="en">In an OS-orchestrated reset or sleep, the device is usually already idle with its context flushed; a platform-triggered reset after a fatal error may not be. The host sends a <b>RESETPREP request</b> (ResetType = System Reset or S0→Sx, PrepType = General Prep); the device flushes relevant context to the host, cleans up data serving the host, puts its memory into a safe state such as self-refresh, prepares for the host's Hot Reset (or, for Sx, L2 entry), and then sends a <b>RESETPREP response</b> (§9.3, §9.4). The host continues once it has the response (or its timeout expires); a surprise reset has no RESETPREP at all. In this planned flow, PERST# may be asserted only after the handshake: Sx flows always assert it, and a CXL.mem card that must keep its contents across S3 may need auxiliary power. On PERST#, sticky content not on aux power should be cleared.</p>
+
+<h2 id="erase"><span class="zh">5. 揮發 HDM 不能外洩</span><span class="en">5. Volatile HDM must not leak</span></h2>
+<p class="zh">CXL Reset 之後，揮發 HDM 可能換人用，所以不能讓舊內容外洩（§9.7.1）。兩種情況：</p>
+<p class="en">After a CXL Reset, volatile HDM may change hands, so old contents must not leak (§9.7.1). Two cases:</p>
+<ul class="zh">
+  <li><b>同一主機、換給別的軟體</b>：通常由系統軟體在分配前重新初始化。裝置可以選擇支援 Secure Erase 或 CXL Reset 的 Mem Clr，但因為是選配，軟體不該依賴它；Reset 後可以檢查裝置是否真的清了，有就省掉軟體初始化。</li>
+  <li><b>經 FM 遷移到別的主機</b>（第 07 章）：FM <b>必須</b>用 Secure Erase，或在支援時用帶 Mem Clr 的 CXL Reset，清除揮發 HDM 後才能重新指派。</li>
+</ul>
+<ul class="en">
+  <li><b>Same host, different software owner</b>: system software usually re-initializes the range before allocating it. A device may support Secure Erase or Mem Clr during CXL Reset, but since these are optional, software should not depend on them; after the reset it may check whether the device cleared memory and skip its own initialization if so.</li>
+  <li><b>Migrated to another host by the FM</b> (Chapter 07): the FM <b>must</b> use Secure Erase, or a CXL Reset with Mem Clr where supported, to clear volatile HDM before reassignment.</li>
+</ul>
+<p class="zh">非揮發 HDM 的內容在 CXL Reset 中一律保留，已接受的寫入要寫進去；它的安全由其他機制負責。</p>
+<p class="en">Persistent HDM contents are always retained across CXL Reset, and accepted writes to it must be persisted; its security is handled by other means.</p>
+
+<h2 id="gpf"><span class="zh">6. GPF：斷電前把資料推進持久域</span><span class="en">6. GPF: pushing data into the persistence domain before power fails</span></h2>
+<p class="zh"><b>Global Persistent Flush</b>（§9.8）是硬體機制，在即將非正常關機（例如突然斷電）時，把 Cache 與記憶體緩衝區的資料 flush 到<b>持久域</b>：保證裝置重啟後資料仍在的位置。它是「全域」的，因為同一個一致性網域裡的所有 CXL 代理都參與：一個或多個主機、它們的 CXL Root Port，以及這些 Root Port 下的 Virtual Hierarchy。除 eRCH／eRCD 外，主機、Switch 與裝置都必須支援 GPF。</p>
+<p class="en"><b>Global Persistent Flush</b> (§9.8) is a hardware mechanism that, ahead of a non-graceful shutdown such as sudden power loss, flushes caches and memory buffers to the <b>persistence domain</b>: a location guaranteed to keep the data across a restart of the device holding it. It is global because every CXL agent in the coherency domain takes part: one or more hosts, their CXL root ports, and the virtual hierarchies below them. Except eRCHs and eRCDs, hosts, switches and devices must all support GPF.</p>
+
+<div class="widget lesson-trace" data-lesson-trace>
+  <div class="w-head">⚡ <span class="zh">GPF 兩個 Phase，逐步走</span><span class="en">The two GPF phases, step by step</span></div>
+  <div class="w-body">
+    <div class="fig"><svg viewBox="0 0 700 110" aria-hidden="true">
+      <g data-node="0"><rect x="5" y="25" width="120" height="60" rx="10" class="phy" stroke-width="3"/><text x="65" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700"><tspan class="zh">觸發</tspan><tspan class="en">Trigger</tspan></text><text x="65" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">power loss…</text></g>
+      <path d="M125 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="1"><rect x="139" y="25" width="130" height="60" rx="10" class="tl" stroke-width="3"/><text x="204" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">Phase 1 Req</text><text x="204" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">Payload[1:0]</text></g>
+      <path d="M269 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="2"><rect x="283" y="25" width="130" height="60" rx="10" class="sw" stroke-width="3"/><text x="348" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700"><tspan class="zh">裝置寫回</tspan><tspan class="en">Device WB</tspan></text><text x="348" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">→ Phase 1 Rsp</text></g>
+      <path d="M413 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="3"><rect x="427" y="25" width="130" height="60" rx="10" class="acc" stroke-width="3"/><text x="492" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">Phase 2 Req</text><text x="492" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">Payload[8]</text></g>
+      <path d="M557 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="4"><rect x="571" y="25" width="124" height="60" rx="10" class="dll" stroke-width="3"/><text x="633" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700"><tspan class="zh">Flush、低功耗</tspan><tspan class="en">Flush, low power</tspan></text><text x="633" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">→ Phase 2 Rsp</text></g>
+    </svg></div>
     <div class="w-controls">
       <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
       <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
       <span class="hint" data-trace-progress aria-live="polite"></span>
     </div>
-    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">啟動包含多層準備</span><span class="en">Initialization prepares several layers</span></span></h3><p class="zh">先建立可訓練的 Link，接著驗證裝置、協定和控制暫存器。軟體再根據平台與解碼器資訊建立所需的記憶體路徑。</p><p class="en">Establish the link, then validate capabilities, protocols, and control registers. Software builds the memory path using platform information and decoder state.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">重置先確認影響範圍</span><span class="en">Check the reset scope first</span></span></h3><p class="zh">FLR 與 CXL Reset 處理不同範圍與情境。根據模式、裝置類型和上層需求判斷是否需重新載入配置及離線 region。</p><p class="en">FLR and CXL Reset have distinct scopes and use cases. The active mode, device type, and software use determine whether regions need to be offlined and configuration restored.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">Cache 和持久化各有條件</span><span class="en">Cache and persistence have their own conditions</span></span></h3><p class="zh">在支援的工作流程中，先依平台要求管理快取與尚未完成的請求。若涉及持久記憶體，再查 GPF 等機制的適用範圍及完成條件。</p><p class="en">Follow platform requirements for caches and outstanding requests. If persistent memory is involved, look up the scope and completion conditions for mechanisms such as GPF.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">各協定的電源管理需要協調</span><span class="en">Power management coordinates the protocols</span></span></h3><p class="zh">CXL.io 與 cachemem 共用連結，因此在省電和喚醒時要確認相關協定狀態、Link 狀態和裝置支援能力。</p><p class="en">CXL.io and cachemem share a link. Entry and wake behavior must account for protocol states, link state, and device capabilities.</p></div>
-    <div data-trace-step class="lesson-step" hidden><p class="zh">先找出會受影響的位址區域、軟體使用者及依賴的上下游路徑。依平台流程停止新存取並處理快取和持久化要求，再使用適用的重置或電源管理流程。</p><p class="en">Identify affected address ranges, software users, and upstream or downstream dependencies. Quiesce access and handle cache and persistence requirements under platform policy before applying reset or power management.</p></div>
+    <div class="lesson-step" data-trace-step><h3><span class="lt phy"><span class="zh">① 觸發</span><span class="en">① Trigger</span></span></h3><p class="zh">平台偵測到即將斷電（或其他事件，規格不限定）。主機決定進行 GPF。它也要決定兩個旗標：確定之後一定會斷電時設 <b>Payload[0]</b>（不確定就不能設）；要裝置在 Phase 1 寫回 Cache 時設 <b>Payload[1]</b>（能量不夠時，某些系統會跳過 Cache 寫回，改用其他方法保護資料）。</p><p class="en">The platform detects impending power loss (or another event; the spec doesn't limit them) and decides to run GPF. It sets two flags: <b>Payload[0]</b> only if it is sure a power failure will follow, and <b>Payload[1]</b> if devices must write back their caches in phase 1 (some systems without enough energy skip cache write-back and protect data by other means).</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt tl"><span class="zh">② Phase 1 Request</span><span class="en">② Phase 1 request</span></span></h3><p class="zh">主機對每個 Root Port 直接相連的 GPF 裝置或 Switch 送 <b>GPF Phase 1</b> 的 PM VDM，等待回應。主機自己也要停止發新的 CXL.cache 交易並寫回自己的 Cache，但只要求在進入 Phase 2 之前完成。Switch 再轉給下游。Root Port 與 Switch 的 Downstream Port 都有軟體設定的逾時（GPF DVSEC for CXL Ports），避免某個裝置卡住整個流程。</p><p class="en">The host sends a <b>GPF Phase 1</b> PM VDM to every GPF-capable device or switch directly attached to each root port, then waits. The host must also stop new CXL.cache transactions and write back its own caches, but only before entering phase 2. Switches forward it downstream. Root ports and switch downstream ports have software-configured timeouts (the GPF DVSEC for CXL Ports) so one device can't stall the whole flow.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">③ 裝置在 Phase 1 做什麼</span><span class="en">③ What a device does in phase 1</span></span></h3><p class="zh">依序：(1) 停止發新的 CXL.cache 交易（寫回除外）；(2) 有 CXL.cache 且 Payload[1] = 1 時停用 Cache；(3) 同樣只在有 CXL.cache 且 Payload[1] = 1 時，寫回所有 Modified Line：對應自己持久 HDM 的用內部機制寫回，對應其他可能持久位置的用 <b>DirtyEvict</b> 再 <b>CLFlush</b>；可以略過乾淨的 Line 與已知對應揮發記憶體的 Line。(4) 回 <b>Phase 1 Response</b>，失敗就設 Payload[8]。收到 Phase 2 之前，裝置必須繼續回應別人對它的存取。Type 3 裝置可能只需要回應。</p><p class="en">In order: (1) stop new CXL.cache transactions except write-backs; (2) if CXL.cache-capable and Payload[1] = 1, disable caching; (3) again only if CXL.cache-capable and Payload[1] = 1, write back every modified line, using internal means for its own persistent HDM, and <b>DirtyEvict</b> followed by <b>CLFlush</b> for other possibly persistent destinations, skipping clean lines and lines known to map to volatile memory; (4) send the <b>Phase 1 response</b>, setting Payload[8] on failure. Until phase 2 arrives, the device must keep serving accesses to it. A Type 3 device may only need to respond.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt acc"><span class="zh">④ 屏障與 Phase 2 Request</span><span class="en">④ Barrier and phase 2 request</span></span></h3><p class="zh">主機在兩個 Phase 之間設<b>屏障</b>：所有裝置都停止產生流量後才進 Phase 2，這樣持久裝置 flush 緩衝區時不會再收到新寫入。沒收到 Phase 1 回應而逾時，也算錯誤：Switch 偵測到逾時就在回應設 Payload[8]；任何 Root Port 看到錯誤，主機就在 <b>Phase 2 Request</b> 設 Payload[8]，讓每個裝置都知道 Phase 1 出過錯。</p><p class="en">The host enforces a <b>barrier</b> between the phases: phase 2 starts only after every device has stopped generating traffic, so persistent devices won't receive new writes while flushing. A missing phase 1 response counts as an error at the timeout: a switch that times out sets Payload[8] in its response; if any root port sees an error, the host sets Payload[8] in the <b>phase 2 request</b> so every device learns phase 1 failed somewhere.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">⑤ 裝置在 Phase 2 做什麼</span><span class="en">⑤ What a device does in phase 2</span></span></h3><p class="zh">依序：(1) 持久記憶體裝置若看到 Payload[8]，遞增 <b>Dirty Shutdown Count</b>（第 08 章）；(2) 把內部緩衝區 flush 到本地記憶體；(3) 回 <b>Phase 2 Response</b>；(4) 進入最低功耗狀態。有電容或電池的裝置，切到備用電源後就可以先回應，但要確保 PERST# 不會打斷本地 flush。Phase 2 完成後主機隨時可以 Reset 裝置。沒收到 Phase 1 就收到 Phase 2，也必須回應。</p><p class="en">In order: (1) a persistent memory device that sees Payload[8] increments its <b>Dirty Shutdown Count</b> (Chapter 08); (2) flush internal buffers to local memory; (3) send the <b>phase 2 response</b>; (4) enter the lowest possible power state. A device with a capacitor or battery may respond once it has switched to backup power, but PERST# must not interrupt its local flush. After phase 2 the host may reset the device at any time. A phase 2 request without a prior phase 1 must still be answered.</p></div>
   </div>
 </div>
-<div class="box ok">
-  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
-  <p class="zh">先找出會受影響的位址區域、軟體使用者及依賴的上下游路徑。依平台流程停止新存取並處理快取和持久化要求，再使用適用的重置或電源管理流程。</p><p class="en">Identify affected address ranges, software users, and upstream or downstream dependencies. Quiesce access and handle cache and persistence requirements under platform policy before applying reset or power management.</p>
-</div>
-<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
-<div class="box warn"><p class="zh">能重新列舉 PCIe Function 只是恢復的一步。要繼續使用記憶體，還需要確認 decoder、region 和媒體狀態。</p><p class="en">Re-enumerating the PCIe function is one recovery step. Continued memory access requires decoder, region, and media checks.</p></div>
-<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
-<p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
-<div class="table-wrap"><table class="specmap">
-  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
-  <tbody>
-<tr><th scope="row">§9.1–9.9</th><td><span class="zh">查 Boot、Reset、FLR、Cache Management、GPF 與 Hot-Plug。</span><span class="en">Locate boot, reset, FLR, cache management, GPF, and hot plug.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
-<tr><th scope="row">第 10 章 / Ch 10</th><td><span class="zh">比較 CXL.io 與 cachemem 的電源管理。</span><span class="en">Compare CXL.io and cachemem power-management rules.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
-  </tbody>
+
+<p class="zh"><b>MLD</b>：每個 LD 可能屬於不同主機，所以每個 LD 都要能獨立處理給它的 GPF，不影響其他 LD；所有 LD 都準備好之前，MLD 不能進低功耗。GPF 和 Reset、Sx 同時發生時，主機與裝置可以處理其中一個、忽略另一個；若在進入低功耗途中收到 GPF，必須及時處理。</p>
+<p class="en"><b>MLDs</b>: each LD may belong to a different host, so each must handle GPF messages aimed at it independently without affecting the others, and the MLD can't enter low power until all its LDs are ready. When GPF overlaps a reset or Sx event, host and device may process either one and ignore the other; a GPF that arrives while entering a low-power state must be handled promptly.</p>
+
+<h3><span class="zh">能量預算：電容要多大？</span><span class="en">Energy budget: how big a capacitor?</span></h3>
+<p class="zh">系統軟體可以用 DVSEC 的資訊估算 GPF 需要的時間與能量，並設定逾時（§9.8.3，表 9-3）：</p>
+<p class="en">System software can estimate GPF time and energy from DVSEC information and set the timeouts (§9.8.3, Table 9-3):</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">步驟</span><span class="en">Step</span></th><th><span class="zh">所需時間</span><span class="en">Time</span></th><th><span class="zh">所需能量</span><span class="en">Energy</span></th></tr>
+<tr><td><span class="zh">Phase 1：寫回 Cache</span><span class="en">Phase 1: write back cache</span></td><td><b>T1</b> = <span class="zh">Cache 大小 × 對應持久記憶體的 Line 比例 ÷ 最差情況的持久記憶體頻寬</span><span class="en">cache size × fraction of lines mapped to persistent memory ÷ worst-case persistent-memory bandwidth</span></td><td><b>E1</b> = T1MAX × <span class="zh">裝置工作功率</span><span class="en">device active power</span></td></tr>
+<tr><td><span class="zh">Phase 2：flush 本地緩衝區</span><span class="en">Phase 2: flush local buffers</span></td><td><b>T2</b><span class="zh">（裝置在 GPF DVSEC 回報）</span><span class="en"> (reported in the device's GPF DVSEC)</span></td><td><b>E2</b> = T2 × GPF Phase 2 Power</td></tr>
 </table></div>
-<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
+<p class="zh">T1MAX、T2MAX 是所有裝置的最大值加上傳遞與主機處理延遲，可以用來設定 Root Port 與 Switch Downstream Port 的 GPF 逾時（暫存器以 Base × Scale 編碼）。把每個裝置的 E1 + E2 加總，再加上主機與非 CXL 裝置的需求，就是斷電後要撐住的能量。例：Cache 4 MB、四分之一對應持久記憶體、最差頻寬 1 GB/s → T1 ≈ 1 ms；假設全系統的 T1MAX（含傳遞與處理延遲）也約 1 ms、工作功率 25 W，E1 = T1MAX × 25 W ≈ 25 mJ。能量不夠時，可以縮小對應持久記憶體的 Cache、讓只用揮發記憶體的加速器 T1 = 0，或加本地電源。</p>
+<p class="en">T1MAX and T2MAX are the maxima over all devices plus propagation and host-processing delays, and can be used to program the GPF timeouts of root ports and switch downstream ports (the registers encode them as Base × Scale). Summing E1 + E2 over all devices, plus the host and non-CXL devices, gives the energy that must survive the power loss. Example: a 4 MB cache, a quarter of it mapped to persistent memory, 1 GB/s worst-case bandwidth → T1 ≈ 1 ms; assuming the system-wide T1MAX (with propagation and processing delays) is also about 1 ms and active power is 25 W, E1 = T1MAX × 25 W ≈ 25 mJ. If energy is short, shrink the cache share for persistent memory, let accelerators that only use volatile memory have T1 = 0, or add a local power source.</p>
+
+<h2 id="pm"><span class="zh">7. 電源管理：PkgC 與 Link 低功耗</span><span class="en">7. Power management: PkgC and link low power</span></h2>
+<p class="zh"><b>PkgC 協調</b>（§10.2）：和 CPU 共享一致性的 CXL 裝置被當成「另一個處理器封裝」。只要對方還需要你的記憶體資源，雙方都不能各自進深度閒置。所以用 <b>PMREQ</b> 系列交換延遲容忍度（LTR 格式）：</p>
+<p class="en"><b>PkgC coordination</b> (§10.2): a CXL device coherent with the CPU is treated like another processor package. Neither side may drop into deep idle while the other still needs its memory resources, so they exchange latency tolerance (in LTR format) with the <b>PMREQ</b> family:</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">訊息</span><span class="en">Message</span></th><th><span class="zh">誰送</span><span class="en">Sent by</span></th><th><span class="zh">意義</span><span class="en">Meaning</span></th></tr>
+<tr><td>PMReq（PMReq.Req）</td><td><span class="zh">只有裝置</span><span class="en">device only</span></td><td><span class="zh">回報自己對記憶體存取的延遲容忍度（MEM_LTR）；有 Credit 就可以主動送，不必等回應，也不能對回應設逾時</span><span class="en">reports its memory-access latency tolerance (MEM_LTR); may be sent whenever it has credits, without waiting, and must not time out waiting for a reply</span></td></tr>
+<tr><td>PMRsp（PMReq.Rsp）</td><td><span class="zh">只有主機</span><span class="en">host only</span></td><td><span class="zh">回覆協商後可接受的延遲（CXL_MEM_LTR）；即使沒收過 PMReq 也可以送</span><span class="en">the negotiated acceptable latency (CXL_MEM_LTR); may be sent even with no prior PMReq</span></td></tr>
+<tr><td>PMGo（PMReq.Go）</td><td><span class="zh">只有主機</span><span class="en">host only</span></td><td><span class="zh">允許依延遲值採取本地省電（典型是全系統協調完成後送出，但主機有 Credit 時可以主動送，裝置沒收過 PMRsp 也要處理）；<b>PMGo(Latency = 0)</b> 表示有人需要低延遲存取，裝置不得再進會妨礙存取的低功耗</span><span class="en">local power actions may follow the latency value (typically sent after system-wide coordination, but a host with credits may send it unsolicited, and the device must process it even without a prior PMRsp). <b>PMGo(Latency = 0)</b> means someone needs low-latency access, so the device must not take power actions that impede it</span></td></tr>
+</table></div>
+<p class="zh">Type 3 裝置可以在 Link 起來後送 PMReq 表示「我沒有延遲需求」，之後只依主機送來的 PMGo 進出低功耗。深度閒置時，裝置會把 Link 帶進 L1；離開時用 In-band 喚醒回到 L0，再交換新的延遲值。</p>
+<p class="en">A Type 3 device may send PMReq once the link is up to say it has no latency requirement, then enter and leave low power based only on the host's PMGo. In deep idle the device takes the link to L1; to leave, in-band wake returns the link to L0, and new latency values are exchanged.</p>
+<p class="zh"><b>Link 低功耗</b>（§10.2.5、§10.3）：CXL 實體層支援 PCIe 的 L1 與 L2，<b>不支援 L0s</b>；256B Flit 模式還可以協商 <b>L0p</b>。和 PCIe 不同的是，進出由 <span class="g">ARB/MUX</span> 主導，因為 CXL.io 與 CXL.cachemem 兩個協定共用一條 Link。進入分三個 Phase：</p>
+<p class="en"><b>Link low power</b> (§10.2.5, §10.3): the CXL physical layer supports PCIe's L1 and L2 but <b>not L0s</b>; 256B Flit mode can also negotiate <b>L0p</b>. Unlike PCIe, entry and exit are directed by the <span class="g">ARB/MUX</span>, because CXL.io and CXL.cachemem share one link. Entry has three phases:</p>
+<div class="table-wrap"><table>
+<tr><th>Phase</th><th><span class="zh">內容</span><span class="en">What happens</span></th></tr>
+<tr><td>1</td><td><span class="zh">各協定用自己的機制協商可以進 PM（例如 CXL.io 走 PCIe 的 ASPM 規則，CXL.cachemem 依 PkgC 條件）；條件滿足後要求 ARB/MUX 進 PM。256B Flit 不需兩端 ARB/MUX 同步，68B Flit 需要。</span><span class="en">Each protocol negotiates PM entry its own way (e.g. CXL.io via PCIe ASPM rules, CXL.cachemem per the PkgC conditions), then directs the ARB/MUX to enter PM. 256B Flit mode needs no ARB/MUX synchronization; 68B does.</span></td></tr>
+<tr><td>2</td><td><span class="zh">兩端 ARB/MUX 用 <span class="g">ALMP</span> 把每個協定的 <span class="g">vLSM</span> 帶進 PM 狀態，一律由<b>下游元件</b>發起；上游只有在自己也被要求進 L1 時才回應答應。68B Flit 模式下，上游不能接受時可以不回應，下游至少等 1 ms（不含 Recovery 時間）才重試；256B Flit 模式下，上游必須回 PM Status 或 Active.PMNAK，若啟用 PMTimeout 而逾時未回，算無法更正的內部錯誤。下游也可以送 Active Request ALMP 中止。L2 例外：上游要先被指示進 L2。這段期間實體層仍在 L0。</span><span class="en">The two ARB/MUXes use <span class="g">ALMPs</span> to bring each protocol's <span class="g">vLSM</span> into PM, always initiated by the <b>downstream component</b>; the upstream side answers only if it too has been directed to enter L1. In 68B Flit mode the upstream side may stay silent if it can't accept, and the downstream side waits at least 1 ms (excluding Recovery) before retrying; in 256B Flit mode the upstream side must answer with PM Status or Active.PMNAK, and if the enabled PMTimeout expires with no reply, that is an uncorrectable internal error. The downstream side may also abort with an Active Request ALMP. L2 is the exception: the upstream side must be directed to L2 first. The physical layer stays in L0 throughout.</span></td></tr>
+<tr><td>3</td><td><span class="zh">只有<b>所有</b>協定介面都進了同一個 PM 狀態才執行：下游元件發起，把 Tx Lane 帶進 Electrical Idle（依 PCIe 規則）。若中途進了 Recovery，回 L0 後至少等 1 μs 才能再試。</span><span class="en">Runs only when <b>all</b> protocol interfaces are in the same PM state: initiated by the downstream component, it takes the Tx lanes to electrical idle (per PCIe). If the link drops into Recovery, wait at least 1 μs after L0 before trying again.</span></td></tr>
+</table></div>
+
+<h2 id="pitfalls"><span class="zh">8. 常見誤解</span><span class="en">8. Common misconceptions</span></h2>
+<div class="box warn">
+<ul class="zh">
+  <li><b>「FLR 可以救回 CXL.mem 的錯誤」</b>：FLR 不影響 CXL.cache／CXL.mem，要用 CXL Reset 或 Conventional Reset。</li>
+  <li><b>「CXL Reset 會清掉記憶體」</b>：揮發 HDM 可能保留也可能遺失；只有支援並啟用 Mem Clr（選配）時，才<b>保證</b>清除或隨機化。非揮發 HDM 一律保留。</li>
+  <li><b>「CPU flush 指令會清掉裝置 Cache」</b>：不保證；用 Disable Caching ＋ Initiate Cache WB&amp;Inv，等 Cache Invalid。</li>
+  <li><b>「裝置一定會先收到警告才被 Reset」</b>：Secondary Bus Reset 或訊息遺失時沒有警告，裝置也要正確處理。</li>
+  <li><b>「Memory_Info_Valid 設了就能讀寫記憶體」</b>：那只代表容量資訊有效，要等 Memory_Active（或 Memory_Active_Degraded）。</li>
+  <li><b>「CXL 也能用 L0s」</b>：不能；只有 L1、L2，256B Flit 還有 L0p。</li>
+  <li><b>「GPF 也要等 PM Credit」</b>：GPF 不用 Credit，不回 CREDIT_RTN。</li>
+</ul>
+<ul class="en">
+  <li><b>"FLR can recover a CXL.mem error."</b> FLR doesn't touch CXL.cache/CXL.mem; use CXL Reset or a Conventional Reset.</li>
+  <li><b>"CXL Reset wipes memory."</b> Volatile HDM may be retained or lost; only the optional Mem Clr, when supported and enabled, <b>guarantees</b> clearing or randomization. Persistent HDM is always retained.</li>
+  <li><b>"CPU flush instructions clear the device cache."</b> Not guaranteed; use Disable Caching + Initiate Cache WB&amp;Inv and wait for Cache Invalid.</li>
+  <li><b>"A device is always warned before a reset."</b> A Secondary Bus Reset or a lost message gives no warning, and the device must still cope.</li>
+  <li><b>"Memory_Info_Valid means the memory is usable."</b> It only means capacity info is valid; wait for Memory_Active (or Memory_Active_Degraded).</li>
+  <li><b>"CXL can use L0s."</b> No: only L1 and L2, plus L0p in 256B Flit mode.</li>
+  <li><b>"GPF waits for PM credits."</b> GPF uses no credits and gets no CREDIT_RTN.</li>
+</ul>
+</div>
+
+<h2 id="spec"><span class="zh">9. 規格導讀</span><span class="en">9. Reading the spec</span></h2>
+<p class="zh">對應 <i>Compute Express Link Specification Rev 3.2</i>。<span class="read-1">必讀</span>＝第一次就讀；<span class="read-2">略讀/查閱</span>＝知道有這回事；<span class="read-3">先跳過</span>＝之後需要再查。</p>
+<p class="en">Refers to <i>Compute Express Link Specification Rev 3.2</i>. <span class="read-1">Read</span> = first pass; <span class="read-2">Skim / Look up</span> = know it exists; <span class="read-3">Skip</span> = later.</p>
+<div class="table-wrap"><table class="specmap">
+<tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr>
+<tr><td>§9.1</td><td><span class="zh">Reset 種類、警告規則、表 9-1、Switch 的 PM 訊息聚合（表 9-2）。</span><span class="en">Reset types, warning rules, Table 9-1, switch PM message aggregation (Table 9-2).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§3.1.2</td><td><span class="zh">PM VDM 格式（表 3-1）、Credit 與 PM 初始化。</span><span class="en">PM VDM format (Table 3-1), credit and PM initialization.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§9.2–9.4</td><td><span class="zh">開機、System Reset 與 Sx 的 RESETPREP 流程。</span><span class="en">Boot, RESETPREP flows for system reset and Sx.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§9.5–9.7</td><td><span class="zh">FLR、Cache 管理、CXL Reset 與軟體步驟。</span><span class="en">FLR, cache management, CXL Reset and its software steps.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§8.1.3</td><td><span class="zh">DVSEC 的 Capability／Control2／Status2、Range Size 的就緒位元。</span><span class="en">DVSEC Capability/Control2/Status2 and the range-size readiness bits.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§9.8</td><td><span class="zh">GPF 主機、Switch、裝置的責任與能量預算。</span><span class="en">GPF responsibilities of hosts, switches and devices; energy budgeting.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§9.9</td><td><span class="zh">Hot-Plug（RCD／RCH 不支援）。</span><span class="en">Hot-plug (not supported by RCDs/RCHs).</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§10.2–10.3</td><td><span class="zh">PkgC 協調、PMReq 規則、ARB/MUX 三個 PM Phase。</span><span class="en">PkgC coordination, PMReq rules, the ARB/MUX's three PM phases.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§10.4–10.5</td><td><span class="zh">CXL.io 與 CXL.cachemem 各自的 Link PM 細節。</span><span class="en">CXL.io and CXL.cachemem link PM details.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+</table></div>
+
+<h2 id="quiz"><span class="zh">10. 自我檢測</span><span class="en">10. Self-check</span></h2>
 <div class="quiz">
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">1. 對一張 Type 2 加速器做 FLR，下列哪一項會發生？</span><span class="en">1. An FLR is issued to a Type 2 accelerator. Which of these happens?</span></div>
+    <label><input type="radio" value="a"><span class="zh">裝置 Cache 被寫回並失效</span><span class="en">The device cache is written back and invalidated</span></label>
+    <label><input type="radio" value="b"><span class="zh">該 Function 的 ATS 轉譯失效，重新啟用 ATS 前 Cache 無法存取任何 Line</span><span class="en">The function's ATS translations are invalidated, so the cache can't access any line until ATS is re-enabled</span></label>
+    <label><input type="radio" value="c"><span class="zh">HDM Decoder 回到預設值</span><span class="en">HDM decoders return to defaults</span></label>
+    <label><input type="radio" value="d"><span class="zh">CXL.mem 錯誤被清除</span><span class="en">CXL.mem errors are cleared</span></label>
+    <div class="explain"><span class="zh">§9.5：FLR 不影響 CXL.cache／CXL.mem 的暫存器與狀態，也不要求寫回 Cache；但 ATS 轉譯會失效，Cache 用系統實體位址存取，所以在重新啟用 ATS 前無法存取 Line。</span><span class="en">§9.5: FLR leaves CXL.cache/CXL.mem registers and state alone and doesn't require a cache write-back; but ATS translations are invalidated, and since the cache uses system physical addresses from the ATC, it can't access lines until ATS is re-enabled.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">2. 軟體設了 Initiate CXL Reset。50 ms 後讀 Vendor ID，結果是？</span><span class="en">2. Software sets Initiate CXL Reset. What happens if it reads the Vendor ID 50 ms later?</span></div>
+    <label><input type="radio" value="a"><span class="zh">一定回 RRS</span><span class="en">Always RRS</span></label>
+    <label><input type="radio" value="b"><span class="zh">正常回傳 Vendor ID</span><span class="en">The Vendor ID, as usual</span></label>
+    <label><input type="radio" value="c"><span class="zh">行為未定義</span><span class="en">Undefined behavior</span></label>
+    <label><input type="radio" value="d"><span class="zh">回 UR</span><span class="en">UR</span></label>
+    <div class="explain"><span class="zh">§9.7.3：觸發 CXL Reset 後 100 ms 內的 Config 存取行為未定義；100 ms 後，除 CXL Status2 外都可以回 RRS。</span><span class="en">§9.7.3: config accesses within 100 ms of initiating CXL Reset are undefined; after 100 ms, everything except CXL Status2 may return RRS.</span></div>
+  </div>
   <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">1. 重置前優先掌握哪些軟體狀態？</span><span class="en">1. Which software state comes first before reset?</span></div>
-    <label><input type="radio" value="a"><span class="zh">依賴該裝置的 region 及使用者</span><span class="en">Regions and users that depend on the device</span></label>
-    <label><input type="radio" value="b"><span class="zh">只記裝置 BDF，不追蹤區域</span><span class="en">Only the device BDF, without tracking regions</span></label>
-    <div class="explain"><span class="zh">答案為「依賴該裝置的 region 及使用者」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Regions and users that depend on the device.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+    <div class="stem"><span class="zh">3. GPF Phase 1 中某個 Switch 偵測到下游裝置逾時。接下來會怎樣？</span><span class="en">3. During GPF phase 1, a switch sees a downstream device time out. What follows?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Switch 在回應設 Payload[8]，主機在 Phase 2 Request 設 Payload[8]，持久記憶體裝置遞增 Dirty Shutdown Count</span><span class="en">The switch sets Payload[8] in its response, the host sets Payload[8] in the phase 2 request, and persistent memory devices increment their Dirty Shutdown Count</span></label>
+    <label><input type="radio" value="b"><span class="zh">主機重送 Phase 1 直到成功</span><span class="en">The host resends phase 1 until it succeeds</span></label>
+    <label><input type="radio" value="c"><span class="zh">GPF 中止，改送 RESETPREP</span><span class="en">GPF aborts and RESETPREP is sent instead</span></label>
+    <label><input type="radio" value="d"><span class="zh">只有那個裝置會知道出錯</span><span class="en">Only that device learns of the error</span></label>
+    <div class="explain"><span class="zh">§9.8.1–9.8.2：Switch 逾時時在回應設 Payload[8]；任何 Root Port 看到錯誤，主機就在 Phase 2 設 Payload[8] 通知所有裝置；持久記憶體裝置看到它就遞增 Dirty Shutdown Count。</span><span class="en">§9.8.1–9.8.2: a switch that times out sets Payload[8] in its response; if any root port sees an error, the host sets Payload[8] in phase 2 to inform every device, and persistent memory devices increment their Dirty Shutdown Count.</span></div>
+  </div>
+  <div class="q" data-answer="d">
+    <div class="stem"><span class="zh">4. 一張 MLD 的 LD 2 屬於主機 B。主機 B 對它發 CXL Reset。哪個敘述正確？</span><span class="en">4. LD 2 of an MLD belongs to host B, which issues a CXL Reset to it. Which statement is true?</span></div>
+    <label><input type="radio" value="a"><span class="zh">整張 MLD 的所有 LD 都重置</span><span class="en">Every LD of the MLD is reset</span></label>
+    <label><input type="radio" value="b"><span class="zh">MLD 可以不支援 CXL Reset，改用 FLR</span><span class="en">The MLD may skip CXL Reset and use FLR</span></label>
+    <label><input type="radio" value="c"><span class="zh">實體 Link 會重新訓練</span><span class="en">The physical link retrains</span></label>
+    <label><input type="radio" value="d"><span class="zh">只有 LD 2 受影響（若啟用 Mem Clr，清除的也只是它的揮發 HDM），其他 LD 照常運作</span><span class="en">Only LD 2 is affected (with Mem Clr enabled, only its volatile HDM is cleared), and the other LDs keep running</span></label>
+    <div class="explain"><span class="zh">§9.7：MLD 必須支援 CXL Reset，而且只能影響發出 Reset 的主機所擁有的 LD；CXL Reset 不影響實體 Link。</span><span class="en">§9.7: MLDs must support CXL Reset, which may affect only the LD owned by the issuing host; CXL Reset does not affect the physical link.</span></div>
   </div>
   <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">2. 使用持久記憶體時，還應查哪項機制？</span><span class="en">2. What should you also check for persistent memory?</span></div>
-    <label><input type="radio" value="a"><span class="zh">MSI-X Table 的 vector 數</span><span class="en">The MSI-X vector count</span></label>
-    <label><input type="radio" value="b"><span class="zh">適用的 GPF 和 flush 規則</span><span class="en">Applicable GPF and flush rules</span></label>
-    <div class="explain"><span class="zh">答案為「適用的 GPF 和 flush 規則」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Applicable GPF and flush rules.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+    <div class="stem"><span class="zh">5. CXL.io 與 CXL.cachemem 都在 L0。CXL.cachemem 的 vLSM 已進 L1，CXL.io 還沒有。實體層現在在哪？</span><span class="en">5. CXL.cachemem's vLSM has entered L1, but CXL.io's has not. Where is the physical layer?</span></div>
+    <label><input type="radio" value="a">L1</label>
+    <label><input type="radio" value="b">L0</label>
+    <label><input type="radio" value="c">L0s</label>
+    <label><input type="radio" value="d">L2</label>
+    <div class="explain"><span class="zh">§10.3.2–10.3.3：Phase 2 期間實體層維持 L0；只有所有協定都進同一個 PM 狀態，才執行 Phase 3 進 Electrical Idle。CXL 也不支援 L0s。</span><span class="en">§10.3.2–10.3.3: the physical layer stays in L0 through phase 2; phase 3 (electrical idle) runs only when all protocols reach the same PM state. CXL doesn't support L0s either.</span></div>
   </div>
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？先建立可訓練的 Link，接著驗證裝置、協定和控制暫存器。軟體再根據平台與解碼器資訊建立所需的記憶體路徑。</span><span class="en">3. Which concept explains the following? Establish the link, then validate capabilities, protocols, and control registers. Software builds the memory path using platform information and decoder state.</span></div>
-    <label><input type="radio" value="a"><span class="zh">啟動包含多層準備</span><span class="en">Initialization prepares several layers</span></label>
-    <label><input type="radio" value="b"><span class="zh">Cache 和持久化各有條件</span><span class="en">Cache and persistence have their own conditions</span></label>
-    <div class="explain"><span class="zh">先建立可訓練的 Link，接著驗證裝置、協定和控制暫存器。軟體再根據平台與解碼器資訊建立所需的記憶體路徑。</span><span class="en">Establish the link, then validate capabilities, protocols, and control registers. Software builds the memory path using platform information and decoder state.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？在支援的工作流程中，先依平台要求管理快取與尚未完成的請求。若涉及持久記憶體，再查 GPF 等機制的適用範圍及完成條件。</span><span class="en">4. Which concept explains the following? Follow platform requirements for caches and outstanding requests. If persistent memory is involved, look up the scope and completion conditions for mechanisms such as GPF.</span></div>
-    <label><input type="radio" value="a"><span class="zh">重置先確認影響範圍</span><span class="en">Check the reset scope first</span></label>
-    <label><input type="radio" value="b"><span class="zh">Cache 和持久化各有條件</span><span class="en">Cache and persistence have their own conditions</span></label>
-    <div class="explain"><span class="zh">在支援的工作流程中，先依平台要求管理快取與尚未完成的請求。若涉及持久記憶體，再查 GPF 等機制的適用範圍及完成條件。</span><span class="en">Follow platform requirements for caches and outstanding requests. If persistent memory is involved, look up the scope and completion conditions for mechanisms such as GPF.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. CXL 3.2 第 9 章中，哪一節說明 Global Persistent Flush？</span><span class="en">5. Which CXL 3.2 Chapter 9 section covers Global Persistent Flush?</span></div>
-    <label><input type="radio" value="a">§9.9</label>
-    <label><input type="radio" value="b">§9.8</label>
-    <div class="explain"><span class="zh">答案是 §9.8。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §9.8. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span><span class="zh">6. 依表 3-1，RESETPREP 的 ResetType = 03h 代表什麼？</span><span class="en">6. Per Table 3-1, what does RESETPREP ResetType = 03h mean?</span></div>
+    <label><input type="radio" value="a">System Reset</label>
+    <label><input type="radio" value="b"><span class="zh">S0 → S1</span><span class="en">S0 → S1</span></label>
+    <label><input type="radio" value="c"><span class="zh">S0 → S3</span><span class="en">S0 → S3</span></label>
+    <label><input type="radio" value="d"><span class="zh">S0 → S5</span><span class="en">S0 → S5</span></label>
+    <div class="explain"><span class="zh">表 3-1：01h = S1、03h = S3、04h = S4、05h = S5、10h = System Reset。</span><span class="en">Table 3-1: 01h = S1, 03h = S3, 04h = S4, 05h = S5, 10h = System Reset.</span></div>
   </div>
 </div>
-<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+
+<h2 id="media"><span class="zh">11. 投影片與教學影片</span><span class="en">11. Slides &amp; video</span></h2>
 <div class="media" data-slug="09-reset-init-pm"></div>
+
 </main>
 <nav class="toc"></nav>
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/glossary.js"></script>
 <script src="../assets/site.js"></script>
+<script>
+/* ---------- Reset-scope comparator ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const T = (o) => Site.t(o);
+  const Y = 'y', N = 'n', M = 'm';
+  const ROWS = [
+    { zh: 'CXL.io Function 狀態', en: 'CXL.io function state' },
+    { zh: 'CXL.cache／CXL.mem 狀態與 CXL DVSEC 控制', en: 'CXL.cache/CXL.mem state and CXL DVSEC controls' },
+    { zh: '裝置 Cache', en: 'Device cache' },
+    { zh: '揮發 HDM 內容', en: 'Volatile HDM contents' },
+    { zh: '非揮發 HDM 內容', en: 'Persistent HDM contents' },
+    { zh: '實體 Link', en: 'Physical link' },
+    { zh: 'Sticky 暫存器（例如錯誤狀態）', en: 'Sticky registers (e.g. error status)' },
+    { zh: '能救回 CXL.cache／mem 錯誤？', en: 'Recovers CXL.cache/mem errors?' }
+  ];
+  const R = {
+    flr: { name: 'FLR', sec: '§9.5', v: [
+      [Y, { zh: '重置（PCIe FLR 規則）', en: 'reset (PCIe FLR rules)' }],
+      [N, { zh: '不受影響；記憶體控制器也不重置', en: 'unaffected; the memory controller isn\'t reset either' }],
+      [N, { zh: '不必寫回；ATS 轉譯失效，重新啟用前無法存取 Line', en: 'no write-back required; ATS translations invalidated, so no line access until re-enabled' }],
+      [N, { zh: '不受影響', en: 'unaffected' }],
+      [N, { zh: '不受影響', en: 'unaffected' }],
+      [N, { zh: '不受影響', en: 'unaffected' }],
+      [N, { zh: '保留', en: 'preserved' }],
+      [N, { zh: '不能（只可能修 CXL.io 錯誤）', en: 'no (may fix CXL.io errors only)' }] ] },
+    cxl: { name: 'CXL Reset', sec: '§9.7', v: [
+      [Y, { zh: '重置（範圍同 FLR，非虛擬 CXL Function）', en: 'reset (same scope as FLR, non-virtual CXL functions)' }],
+      [Y, { zh: '重置；非 sticky 暫存器回預設，CONFIG_LOCK 鎖住的除外', en: 'reset; non-sticky registers to defaults, except those locked by CONFIG_LOCK' }],
+      [Y, { zh: '裝置自己寫回並失效（Snoop 照常服務）', en: 'written back and invalidated by the device (snoops still served)' }],
+      null,
+      [N, { zh: '保留；已接受的寫入要寫進去', en: 'retained; accepted writes are persisted' }],
+      [N, { zh: '不受影響', en: 'unaffected' }],
+      [N, { zh: '保留；Viral 狀態也維持', en: 'preserved; viral state persists too' }],
+      [Y, { zh: '可以（重置 CXL.cache／mem 狀態）；失敗設 CXL Reset Error', en: 'yes (resets CXL.cache/mem state); failure sets CXL Reset Error' }] ] },
+    hot: { name: 'Hot Reset', sec: '§9.1.1, §8.1.3.9', v: [
+      [Y, { zh: '重置', en: 'reset' }], [Y, { zh: '重置', en: 'reset' }],
+      [M, { zh: '計畫中的 System Reset 會先經 RESETPREP flush；Surprise Reset 沒有警告', en: 'flushed via RESETPREP in a planned system reset; a surprise reset gives no warning' }],
+      [M, { zh: '依 Capability3：未定義，或保證在 Memory_Active 前清除；支援的話軟體可要求保留', en: 'per Capability3: undefined, or guaranteed cleared before Memory_Active; software may request preservation if supported' }],
+      [N, { zh: '持久域內的資料保留', en: 'data in the persistence domain survives' }],
+      [Y, { zh: '經 LTSSM 重置（MLD 的 LD-ID Hot Reset Vector 則只重置一個 LD，不動 Link）', en: 'reset via the LTSSM (an MLD LD-ID Hot Reset Vector resets just one LD and leaves the link alone)' }],
+      [N, { zh: '保留', en: 'preserved' }],
+      [Y, { zh: '可以（整個裝置重置）', en: 'yes (whole device reset)' }] ] },
+    warm: { name: 'Warm Reset (PERST#)', sec: '§9.1.1, §8.1.3.9', v: [
+      [Y, { zh: '重置', en: 'reset' }], [Y, { zh: '重置', en: 'reset' }],
+      [M, { zh: '計畫中的 Reset／Sx 會先經 RESETPREP flush', en: 'flushed via RESETPREP in a planned reset or Sx' }],
+      [M, { zh: '依 Capability3：未定義，或保證在 Memory_Active 前清除', en: 'per Capability3: undefined, or guaranteed cleared before Memory_Active' }],
+      [N, { zh: '持久域內的資料保留', en: 'data in the persistence domain survives' }],
+      [Y, { zh: '重置', en: 'reset' }],
+      [M, { zh: '應清除，有輔助電源的除外', en: 'should be cleared unless on aux power' }],
+      [Y, { zh: '可以', en: 'yes' }] ] },
+    cold: { name: 'Cold Reset', sec: '§9.1.1, §8.1.3.9', v: [
+      [Y, { zh: '重置', en: 'reset' }], [Y, { zh: '重置', en: 'reset' }],
+      [Y, { zh: '計畫中的流程應先 flush；突然斷電靠 GPF', en: 'flushed first in a planned flow; GPF for sudden power loss' }],
+      [M, { zh: '依 Capability3：未定義，或保證在 Memory_Active 前清除', en: 'per Capability3: undefined, or guaranteed cleared before Memory_Active' }],
+      [N, { zh: '持久域內的資料保留', en: 'data in the persistence domain survives' }],
+      [Y, { zh: '重置', en: 'reset' }],
+      [M, { zh: '應清除，有輔助電源的除外', en: 'should be cleared unless on aux power' }],
+      [Y, { zh: '可以', en: 'yes' }] ] }
+  };
+  let cur = 'flr';
+  function draw() {
+    $('rs-btns').innerHTML = Object.keys(R).map(k => `<button class="btn${k === cur ? ' primary' : ''}" data-k="${k}">${R[k].name}</button>`).join('');
+    $('rs-btns').querySelectorAll('button').forEach(b => b.onclick = () => { cur = b.dataset.k; draw(); });
+    const r = R[cur], clr = $('rs-clr').checked;
+    const vol = clr ? [Y, { zh: '清除或隨機化（Mem Clr 已啟用）', en: 'cleared or randomized (Mem Clr enabled)' }] : [M, { zh: '可能保留，也可能不保留；不可依賴', en: 'may or may not be retained; don\'t rely on it' }];
+    const sym = { y: ['●', 'var(--warn)', { zh: '受影響', en: 'affected' }], n: ['○', 'var(--ok)', { zh: '不受影響', en: 'unaffected' }], m: ['◐', 'var(--muted, #888)', { zh: '視情況', en: 'depends' }] };
+    const rows = ROWS.map((row, i) => {
+      const [k, txt] = r.v[i] || vol;
+      const s = sym[k];
+      const label = i === 7 ? (k === Y ? T({ zh: '✔ 可以', en: '✔ yes' }) : T({ zh: '✘ 不能', en: '✘ no' })) : `<span style="color:${s[1]}">${s[0]}</span> ${T(s[2])}`;
+      return `<tr><td>${T(row)}</td><td style="white-space:nowrap">${label}</td><td>${T(txt)}</td></tr>`;
+    }).join('');
+    $('rs-out').innerHTML = `<div class="table-wrap"><table><tr><th>${T({ zh: '項目', en: 'Item' })}</th><th>${r.name}</th><th>${T({ zh: '說明', en: 'Detail' })} (${r.sec})</th></tr>${rows}</table></div>`;
+    $('rs-hint').textContent = cur === 'cxl' && clr ? T({ zh: '需要 CXL Reset Mem Clr Capable', en: 'needs CXL Reset Mem Clr Capable' }) : '';
+  }
+  $('rs-clr').addEventListener('change', draw);
+  draw();
+  Site.onLang(draw);
+})();
+</script>
 </body>
 </html>

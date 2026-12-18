@@ -24,6 +24,13 @@
 - CXL 06（Link Layer 與 Flit）章節頁重寫：Flex Bus 分層、68B／Standard／LOpt 256B Flit 版面、Protocol ID、Credit 與 Ack、68B LLR 與 256B 實體層重送、ARB/MUX vLSM、Table 6-13 模式協商與互動模型；新投影片 14 張與中英文影片。
 - 以上內容皆對照 PCIe 6.4／CXL 3.2 規格文字，並經 codex CLI 審閱後修正。
 
+## 2026-12-19 深化第 07 章至最後一章
+
+- PCIe 07（錯誤、AER、Reset）、08（電源管理）、09（虛擬化）、10（安全性：DOE、SPDM、IDE、TDISP）、11（世代演進與閱讀規格，含頻寬估算器與查規格練習）：章節頁、投影片（多為 14 張）與中英文影片。
+- CXL 07（Switch、Pooling、Fabric）、08（Type 3 記憶體裝置）、09（Reset、初始化、電源）、10（RAS）、11（IDE 與 TSP，含 TE State 存取控制模擬器）、12（版本演進、效能與 Compliance，含頻寬／未完成請求估算器與 Compliance Mode DOE 流程）：章節頁、投影片與中英文影片。
+- 修正 PCIe 11：NVMe 讀取的資料是 SSD 送出的 MWr（不是 CplD），上限約 14.4 GB/s。
+- 以上內容皆對照 PCIe 6.4／CXL 3.2 規格文字，並經 codex CLI 審閱後修正。
+
 ## 開啟課程
 
 直接用瀏覽器開啟 [index.html](index.html)，即可閱讀教材、操作練習、開啟投影片及播放影片。投影片按 `L` 切換語系，按 `N` 開關講稿。

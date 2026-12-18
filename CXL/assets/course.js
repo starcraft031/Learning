@@ -63,9 +63,9 @@ window.COURSE = {
         { id: '11', slug: '11-security', mins: 45, spec: 'Ch 11',
           title: { zh: '安全性：IDE 與 TSP', en: 'Security: IDE & TSP' },
           summary: { zh: 'CXL.cachemem IDE、金鑰管理 CXL_IDE_KM，以及讓機密 VM 使用 CXL 記憶體的 TSP。', en: 'CXL.cachemem IDE, CXL_IDE_KM key management, and TSP for confidential VMs using CXL memory.' } },
-        { id: '12', slug: '12-versions-perf-compliance', mins: 35, spec: 'Ch 13, 14, Revision History',
-          title: { zh: '版本演進、效能與相容性測試', en: 'Versions, performance & compliance' },
-          summary: { zh: 'CXL 1.1 → 2.0 → 3.0 → 3.1 → 3.2 各版新增什麼；效能監控與 Compliance 測試概觀；如何閱讀 CXL 規格。', en: 'What each of CXL 1.1 → 2.0 → 3.0 → 3.1 → 3.2 added; performance monitoring and compliance; how to read the spec.' } }
+        { id: '12', slug: '12-versions-perf-compliance', mins: 45, spec: 'Revision History, Ch 6, 13, 14',
+          title: { zh: '版本演進、效能與符合性測試', en: 'Versions, performance & compliance' },
+          summary: { zh: 'CXL 1.0 到 3.2 各版新增什麼；速率與 Flit 模式、頻寬與延遲目標、CDAT 與 CPMU；Compliance 測試與 Compliance Mode DOE；如何閱讀 CXL 規格。', en: 'What each of CXL 1.0 to 3.2 added; rates and flit modes, bandwidth and latency targets, CDAT and the CPMU; compliance testing and the Compliance Mode DOE; how to read the spec.' } }
       ]
     }
   ]

@@ -3,112 +3,450 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>安全性：IDE 與 TSP</title>
+<title>11 安全性</title>
 <link rel="stylesheet" href="../assets/site.css">
 </head>
 <body data-root="../" data-page="chapter" data-ch="11">
-
 <div class="layout">
 <aside class="sidebar"></aside>
 <main class="content">
+
 <header class="ch-head">
-  <div class="kicker">CXL · CHAPTER 11</div>
-  <h1><span class="zh">安全性：IDE 與 TSP</span><span class="en">Security: IDE &amp; TSP</span></h1>
-  <div class="ch-meta"><span class="pill">Rev 3.2</span><span class="pill spec">Ch 11</span></div>
+  <span class="kicker">CHAPTER 11</span>
+  <h1><span class="zh">安全性：CXL IDE 與 TSP</span><span class="en">Security: CXL IDE &amp; TSP</span></h1>
+  <div class="ch-meta">
+    <span class="pill spec">CXL 3.2 · Ch 11, §8.2.4.22</span>
+    <span class="pill">⏱ 45 min</span>
+    <span class="pill"><span class="zh">先備：第 3、4、8 章；PCIe 課程第 10 章（DOE、SPDM、IDE、TDISP）</span><span class="en">Prereq: Ch 3, 4, 8; PCIe course Ch 10 (DOE, SPDM, IDE, TDISP)</span></span>
+  </div>
 </header>
+
 <div class="box goals">
-  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
-  <ul>
-    <li><span class="zh">解釋「先畫出要保護的界面」與「CXL.io 與 cachemem 的 IDE 分別查」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
-    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
-    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  <div class="box-title">🎯 <span class="zh">學完本章，你能夠…</span><span class="en">After this chapter you can…</span></div>
+  <ul class="zh">
+    <li>說出 CXL 安全的三塊：CXL.io IDE（沿用 PCIe IDE）、CXL.cachemem IDE（以 Flit 為單位）、TSP（把 CXL 記憶體納入機密 VM 的信任範圍）。</li>
+    <li>說明 CXL.cachemem IDE 保護什麼、不保護什麼，以及 Link CRC 重送與 MAC 檢查的先後順序。</li>
+    <li>比較 Containment 與 Skid 模式的 MAC Epoch 長度、延遲與安全性取捨，並說明 Truncated MAC。</li>
+    <li>走一遍 CXL_IDE_KM 的金鑰設定與 IDE.Start 啟用流程，以及出錯後的 Insecure 狀態。</li>
+    <li>說明 TSP 的 TE State 與 TEE Intent 怎麼做存取控制、兩種記憶體加密，以及 CONFIG_UNLOCKED／LOCKED／ERROR 三種狀態。</li>
+  </ul>
+  <ul class="en">
+    <li>Name the three parts of CXL security: CXL.io IDE (reusing PCIe IDE), CXL.cachemem IDE (per flit), and TSP (bringing CXL memory into a confidential VM's trust boundary).</li>
+    <li>Explain what CXL.cachemem IDE protects and what it doesn't, and the order of link CRC retry versus MAC checking.</li>
+    <li>Compare Containment and Skid modes: MAC epoch length, latency and security trade-offs, plus the truncated MAC.</li>
+    <li>Walk through CXL_IDE_KM key programming and IDE.Start activation, and the Insecure state after an error.</li>
+    <li>Explain how TSP uses TE State and TEE Intent for access control, its two kinds of memory encryption, and the CONFIG_UNLOCKED / LOCKED / ERROR states.</li>
   </ul>
 </div>
-<div class="box tldr"><p class="zh">CXL.cachemem IDE、金鑰管理 CXL_IDE_KM，以及讓機密 VM 使用 CXL 記憶體的 TSP。</p><p class="en">CXL.cachemem IDE, CXL_IDE_KM key management, and TSP for confidential VMs using CXL memory.</p></div>
-<div class="box predict">
-  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
-  <p class="zh">主機啟用了 CXL Link 上的 IDE。這是否足以指定哪個 TEE 可以使用某段 Type 3 memory？</p><p class="en">A host enables IDE on its CXL link. Is that sufficient to determine which TEE may use a region of Type 3 memory?</p>
+
+<div class="box tldr">
+  <div class="box-title">💡 <span class="zh">一句話總結</span><span class="en">In one sentence</span></div>
+  <p class="zh">CXL.io 直接沿用 PCIe 的 IDE；CXL.cache／CXL.mem 則以 Flit 為單位用 AES-256-GCM 加密並驗證，多個 Flit 組成一個 MAC Epoch，在 Containment（驗完才放行）與 Skid（先放行、事後驗證）之間取捨，金鑰用 SPDM Session 裡的 CXL_IDE_KM 送入並以 IDE.Start 同步切換，任何驗證失敗都讓 Stream 進入 Insecure 並丟掉之後所有流量；TSP 再往上一層，讓機密 VM 信任直連的 CXL 記憶體：鎖定裝置設定、以 TE State 檢查 TEE 與非 TEE 的存取，並加密靜態資料。</p>
+  <p class="en">CXL.io simply reuses PCIe IDE; CXL.cache/CXL.mem traffic is encrypted and authenticated per flit with AES-256-GCM, with several flits forming a MAC epoch and a trade-off between Containment (release only after the check) and Skid (release first, verify later); keys arrive via CXL_IDE_KM inside an SPDM session and switch over in sync with IDE.Start, and any integrity failure sends the stream Insecure and drops all later traffic; TSP builds on top so a confidential VM can trust directly attached CXL memory: lock the device configuration, check TEE versus non-TEE accesses against TE State, and encrypt data at rest.</p>
 </div>
-<h2 id="concept-1"><span class="zh">1. 先畫出要保護的界面</span><span class="en">1. Identify the protected boundaries</span></h2>
-<p class="zh">畫出主機、交換器及記憶體裝置的信任邊界。將憑證與量測、線上資料及指定記憶體範圍列成三個獨立的驗證項目。</p><p class="en">Draw trust boundaries for the host, switch, and memory device. Treat credentials and measurements, data in flight, and assigned address ranges as independent checks.</p>
-<h2 id="concept-2"><span class="zh">2. CXL.io 與 cachemem 的 IDE 分別查</span><span class="en">2. Look up IDE for I/O and cachemem separately</span></h2>
-<p class="zh">CXL.io 有 PCIe 相關的 IDE 機制。CXL.cachemem 則有自己的保護規則。配置前確認雙方模式、能力、信任域與流量路徑。</p><p class="en">CXL.io uses PCIe-related IDE mechanisms. CXL.cachemem has its own protection rules. Confirm both sides&#x27; modes, capabilities, trust domains, and traffic paths.</p>
-<h2 id="concept-3"><span class="zh">3. 金鑰管理是獨立流程</span><span class="en">3. Key management is a separate process</span></h2>
-<p class="zh">保護機制需要安全協調金鑰與相關狀態，並依支援的流程開始與結束保護。檢查時應有可追蹤的狀態、版本和錯誤通報。</p><p class="en">Protection requires coordinating keys and associated state and entering or leaving protection through a supported flow. Capture state, version, and error information for verification.</p>
-<h2 id="concept-4"><span class="zh">4. TSP 面向受信任記憶體使用</span><span class="en">4. TSP addresses trusted use of memory</span></h2>
-<p class="zh">CXL 3.2 的 Trusted Execution Environments Security Protocol 定義支援裝置與主機之間的安全控制。實作需按裝置能力及平台信任策略選擇條件。</p><p class="en">CXL 3.2&#x27;s Trusted Execution Environments Security Protocol defines security controls for supporting host and device combinations. Device capabilities and platform trust policy guide deployment.</p>
-<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
+
+<div class="box predict">
+  <div class="box-title">🤔 <span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">主機與 CXL 記憶體擴充卡之間啟用了 CXL.cachemem IDE，模式是 <b>Skid</b>。一個 interposer 竄改了某個資料 Flit 的內容，並重新算好 Link CRC，讓它通過 CRC 檢查。（1）主機會發現嗎？（2）被改過的資料有可能先被軟體用掉嗎？（3）之後這條 Link 上的 CXL.mem 流量會怎樣？先寫下答案，在第 4 節對答案。</p>
+  <p class="en">CXL.cachemem IDE is enabled between a host and a CXL memory expander, in <b>Skid</b> mode. An interposer alters a data flit and recomputes the link CRC so it passes. (1) Will the host notice? (2) Could software consume the tampered data first? (3) What happens to later CXL.mem traffic on this link? Write down your answers; check them in section 4.</p>
+</div>
+
+<h2 id="why"><span class="zh">1. CXL 安全由哪些部分組成</span><span class="en">1. The pieces of CXL security</span></h2>
+<p class="zh">CXL 把記憶體和快取一致性拉到 PCIe 實體層上，所以 PCIe 面對的威脅它都有：Link 上的 interposer、惡意 Extension Device、被替換的裝置。更麻煩的是，CXL.mem 承載的是主機的<b>系統記憶體</b>，被看到或被改都很嚴重。第 11 章由三部分組成：</p>
+<p class="en">CXL carries memory and cache coherency over the PCIe physical layer, so it inherits all of PCIe's threats: link interposers, malicious extension devices, swapped devices. Worse, CXL.mem carries the host's <b>system memory</b>, so being seen or modified is serious. Chapter 11 has three parts:</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">機制</span><span class="en">Mechanism</span></th><th><span class="zh">保護什麼</span><span class="en">Protects</span></th><th><span class="zh">基礎</span><span class="en">Built on</span></th></tr>
+<tr><td><b>CXL.io IDE</b> (§11.2)</td><td><span class="zh">CXL.io 的 TLP</span><span class="en">CXL.io TLPs</span></td><td><span class="zh">PCIe IDE，加上表 11-1 的限制</span><span class="en">PCIe IDE, with Table 11-1 constraints</span></td></tr>
+<tr><td><b>CXL.cachemem IDE</b> (§11.3)</td><td><span class="zh">CXL.cache／CXL.mem 的 Flit</span><span class="en">CXL.cache / CXL.mem flits</span></td><td><span class="zh">AES-256-GCM，以 Flit 為單位</span><span class="en">AES-256-GCM, per flit</span></td></tr>
+<tr><td><b>CXL_IDE_KM</b> (§11.4)</td><td><span class="zh">CXL.cachemem IDE 的金鑰設定</span><span class="en">key management for CXL.cachemem IDE</span></td><td><span class="zh">SPDM 安全 Session（DOE 或 MCTP）</span><span class="en">SPDM secure session (DOE or MCTP)</span></td></tr>
+<tr><td><b>TSP</b> (§11.5)</td><td><span class="zh">機密 VM（TVM）在 CXL 記憶體上的資料</span><span class="en">confidential VMs' (TVMs') data in CXL memory</span></td><td><span class="zh">SPDM 1.2+，與 PCIe TDISP 互補</span><span class="en">SPDM 1.2+, complementing PCIe TDISP</span></td></tr>
+</table></div>
+<p class="zh">規格把 IDE 的威脅模型寫在 §11.1 的 Implementation Note：攻擊者可以用實驗室設備、專用 interposer 或惡意 Extension Device 窺看、修改、重放、重排、刪除或注入 Flit，也可能把可信裝置換成不可信的。<b>DoS 不在範圍內</b>；裝置內部的實作缺陷也不在範圍內。</p>
+<p class="en">The spec states the IDE threat model in an Implementation Note in §11.1: an attacker with lab equipment, a purpose-built interposer or a malicious extension device may observe, modify, replay, reorder, delete or inject flits, or swap a trusted device for an untrusted one. <b>Denial of service is out of scope</b>, as are flaws inside a device's implementation.</p>
+
+<h2 id="io"><span class="zh">2. CXL.io IDE：照 PCIe 的規則</span><span class="en">2. CXL.io IDE: PCIe rules apply</span></h2>
+<p class="zh">CXL.io 就是 PCIe，所以 CXL.io IDE 直接採用 PCIe IDE（金鑰也用 PCIe 的 IDE_KM 建立），§11.2 只列出差異（表 11-1）：</p>
+<p class="en">CXL.io is PCIe, so CXL.io IDE adopts PCIe IDE outright (keys set up with PCIe IDE_KM too); §11.2 lists only the differences (Table 11-1):</p>
+<ul class="zh">
+  <li>Link IDE Stream、Selective IDE Stream、Aggregation、PCRC 都支援，但 <b>Selective IDE 與 PCIe 定義的 Aggregation 等級只適用於 CXL.io</b>（CXL.cachemem 另有自己的 MAC Epoch 聚合）。</li>
+  <li>CXL Switch 可以支援 CXL.io 的 Link IDE，也可以讓 Selective IDE Stream 直接穿過（flow-through），或當作 Selective Stream 的終點。</li>
+  <li>PCIe IDE 保留的 Sub-stream 編碼 <code>1000b</code> 被分配給 CXL.cachemem 使用。</li>
+</ul>
+<ul class="en">
+  <li>Link IDE streams, selective IDE streams, aggregation and PCRC are all supported, but <b>selective IDE and the PCIe-defined aggregation levels apply only to CXL.io</b> (CXL.cachemem aggregates flits into its own MAC epochs).</li>
+  <li>A CXL switch may support CXL.io link IDE, pass selective IDE streams through (flow-through), or terminate selective streams.</li>
+  <li>The PCIe IDE reserved sub-stream encoding <code>1000b</code> is assigned to CXL.cachemem.</li>
+</ul>
+
+<h2 id="cm"><span class="zh">3. CXL.cachemem IDE：以 Flit 為單位</span><span class="en">3. CXL.cachemem IDE: per flit</span></h2>
+<p class="zh">CXL.cache／CXL.mem 沒有 TLP，只有 Flit，所以 IDE 以 Flit 為單位運作（§11.3）。<b>所有可由協定重送的 Flit</b> 都會加密並受完整性保護，演算法是 256 位元金鑰的 AES-GCM：Link 層必須看懂的欄位放在 A（只驗證、不加密），其餘 Slot 內容放在 P（加密＋驗證），見下表。</p>
+<p class="en">CXL.cache/CXL.mem have no TLPs, only flits, so IDE works per flit (§11.3). <b>All protocol-level retryable flits</b> are encrypted and integrity-protected using AES-GCM with a 256-bit key: fields the link layer must read go in A (authenticated, not encrypted), and the remaining slot contents go in P (encrypted and authenticated); see the table.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th><span class="zh">68B Flit Mode</span><span class="en">68B flit mode</span></th><th><span class="zh">256B Flit Mode</span><span class="en">256B flit mode</span></th></tr>
+<tr><td><span class="zh">只驗證（A）</span><span class="en">Authenticated only (A)</span></td><td><span class="zh">Slot 0 裡 32 位元的協定 Flit Header</span><span class="en">the 32 flit-header bits in Slot 0 of protocol header flits</span></td><td><span class="zh">Header Slot 的 4 位元 Slot Type、Credit Return（CRD）欄位</span><span class="en">the header slot's 4-bit slot type and the credit return (CRD) field</span></td></tr>
+<tr><td><span class="zh">不受保護</span><span class="en">Not protected</span></td><td><span class="zh">Link Layer Control Flit、Flit CRC</span><span class="en">link layer control flits, flit CRC</span></td><td><span class="zh">Link Layer 控制資訊、Flit Header、CRC／FEC</span><span class="en">link layer control info, flit header, CRC/FEC</span></td></tr>
+<tr><td><span class="zh">Link CRC</span><span class="en">Link CRC</span></td><td colspan="2"><span class="zh">算在<b>加密後</b>的 Flit 上：先做 Link 重送，通過 CRC 的 Flit 才解密並驗證</span><span class="en">computed over <b>encrypted</b> flits: link retry happens first, and only flits that pass CRC are decrypted and checked</span></td></tr>
+<tr><td><span class="zh">MAC 何時要到</span><span class="en">MAC deadline</span></td><td><span class="zh">上一個 Epoch 結束後 6 個協定 Flit 內</span><span class="en">within 6 protocol flits after the previous epoch</span></td><td><span class="zh">上一個 Epoch 結束後 2 個協定 Flit 內</span><span class="en">within 2 protocol flits after the previous epoch</span></td></tr>
+</table></div>
+<p class="zh">另外三個必備條件：必須支援 <b>Multi-Data Header</b>（一個 Slot 塞最多 4 個資料 Header，後面接 16 個全資料 Slot）；必須支援<b>不丟資料的換鑰</b>（例如加速器從一個 VM 移到另一個）；<b>加密的 PCRC</b> 是必備且預設啟用的，用來偵測加解密引擎內部的硬體故障，不額外佔頻寬。最重要的一條規則：<b>任何完整性檢查失敗，之後所有安全流量都會被丟掉</b>。</p>
+<p class="en">Three more requirements: <b>Multi-Data Header</b> support is mandatory (up to 4 data headers packed in one slot, followed by 16 all-data slots); <b>key refresh without data loss</b> is mandatory (say, when an accelerator moves from one VM to another); and the <b>encrypted PCRC</b> is mandatory and enabled by default, catching hard or soft faults inside the crypto engines at no extra link bandwidth. The most important rule: <b>any integrity check failure causes all future secure traffic to be dropped</b>.</p>
+
+<h2 id="modes"><span class="zh">4. MAC Epoch：Containment 與 Skid</span><span class="en">4. MAC epochs: Containment vs Skid</span></h2>
+<p class="zh">每個 Flit 都帶 MAC 太浪費，所以 CXL 把連續 N 個 Flit 組成一個 <b>MAC Epoch</b>，只送一個 MAC（N 叫 Aggregation Flit Count）。接收端什麼時候能把資料交出去，就是兩種模式的差別（§11.3.5）：</p>
+<p class="en">A MAC per flit would be wasteful, so CXL groups N consecutive flits into a <b>MAC epoch</b> with a single MAC (N is the Aggregation Flit Count). When the receiver may release the data is what separates the two modes (§11.3.5):</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Containment</th><th>Skid</th></tr>
+<tr><td><span class="zh">放行時機</span><span class="en">Release</span></td><td><span class="zh">整個 Epoch 的 MAC 驗證通過後</span><span class="en">after the epoch's MAC check passes</span></td><td><span class="zh">解密後立刻放行，MAC 到了再驗</span><span class="en">right after decryption; verify when the MAC arrives</span></td></tr>
+<tr><td><span class="zh">N（68B／256B）</span><span class="en">N (68B / 256B)</span></td><td>5 / 2</td><td>128 / 32</td></tr>
+<tr><td><span class="zh">代價</span><span class="en">Cost</span></td><td><span class="zh">要緩衝多個 Flit（延遲）、MAC 很頻繁（頻寬）</span><span class="en">buffering several flits (latency), frequent MACs (bandwidth)</span></td><td><span class="zh">延遲幾乎為零、頻寬開銷低</span><span class="en">near-zero latency, low bandwidth overhead</span></td></tr>
+<tr><td><span class="zh">風險</span><span class="en">Risk</span></td><td><span class="zh">被改過的資料不會被使用</span><span class="en">tampered data is never consumed</span></td><td><span class="zh">被改過的資料可能先被使用，之後才偵測到</span><span class="en">tampered data may be consumed before detection</span></td></tr>
+<tr><td><span class="zh">支援</span><span class="en">Support</span></td><td><span class="zh"><b>必須支援</b></span><span class="en"><b>mandatory</b></span></td><td><span class="zh">選用</span><span class="en">optional</span></td></tr>
+</table></div>
+
+<figure>
+<div class="fig"><svg viewBox="0 0 760 170" aria-hidden="true">
+  <text x="10" y="22" class="txt" font-size="12" font-weight="700"><tspan class="zh">Containment，256B（N = 2）</tspan><tspan class="en">Containment, 256B (N = 2)</tspan></text>
+  <g font-size="11" text-anchor="middle">
+    <rect x="10" y="32" width="70" height="34" class="tl" stroke-width="2"/><text x="45" y="54" class="txt">F0</text>
+    <rect x="80" y="32" width="70" height="34" class="tl" stroke-width="2"/><text x="115" y="54" class="txt">F1</text>
+    <rect x="150" y="32" width="70" height="34" class="sw" stroke-width="2"/><text x="185" y="54" class="txt"><tspan class="zh">F2＋MAC</tspan><tspan class="en">F2+MAC</tspan></text>
+    <rect x="220" y="32" width="70" height="34" class="sw" stroke-width="2"/><text x="255" y="54" class="txt">F3</text>
+  </g>
+  <text x="300" y="54" class="txt-muted" font-size="11"><tspan class="zh">← F0、F1 等 MAC 驗過才放行</tspan><tspan class="en">← F0, F1 held until the MAC verifies</tspan></text>
+  <text x="10" y="98" class="txt" font-size="12" font-weight="700"><tspan class="zh">Skid，256B（N = 32）</tspan><tspan class="en">Skid, 256B (N = 32)</tspan></text>
+  <g font-size="11" text-anchor="middle">
+    <rect x="10" y="108" width="40" height="34" class="tl" stroke-width="2"/><text x="30" y="130" class="txt">F0</text>
+    <rect x="50" y="108" width="40" height="34" class="tl" stroke-width="2"/><text x="70" y="130" class="txt">F1</text>
+    <rect x="90" y="108" width="160" height="34" class="tl" stroke-width="2"/><text x="170" y="130" class="txt">…</text>
+    <rect x="250" y="108" width="40" height="34" class="tl" stroke-width="2"/><text x="270" y="130" class="txt">F31</text>
+    <rect x="290" y="108" width="80" height="34" class="sw" stroke-width="2"/><text x="330" y="130" class="txt"><tspan class="zh">下一 Epoch＋MAC</tspan><tspan class="en">next + MAC</tspan></text>
+  </g>
+  <text x="380" y="130" class="txt-muted" font-size="11"><tspan class="zh">← 每個 Flit 解密後就放行；MAC 失敗 → Insecure</tspan><tspan class="en">← each flit released on decrypt; MAC fail → Insecure</tspan></text>
+  <text x="10" y="162" class="txt-muted" font-size="11"><tspan class="zh">Link 要閒置時可提早結束 Epoch，用 IDE.TMAC（Truncated MAC Flit）單獨送 MAC</tspan><tspan class="en">An epoch may end early (e.g. link going idle): the MAC goes alone in an IDE.TMAC (truncated MAC) flit</tspan></text>
+</svg></div>
+<figcaption><span class="zh">圖 11-1　MAC Epoch 的兩種模式。MAC 放在下一個 Epoch 的 Flit Header 裡傳送；256B 模式最多只能先送 1 個下一 Epoch 的 Flit，MAC 沒在 2 個 Flit 內到就算錯誤。</span><span class="en">Figure 11-1. The two MAC epoch modes. The MAC travels in a header of the next epoch's flits; in 256B mode at most one next-epoch flit may precede it, and a MAC not received within 2 flits is an error.</span></figcaption>
+</figure>
+
+<div class="box ok">
+  <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
+  <p class="zh">（1）<b>會</b>：這個 Epoch 的 MAC 到了就驗不過。（如果只是隨機翻轉一個位元而沒重算 CRC，Link CRC 會先抓到並重送，IDE 根本看不到。）（2）<b>有可能</b>：Skid 模式解密後就放行，規格明說被改過的資料可能已被軟體使用，軟體堆疊必須能容忍這個短暫窗口。改用 Containment 才能保證不會。（3）Stream 進入 <b>Insecure</b>：緩衝中的協定 Flit 丟掉，<b>之後所有協定流量都被丟掉直到 Link Reset</b>；錯誤記在 CXL IDE Error Status，並設定 RAS 的 Uncorrectable Error Status，用標準 CXL.cachemem 錯誤機制回報（第 10 章）。</p>
+  <p class="en">(1) <b>Yes</b>: the epoch's MAC fails once it arrives. (A random bit flip without a recomputed CRC would be caught by the link CRC and retried before IDE ever saw it.) (2) <b>Possibly</b>: Skid mode releases flits right after decryption, and the spec says tampered data may be consumed by software, so the software stack must tolerate that narrow window. Only Containment guarantees it can't. (3) The stream goes <b>Insecure</b>: buffered flits are dropped and <b>all later protocol traffic is dropped until the link is reset</b>; the error is logged in CXL IDE Error Status and in the RAS Uncorrectable Error Status, and signalled through the standard CXL.cachemem error mechanism (Chapter 10).</p>
+</div>
+
+<h2 id="keys"><span class="zh">5. 金鑰：CXL_IDE_KM 與 IDE.Start</span><span class="en">5. Keys: CXL_IDE_KM and IDE.Start</span></h2>
+<p class="zh">CXL_IDE_KM（§11.4）的訊息是 SPDM 的 Vendor-Defined Request／Response，必須在 SPDM 安全 Session 裡傳送（通常是 DOE 上的 Secured CMA/SPDM，也可以走 MCTP）；明文收到的訊息直接丟掉。Session 建好後，第一個 CXL_IDE_KM 請求必須是 <code>CXL_QUERY</code>。回應方最多 1 秒內要回覆。下面以規格的範例走一遍：</p>
+<p class="en">CXL_IDE_KM (§11.4) messages are SPDM vendor-defined requests and responses that must travel inside an SPDM secure session (usually secured CMA/SPDM over DOE, optionally MCTP); unsecured messages are silently dropped. After the session is up, the first CXL_IDE_KM request must be <code>CXL_QUERY</code>. A responder must answer within 1 second. Here is the spec's example, step by step:</p>
 <div class="widget lesson-trace" data-lesson-trace>
-  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
+  <div class="w-head">🔑 <span class="zh">建立一條 CXL.cachemem IDE Stream</span><span class="en">Bringing up a CXL.cachemem IDE stream</span></div>
   <div class="w-body">
-    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
+    <div class="fig"><svg viewBox="0 0 700 110" aria-hidden="true">
+      <g data-node="0"><rect x="5" y="25" width="120" height="60" rx="10" class="tl" stroke-width="3"/><text x="65" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">CXL_QUERY</text><text x="65" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">SPDM session</text></g>
+      <path d="M125 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="1"><rect x="139" y="25" width="120" height="60" rx="10" class="sw" stroke-width="3"/><text x="199" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">KEY_PROG</text><text x="199" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">pending Rx/Tx</text></g>
+      <path d="M259 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="2"><rect x="273" y="25" width="120" height="60" rx="10" class="dll" stroke-width="3"/><text x="333" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">K_SET_GO Rx</text><text x="333" y="70" text-anchor="middle" class="txt-muted" font-size="10.5"><tspan class="zh">兩端接收端</tspan><tspan class="en">both receivers</tspan></text></g>
+      <path d="M393 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="3"><rect x="407" y="25" width="140" height="60" rx="10" class="phy" stroke-width="3"/><text x="477" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">K_SET_GO Tx</text><text x="477" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">IDE.Start</text></g>
+      <path d="M547 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="4"><rect x="561" y="25" width="134" height="60" rx="10" class="acc" stroke-width="3"/><text x="628" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">Active</text><text x="628" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">→ Insecure?</text></g>
+    </svg></div>
     <div class="w-controls">
       <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
       <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
       <span class="hint" data-trace-progress aria-live="polite"></span>
     </div>
-    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">先畫出要保護的界面</span><span class="en">Identify the protected boundaries</span></span></h3><p class="zh">畫出主機、交換器及記憶體裝置的信任邊界。將憑證與量測、線上資料及指定記憶體範圍列成三個獨立的驗證項目。</p><p class="en">Draw trust boundaries for the host, switch, and memory device. Treat credentials and measurements, data in flight, and assigned address ranges as independent checks.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">CXL.io 與 cachemem 的 IDE 分別查</span><span class="en">Look up IDE for I/O and cachemem separately</span></span></h3><p class="zh">CXL.io 有 PCIe 相關的 IDE 機制。CXL.cachemem 則有自己的保護規則。配置前確認雙方模式、能力、信任域與流量路徑。</p><p class="en">CXL.io uses PCIe-related IDE mechanisms. CXL.cachemem has its own protection rules. Confirm both sides&#x27; modes, capabilities, trust domains, and traffic paths.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">金鑰管理是獨立流程</span><span class="en">Key management is a separate process</span></span></h3><p class="zh">保護機制需要安全協調金鑰與相關狀態，並依支援的流程開始與結束保護。檢查時應有可追蹤的狀態、版本和錯誤通報。</p><p class="en">Protection requires coordinating keys and associated state and entering or leaving protection through a supported flow. Capture state, version, and error information for verification.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">TSP 面向受信任記憶體使用</span><span class="en">TSP addresses trusted use of memory</span></span></h3><p class="zh">CXL 3.2 的 Trusted Execution Environments Security Protocol 定義支援裝置與主機之間的安全控制。實作需按裝置能力及平台信任策略選擇條件。</p><p class="en">CXL 3.2&#x27;s Trusted Execution Environments Security Protocol defines security controls for supporting host and device combinations. Device capabilities and platform trust policy guide deployment.</p></div>
-    <div data-trace-step class="lesson-step" hidden><p class="zh">IDE 保護配置範圍內的傳輸。平台要另外確認記憶體資源的存取策略、信任建立方式，以及在支援時 CXL TSP 提供的安全性機制。</p><p class="en">IDE protects transfers within its configured scope. The platform must also check memory-access policy, how it establishes trust, and the applicable CXL TSP mechanisms where supported.</p></div>
+    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">① CXL_QUERY</span><span class="en">① CXL_QUERY</span></span></h3><p class="zh">主機軟體（CXL.cachemem IDE Key Management Agent，CIKMA）先讀取並設定兩端 Port 的 CXL IDE 暫存器，和 Switch 的 USP 以及 Endpoint 各建立 SPDM 安全 Session，再送 <code>CXL_QUERY</code>（對 Switch 用 PortIndex 指定是哪個 DSP）。回應的內容要和該 Port 的 <b>CXL IDE Capability</b> 暫存器（§8.2.4.22）比對，不一致就中止，以防被降級。回應也告訴軟體：這個 Port 能不能自己產生金鑰和 IV。</p><p class="en">Host software (the CXL.cachemem IDE Key Management Agent, CIKMA) reads and configures both ports' CXL IDE registers, sets up SPDM secure sessions with the switch USP and the endpoint, then sends <code>CXL_QUERY</code> (to a switch, PortIndex selects the DSP). The response must be compared with that port's <b>CXL IDE Capability</b> registers (§8.2.4.22); any mismatch aborts, preventing downgrade. It also says whether the port can generate its own keys and IVs.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">② CXL_KEY_PROG</span><span class="en">② CXL_KEY_PROG</span></span></h3><p class="zh">每個 Port 分開看：能自己產生的，軟體用 <code>CXL_GETKEY</code> 取得金鑰（和 IV）；不能的由軟體產生。只要有一端不能產生 IV，建議兩端都改用預設 IV。接著送四次 <code>CXL_KEY_PROG</code>：EP 的 Rx、DSP 的 Tx 用同一組（KEY2、IV2），DSP 的 Rx、EP 的 Tx 用另一組（KEY1、IV1），順序不限。金鑰先放在 <b>Pending</b> 暫存器，舊金鑰此時仍可繼續使用。每次都要檢查 <code>CXL_KP_ACK</code> 的狀態。</p><p class="en">Per port: where the port can generate them, software fetches keys (and IVs) with <code>CXL_GETKEY</code>; otherwise software generates them. If either port can't generate IVs, the recommended flow uses the default IV on both. It then sends four <code>CXL_KEY_PROG</code>s: EP Rx and DSP Tx share one set (KEY2, IV2), DSP Rx and EP Tx another (KEY1, IV1), in any order. Keys land in <b>pending</b> registers, while any old keys stay in use. Check every <code>CXL_KP_ACK</code> status.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">③ 先讓接收端就緒</span><span class="en">③ Ready the receivers first</span></span></h3><p class="zh">對 DSP 和 EP 的<b>接收端</b>各送 <code>CXL_K_SET_GO</code>（RxTxB = 0），Rx 和 Tx 的 <code>CXL_K_SET_GO</code> 都會帶模式（例如 Skid）。接收端先準備好，發送端一開始用新金鑰，對方就解得開。和 PCIe IDE_KM 一樣：先 Rx，後 Tx。</p><p class="en">Send <code>CXL_K_SET_GO</code> (RxTxB = 0) to the <b>receivers</b> of the DSP and EP; both Rx and Tx <code>CXL_K_SET_GO</code> requests encode the mode (Skid, say). With receivers ready first, the other side can decrypt as soon as a transmitter switches keys. Same as PCIe IDE_KM: Rx first, then Tx.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">④ 發送端：IDE.Start</span><span class="en">④ Transmitters: IDE.Start</span></span></h3><p class="zh">對 DSP 的發送端送 <code>CXL_K_SET_GO</code>（RxTxB = 1），它送出 <b>IDE.Start</b> Link Layer Control Flit，再送 <b>IDE.Idle</b> Flit 等待 Tx Key Refresh Time（必須大於對方宣告的 Rx Min Key Refresh Time），之後所有協定 Flit 都用新金鑰。再對 EP 的發送端做一次，另一個方向也啟用。IDE.Start 不能在 MAC Epoch 中間送；換鑰時建議先送 IDE.TMAC 結束目前的 Epoch。</p><p class="en">Send <code>CXL_K_SET_GO</code> (RxTxB = 1) to the DSP transmitter: it sends an <b>IDE.Start</b> link layer control flit, then <b>IDE.Idle</b> flits for the Tx Key Refresh Time (which must exceed the peer's advertised Rx Min Key Refresh Time), after which every protocol flit uses the new key. Repeat for the EP transmitter to protect the other direction. IDE.Start must not land mid-epoch; on a key refresh, sending IDE.TMAC first to close the epoch is recommended.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt acc"><span class="zh">⑤ Active，以及 Insecure</span><span class="en">⑤ Active, and Insecure</span></span></h3><p class="zh">現在 DSP 和 EP 之間的 CXL.cachemem Flit 全部受保護。之後若發生 MAC 失敗、MAC 遲到等錯誤，Stream 從 Active 變成 <b>Insecure</b>：丟掉緩衝中與之後所有的協定流量直到 Link Reset；金鑰必須清除、不可讀並標為無效，元件也不得洩漏資料。Session 規則：原 Session 還在時，從<b>另一個 Session</b> 來的 CXL_IDE_KM 訊息一律默默丟掉；關掉原 Session 本身不影響 Stream，但之後若收到另一個 Session 的合法 CXL_IDE_KM 訊息，Stream 會變成 Insecure（除非能確認兩個 Session 是同一個實體建立的）。256B 模式還可選用 IDE.Stop，雙方協調地關閉 IDE。</p><p class="en">Now all CXL.cachemem flits between the DSP and EP are protected. If a MAC fails or arrives late, the stream goes from Active to <b>Insecure</b>: buffered and all later protocol traffic is dropped until link reset, keys must be cleared, made unreadable and marked invalid, and the component must not leak data. Session rules: while the original session is open, CXL_IDE_KM messages from a <b>different session</b> are silently dropped; closing the original session doesn't affect the stream by itself, but a valid CXL_IDE_KM message on another session after that sends the stream Insecure (unless the receiver can tell both sessions were set up by the same entity). In 256B mode, the optional IDE.Stop turns IDE off in a coordinated way.</p></div>
   </div>
 </div>
-<div class="box ok">
-  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
-  <p class="zh">IDE 保護配置範圍內的傳輸。平台要另外確認記憶體資源的存取策略、信任建立方式，以及在支援時 CXL TSP 提供的安全性機制。</p><p class="en">IDE protects transfers within its configured scope. The platform must also check memory-access policy, how it establishes trust, and the applicable CXL TSP mechanisms where supported.</p>
+<p class="zh"><b>Switch 怎麼辦？</b>CXL.cachemem IDE 是<b>點對點</b>的：主機和 Endpoint 之間如果有 Switch，Switch 必須支援 IDE，而且它<b>在 TCB 內</b>（它會看到明文）。規格舉了三種設定模型：主機分別和 Switch 及下游裝置交換金鑰（A）；主機只和 Switch 交換，由 Switch 和下游裝置交換並回報（B）；或由頻外代理直接設定所有金鑰（C）。多 VCS 的 Switch 中，只要有一個 Root Port 啟用 CXL IDE，連到支援 IDE 的 MLD 的下游 Link 也必須啟用。</p>
+<p class="en"><b>What about switches?</b> CXL.cachemem IDE is <b>point to point</b>: any switch between host and endpoint must support IDE, and it is <b>inside the TCB</b> (it sees plaintext). The spec gives three configuration models: the host exchanges keys with the switch and with downstream devices (A); the host exchanges with the switch, which exchanges with downstream devices and reports back (B); or an out-of-band agent configures all keys directly (C). In a multi-VCS switch, once any root port enables CXL IDE, downstream links to IDE-capable MLDs must enable it too.</p>
+
+<h2 id="tsp"><span class="zh">6. TSP：讓機密 VM 信任 CXL 記憶體</span><span class="en">6. TSP: letting confidential VMs trust CXL memory</span></h2>
+<p class="zh">機密運算把 VM 跑在 TEE 裡，叫做 <b>TVM</b>，Hypervisor 不在它的信任範圍內。PCIe 用 TDISP 把裝置的一部分交給 TVM（PCIe 課程第 10 章）；<b>CXL TSP</b>（TEE Security Protocol）與它互補，處理的是<b>直連的 CXL 記憶體</b>：讓 TVM 的資料放在 CXL Type 3 記憶體上，卻不被 Hypervisor、其他 VM 或 Link 上的攻擊者讀到或改掉。</p>
+<p class="en">Confidential computing runs VMs inside TEEs, called <b>TVMs</b>, with the hypervisor outside their trust boundary. PCIe uses TDISP to hand part of a device to a TVM (PCIe course Chapter 10); <b>CXL TSP</b> (TEE Security Protocol) complements it for <b>directly attached CXL memory</b>: a TVM's data may live in CXL Type 3 memory without the hypervisor, other VMs or link attackers being able to read or alter it.</p>
+<ul class="zh">
+  <li><b>範圍</b>（§11.5.2）：直接接在主機 Root Port 上的 SLD、LD、MH-SLD、DCD，HDM-H 與 HDM-DB 記憶體，256B 與 PBR Flit。<b>經過 CXL Switch 的裝置（含 MLD、GFD）不在範圍內</b>。加入 HDM-DB 後，直連的 Peer 裝置或加速器也可以是發起者。</li>
+  <li><b>Session</b>：TSP 訊息是 SPDM 1.2 以上安全 Session 裡的 Vendor-Defined 訊息（外層是 DOE Vendor ID 0001h、Type 02h 的 Secured CMA/SPDM；內層 SPDM Vendor-Defined 訊息的 Standards ID 0003h、Vendor ID <b>1E98h</b>）；Payload 第一個 byte 是 Protocol ID：<b>00h = CXL_IDE_KM、01h = TSP</b>。必備的 <b>PrimarySession</b> 用來設定與鎖定；選用的 <b>SecondarySession</b> 由 PrimarySession 以 PSK_EXCHANGE 衍生，可分開管理記憶體加密金鑰。</li>
+  <li><b>兩種信任模型</b>：Comprehensive Trust 假設系統中所有可供 TEE 使用的裝置都被所有 TEE 信任；Selective Trust 讓每個 TEE 自己挑選要放進 TCB 的裝置。</li>
+  <li><b>傳輸安全</b>（§11.5.4.7）：對 TSP 是選用的，目前唯一定義的機制是逐段的 CXL IDE；但若 TEE 的威脅模型包含 interposer、拔換裝置等實體攻擊且無法用其他方式防護，就<b>必須</b>啟用；若兩者都需要，PrimarySession 就是 IDE_KM 用的那個 Session。CXL.io 的保護對 TSP 是選用的。</li>
+</ul>
+<ul class="en">
+  <li><b>Scope</b> (§11.5.2): SLDs, LDs, MH-SLDs and DCDs attached directly to host root ports, HDM-H and HDM-DB memory, 256B and PBR flits. <b>Devices behind CXL switches (including MLDs and GFDs) are out of scope</b>. With HDM-DB support, directly attached peer devices or accelerators can be initiators too.</li>
+  <li><b>Sessions</b>: TSP messages are vendor-defined messages in an SPDM 1.2+ secure session (outer layer: secured CMA/SPDM over DOE Vendor ID 0001h, type 02h; inner SPDM vendor-defined messages: Standards ID 0003h, Vendor ID <b>1E98h</b>); the first payload byte is the Protocol ID: <b>00h = CXL_IDE_KM, 01h = TSP</b>. The mandatory <b>PrimarySession</b> configures and locks; optional <b>SecondarySessions</b>, derived from it via PSK_EXCHANGE, can manage memory-encryption keys separately.</li>
+  <li><b>Two trust models</b>: Comprehensive Trust presumes every device available to TEEs is trusted by all TEEs; Selective Trust lets each TEE choose which devices join its TCB.</li>
+  <li><b>Transport security</b> (§11.5.4.7): optional for TSP, and hop-by-hop CXL IDE is the only defined mechanism; but if the TEE threat model includes physical attacks such as interposers or device removal that can't be mitigated otherwise, it <b>shall</b> be enabled; when both are used, the PrimarySession is the IDE_KM session. Protecting CXL.io is optional for TSP.</li>
+</ul>
+
+<h2 id="testate"><span class="zh">7. TE State 與存取控制</span><span class="en">7. TE State and access control</span></h2>
+<p class="zh">每一塊記憶體有一個 <b>TE State</b>（TEE Exclusive）：1 表示是 TEE 專用的資料，0 表示不是。每個記憶體請求則帶著發起者判斷的 <b>TEE Intent</b>，用不同的 Opcode 表示（例如 <code>MemWrTEE</code>、<code>MemRdTEE</code> 對 <code>MemWr</code>、<code>MemRd</code>）。目標裝置比對兩者（§11.5.4.5）：</p>
+<p class="en">Each piece of memory has a <b>TE State</b> (TEE Exclusive): 1 means TEE-only data, 0 means not. Each memory request carries the initiator's <b>TEE Intent</b> as a distinct opcode (say, <code>MemWrTEE</code>, <code>MemRdTEE</code> versus <code>MemWr</code>, <code>MemRd</code>). The target compares the two (§11.5.4.5):</p>
+<ul class="zh">
+  <li><b>Implicit TE 變更</b>：完整 Cache Line 寫入會順便改 TE State（TEE 寫 → 1，非 TEE 寫 → 0）。</li>
+  <li><b>Write Access Control</b>：Intent 和 TE State 不符的寫入被丟掉。和 Implicit 變更<b>互斥</b>，而且需要明確的 TE 變更機制（例如 <code>TEUpdate</code>）；啟用時，鎖定時把所有 TE State 清成 0。</li>
+  <li><b>Read Access Control</b>：不符的讀取回<b>全 1</b>，不洩漏記憶體內容（但 DRS 的 Opcode 仍反映儲存的 TE State）。</li>
+  <li>MetaValue 更新不做存取控制；Extended Metadata 則照資料的規則檢查。</li>
+</ul>
+<ul class="en">
+  <li><b>Implicit TE changes</b>: a full cache-line write also sets TE State (TEE write → 1, non-TEE write → 0).</li>
+  <li><b>Write Access Control</b>: writes whose intent doesn't match TE State are dropped. It is <b>mutually exclusive</b> with implicit changes and needs an explicit TE change mechanism (such as <code>TEUpdate</code>); when enabled, locking clears all TE State to 0.</li>
+  <li><b>Read Access Control</b>: mismatched reads return <b>all 1s</b>, hiding the memory contents (the DRS opcode still reflects the stored TE State).</li>
+  <li>MetaValue updates skip access control; Extended Metadata follows the data rules.</li>
+</ul>
+
+<div class="widget" id="te">
+  <div class="w-head">🛡️ <span class="zh">TE State 存取控制模擬器</span><span class="en">TE State access-control simulator</span><span class="hint" id="te-hint"></span></div>
+  <div class="w-body">
+    <div class="w-controls" style="flex-wrap:wrap">
+      <label><span class="zh">寫入政策</span><span class="en">Write policy</span> <select id="te-wp"><option value="imp">Implicit TE + TEUpdate</option><option value="wac" selected>Write Access Control + TEUpdate</option><option value="exp">TEUpdate only</option></select></label>
+      <label><input type="checkbox" id="te-rac" checked> Read Access Control</label>
+    </div>
+    <div class="w-controls" style="flex-wrap:wrap">
+      <button class="btn primary" data-ev="lock">🔒 Lock</button>
+      <button class="btn" data-ev="err">⚠️ <span class="zh">CXL Reset／IDE Insecure</span><span class="en">CXL Reset / IDE insecure</span></button>
+      <button class="btn" data-ev="clean">🧹 <span class="zh">清理完成</span><span class="en">Cleanup done</span></button>
+      <button class="btn" data-ev="conv">↺ Conventional Reset</button>
+    </div>
+    <div class="w-controls" style="flex-wrap:wrap">
+      <button class="btn" data-op="MemWrTEE">MemWrTEE</button>
+      <button class="btn" data-op="MemWr">MemWr</button>
+      <button class="btn" data-op="MemRdTEE">MemRdTEE</button>
+      <button class="btn" data-op="MemRd">MemRd</button>
+      <button class="btn" data-op="TEUpdate1">TEUpdate TE=1</button>
+      <button class="btn" data-op="TEUpdate0">TEUpdate TE=0</button>
+    </div>
+    <div id="te-out"></div>
+  </div>
 </div>
-<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
-<div class="box warn"><p class="zh">連結上的機密性、裝置認證和位址範圍的存取政策應逐項查驗。各自涵蓋不同的信任邊界。</p><p class="en">Check link confidentiality, device authentication, and address-range access policy independently. They protect different trust boundaries.</p></div>
-<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
-<p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
-<div class="table-wrap"><table class="specmap">
-  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
-  <tbody>
-<tr><th scope="row">§11.1–11.4</th><td><span class="zh">比較 CXL.io IDE、cachemem IDE 及金鑰管理。</span><span class="en">Compare CXL.io IDE, cachemem IDE, and key management.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
-<tr><th scope="row">§11.5</th><td><span class="zh">查 CXL TSP 的角色、能力與條件。</span><span class="en">Read the roles, capabilities, and requirements of CXL TSP.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
-  </tbody>
+
+<h2 id="enc"><span class="zh">8. 記憶體加密：誰拿鑰匙</span><span class="en">8. Memory encryption: who holds the key</span></h2>
+<p class="zh">IDE 只保護 Link 上的資料；資料落在裝置的 DRAM 上（Data at Rest）也要保護，所以 TSP 要求記憶體加密，由<b>發起端</b>（Initiator-based）或<b>目標端</b>（Target-based）負責，兩者也可以同時啟用（§11.5.4.6）：</p>
+<p class="en">IDE protects only data on the link; data at rest in the device's DRAM needs protection too, so TSP requires memory encryption, <b>initiator-based</b> or <b>target-based</b>, and the two can be enabled together (§11.5.4.6):</p>
+<div class="table-wrap"><table>
+<tr><th></th><th><span class="zh">Initiator-based（發起端加密）</span><span class="en">Initiator-based</span></th><th><span class="zh">Target-based（裝置加密）</span><span class="en">Target-based</span></th></tr>
+<tr><td><span class="zh">誰加密</span><span class="en">Who encrypts</span></td><td><span class="zh">發起端（主機的記憶體控制器，或直連的 HDM-DB 對等裝置／加速器），送出去就是密文</span><span class="en">the initiator (the host memory controller, or a directly attached HDM-DB peer or accelerator); data leaves as ciphertext</span></td><td><span class="zh">裝置內部，金鑰由主機透過 TSP 設定</span><span class="en">inside the device, keys set by the host via TSP</span></td></tr>
+<tr><td><span class="zh">選鑰匙</span><span class="en">Key selection</span></td><td><span class="zh">發起端自理</span><span class="en">the initiator's own business</span></td><td><span class="zh"><b>CKID</b>：每個請求（TEUpdate 除外，該欄位保留）帶 13 位元 Context Key ID；或 <b>Range</b>：依 HPA 範圍選鑰（兩者擇一）</span><span class="en"><b>CKID</b>: each request (except TEUpdate, where the field is reserved) carries a 13-bit Context Key ID; or <b>range</b>: key chosen by HPA range (one or the other)</span></td></tr>
+<tr><td><span class="zh">部分寫入</span><span class="en">Partial writes</span></td><td><span class="zh">主機必須讀整條 Cache Line、改、再整條寫回（裝置無法對密文做 RMW）；需要 MemRdFill</span><span class="en">the host must read the whole line, merge and write it back (the device can't RMW ciphertext); needs MemRdFill</span></td><td><span class="zh">裝置可自己做 RMW；但啟用 Implicit TE 時，部分寫入仍須變成整條寫入</span><span class="en">the device can do the RMW; but with implicit TE changes, partial writes must still become full-line writes</span></td></tr>
+<tr><td><span class="zh">注意</span><span class="en">Note</span></td><td><span class="zh">TSP 建議同時啟用 IDE 之類的傳輸安全</span><span class="en">TSP recommends enabling transport security such as IDE</span></td><td><span class="zh">設定金鑰的 Session 必須也是清除它的 Session</span><span class="en">the session that sets a key must be the one that clears it</span></td></tr>
 </table></div>
-<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
+
+<h2 id="states"><span class="zh">9. 目標的三種狀態</span><span class="en">9. The target's three states</span></h2>
+<figure>
+<div class="fig"><svg viewBox="0 0 760 210" aria-hidden="true">
+  <defs><marker id="m11" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" class="c-acc"/></marker></defs>
+  <g font-size="13" text-anchor="middle">
+    <rect x="20" y="70" width="190" height="60" rx="12" class="fill-soft stroke-line" stroke-width="2.5"/><text x="115" y="98" class="txt" font-weight="700">CONFIG_UNLOCKED</text><text x="115" y="117" class="txt-muted" font-size="11"><tspan class="zh">設定；不接受 TEE Opcode</tspan><tspan class="en">configure; no TEE opcodes</tspan></text>
+    <rect x="290" y="70" width="190" height="60" rx="12" class="sw" stroke-width="2.5"/><text x="385" y="98" class="txt" font-weight="700">CONFIG_LOCKED</text><text x="385" y="117" class="txt-muted" font-size="11"><tspan class="zh">檢查 TE State；可設金鑰</tspan><tspan class="en">TE checks; keys settable</tspan></text>
+    <rect x="560" y="70" width="180" height="60" rx="12" class="phy" stroke-width="2.5"/><text x="650" y="98" class="txt" font-weight="700">ERROR</text><text x="650" y="117" class="txt-muted" font-size="11"><tspan class="zh">停收 TEE 請求；仍保護資料</tspan><tspan class="en">no new TEE requests; data protected</tspan></text>
+  </g>
+  <g class="s-acc" stroke-width="2.5" fill="none">
+    <path d="M210 90 L282 90" marker-end="url(#m11)"/>
+    <path d="M480 90 L552 90" marker-end="url(#m11)"/>
+    <path d="M650 130 C 650 190, 115 190, 115 138" marker-end="url(#m11)"/>
+    <path d="M385 130 C 385 160, 160 160, 140 138" marker-end="url(#m11)"/>
+  </g>
+  <text x="246" y="80" text-anchor="middle" class="txt" font-size="11">Lock</text>
+  <text x="516" y="62" text-anchor="middle" class="txt" font-size="10.5"><tspan class="zh">IDE Insecure、CXL Reset…</tspan><tspan class="en">IDE insecure, CXL Reset…</tspan></text>
+  <text x="290" y="157" text-anchor="middle" class="txt" font-size="10.5">Conventional Reset</text>
+  <text x="400" y="203" text-anchor="middle" class="txt" font-size="10.5"><tspan class="zh">清除 Session 與資料後自動回去，或 Conventional Reset</tspan><tspan class="en">automatic after sessions and data are cleaned up, or Conventional Reset</tspan></text>
+  <text x="20" y="30" class="txt" font-size="12" font-weight="700"><tspan class="zh">TSP 目標安全狀態（圖 11-32）</tspan><tspan class="en">TSP target security states (Figure 11-32)</tspan></text>
+</svg></div>
+<figcaption><span class="zh">圖 11-2　TSP 的三種狀態。和 PCIe TDISP 不同，這裡沒有 RUN：鎖定後就開始接受 TEE 請求。</span><span class="en">Figure 11-2. TSP's three states. Unlike PCIe TDISP there is no RUN: TEE requests are accepted once locked.</span></figcaption>
+</figure>
+<ul class="zh">
+  <li><b>鎖定</b>（§11.5.4.8.1）：裝置安全管理者（DSM）先鎖住記憶體控制器、HDM Decoder（Lock on Commit = 1、沒有別名或重疊）、關掉會洩漏資料的除錯或追蹤功能，並驗證這些設定才回覆 Lock 成功。主機擁有所有設定政策（單一權威）。</li>
+  <li><b>Conventional Reset 或 Link 失效</b>：結束所有 SPDM Session、金鑰清 0、確保 TE = 1 的明文不會外洩、清掉記憶體加密金鑰，回到 CONFIG_UNLOCKED。</li>
+  <li><b>CXL Reset、IDE 變 Insecure、SecondarySession 結束、重新建立 PrimarySession</b>：Link 還在，但進入 ERROR：TEE 寫入丟掉、TEE 讀取回全 1，清理完成後自動回到 CONFIG_UNLOCKED。規格也建議裝置在 Reset 時清除或隨機化揮發性 HDM，避免密文外洩（第 09 章的 Mem Clr）。注意：3.2 本文在這裡不一致，§11.5.4.3 說單純結束或重建 Session 本身不影響 TSP 狀態，§11.5.4.8.3.2 卻把它們列為 ERROR 的觸發條件；實作時要查最新勘誤。</li>
+</ul>
+<ul class="en">
+  <li><b>Locking</b> (§11.5.4.8.1): the device security manager (DSM) locks the memory controller and HDM decoders (Lock on Commit = 1, no aliases or overlaps), disables debug or tracing modes that expose data, and verifies all this before answering the lock request. The host owns all configuration policy (single authority).</li>
+  <li><b>Conventional reset or link failure</b>: end all SPDM sessions, zero their keys, make sure TE = 1 plaintext can't leak, clear memory-encryption keys, and return to CONFIG_UNLOCKED.</li>
+  <li><b>CXL Reset, IDE going insecure, a SecondarySession ending, or a new PrimarySession</b>: the link stays up, but the target enters ERROR: TEE writes are dropped, TEE reads return all 1s, and it returns to CONFIG_UNLOCKED automatically after cleanup. The spec also recommends clearing or randomizing volatile HDM on reset so ciphertext can't leak (Mem Clr, Chapter 09). Note that 3.2 is inconsistent here: §11.5.4.3 says ending or restarting a session doesn't by itself affect TSP state, while §11.5.4.8.3.2 lists those events as ERROR triggers; check the latest errata when implementing.</li>
+</ul>
+
+<h2 id="pitfalls"><span class="zh">10. 常見誤解</span><span class="en">10. Common misconceptions</span></h2>
+<div class="box warn">
+<ul class="zh">
+  <li><b>「CXL.cachemem 也能用 Selective IDE 穿過 Switch」</b>：Selective IDE 只用於 CXL.io；cachemem IDE 是點對點，Switch 在 TCB 內。</li>
+  <li><b>「IDE 失敗會重送」</b>：Link CRC 錯誤才重送；MAC 失敗讓 Stream 進入 Insecure，丟掉之後所有 CXL.cachemem 協定流量直到 Link Reset。</li>
+  <li><b>「Skid 模式比較不安全，所以不加密」</b>：兩種模式都加密；差別只在驗證前能不能先使用資料。</li>
+  <li><b>「IDE 就夠了，不需要記憶體加密」</b>：IDE 只保護 Link 上的資料；TSP 要求 Data at Rest 也加密。</li>
+  <li><b>「TSP 支援 Switch 後面的 MLD」</b>：3.2 的 TSP 只涵蓋直連裝置。</li>
+  <li><b>「不符的 TEE 讀取會回錯誤」</b>：開啟 Read Access Control 時回全 1 的資料，不是錯誤 Completion。</li>
+  <li><b>「CXL Reset 會讓 TSP 回到 UNLOCKED」</b>：它先進入 ERROR，清理後才自動回 UNLOCKED；只有 Conventional Reset 直接回去。</li>
+</ul>
+<ul class="en">
+  <li><b>"CXL.cachemem can pass switches with selective IDE."</b> Selective IDE is CXL.io-only; cachemem IDE is point to point, with switches inside the TCB.</li>
+  <li><b>"IDE failures are retried."</b> Only link CRC errors are retried; a MAC failure sends the stream Insecure and drops all later CXL.cachemem protocol traffic until link reset.</li>
+  <li><b>"Skid mode is weaker, so it skips encryption."</b> Both modes encrypt; they differ only in whether data may be used before verification.</li>
+  <li><b>"IDE is enough; no memory encryption needed."</b> IDE protects only data on the link; TSP also requires encryption at rest.</li>
+  <li><b>"TSP covers MLDs behind a switch."</b> The 3.2 TSP covers only directly attached devices.</li>
+  <li><b>"A mismatched TEE read returns an error."</b> With Read Access Control it returns all-1s data, not an error completion.</li>
+  <li><b>"A CXL Reset sends TSP straight back to UNLOCKED."</b> It goes to ERROR first and returns to UNLOCKED after cleanup; only a conventional reset goes straight back.</li>
+</ul>
+</div>
+
+<h2 id="spec"><span class="zh">11. 規格導讀</span><span class="en">11. Reading the spec</span></h2>
+<p class="zh">對應 <i>Compute Express Link Specification Rev 3.2</i>。<span class="read-1">必讀</span>＝第一次就讀；<span class="read-2">略讀/查閱</span>＝知道有這回事；<span class="read-3">先跳過</span>＝之後需要再查。</p>
+<p class="en">Refers to <i>Compute Express Link Specification Rev 3.2</i>. <span class="read-1">Read</span> = first pass; <span class="read-2">Skim / Look up</span> = know it exists; <span class="read-3">Skip</span> = later.</p>
+<div class="table-wrap"><table class="specmap">
+<tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr>
+<tr><td>§11.1–11.2</td><td><span class="zh">IDE 威脅模型；CXL.io IDE 與 PCIe 的差異（表 11-1）。</span><span class="en">IDE threat model; CXL.io IDE vs PCIe (Table 11-1).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§11.3, §11.3.5–11.3.8</td><td><span class="zh">保護範圍、模式、MAC 規則、Truncated MAC、IDE.Start、錯誤處理。</span><span class="en">Coverage, modes, MAC rules, truncated MAC, IDE.Start, error handling.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§11.3.1–11.3.4</td><td><span class="zh">68B／256B 的 A／P 切法、PCRC、金鑰與 IV 格式。</span><span class="en">68B/256B A/P split, PCRC, key and IV formats.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§11.3.9</td><td><span class="zh">Switch 支援與三種設定模型。</span><span class="en">Switch support and the three configuration models.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§11.4</td><td><span class="zh">CXL_IDE_KM 訊息與 Session 規則；Implementation Note 裡的範例流程。</span><span class="en">CXL_IDE_KM messages and session rules; the example flow in an Implementation Note.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§11.5.1–11.5.4</td><td><span class="zh">TSP 範圍、威脅模型（表 11-19）、Session、TE State、加密、狀態與鎖定。</span><span class="en">TSP scope, threat model (Table 11-19), sessions, TE State, encryption, states and locking.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§11.5.4.11</td><td><span class="zh">HDM-DB 與 TSP 的互動（BISnp、DTRCS…）。</span><span class="en">HDM-DB interactions with TSP (BISnp, DTRCS…).</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+<tr><td>§11.5.5</td><td><span class="zh">每個 TSP Request／Response 的格式。</span><span class="en">Every TSP request/response format.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§8.2.4.22</td><td><span class="zh">CXL IDE Capability Structure：能力、控制、錯誤狀態、Key Refresh Time。</span><span class="en">CXL IDE Capability Structure: capability, control, error status, key refresh time.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+</table></div>
+
+<h2 id="quiz"><span class="zh">12. 自我檢測</span><span class="en">12. Self-check</span></h2>
 <div class="quiz">
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">1. 哪一項負責已配置連結上的傳輸保護？</span><span class="en">1. What protects traffic on a configured link?</span></div>
-    <label><input type="radio" value="a"><span class="zh">IDE</span><span class="en">IDE</span></label>
-    <label><input type="radio" value="b"><span class="zh">HDM interleave granularity</span><span class="en">HDM interleave granularity</span></label>
-    <div class="explain"><span class="zh">答案為「IDE」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “IDE.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">2. 查可信任環境使用 CXL 記憶體的額外控制，先找哪個協定？</span><span class="en">2. Which protocol addresses additional controls for trusted CXL memory use?</span></div>
-    <label><input type="radio" value="a"><span class="zh">PCIe MSI</span><span class="en">PCIe MSI</span></label>
-    <label><input type="radio" value="b"><span class="zh">CXL TSP</span><span class="en">CXL TSP</span></label>
-    <div class="explain"><span class="zh">答案為「CXL TSP」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “CXL TSP.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">1. 256B Flit Mode、Containment 模式的 Aggregation Flit Count 是多少？</span><span class="en">1. What is the Aggregation Flit Count in 256B flit mode with Containment?</span></div>
+    <label><input type="radio" value="a">5</label>
+    <label><input type="radio" value="b">32</label>
+    <label><input type="radio" value="c">2</label>
+    <label><input type="radio" value="d">128</label>
+    <div class="explain"><span class="zh">Containment：68B 用 5、256B 用 2；Skid：68B 用 128、256B 用 32（§11.3.5）。</span><span class="en">Containment: 5 in 68B, 2 in 256B; Skid: 128 in 68B, 32 in 256B (§11.3.5).</span></div>
   </div>
   <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？畫出主機、交換器及記憶體裝置的信任邊界。將憑證與量測、線上資料及指定記憶體範圍列成三個獨立的驗證項目。</span><span class="en">3. Which concept explains the following? Draw trust boundaries for the host, switch, and memory device. Treat credentials and measurements, data in flight, and assigned address ranges as independent checks.</span></div>
-    <label><input type="radio" value="a"><span class="zh">先畫出要保護的界面</span><span class="en">Identify the protected boundaries</span></label>
-    <label><input type="radio" value="b"><span class="zh">金鑰管理是獨立流程</span><span class="en">Key management is a separate process</span></label>
-    <div class="explain"><span class="zh">畫出主機、交換器及記憶體裝置的信任邊界。將憑證與量測、線上資料及指定記憶體範圍列成三個獨立的驗證項目。</span><span class="en">Draw trust boundaries for the host, switch, and memory device. Treat credentials and measurements, data in flight, and assigned address ranges as independent checks.</span></div>
+    <div class="stem"><span class="zh">2. 68B Flit Mode 下，CXL.cachemem IDE 不保護哪一項？</span><span class="en">2. In 68B flit mode, what does CXL.cachemem IDE not protect?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Link Layer Control Flit 與 Flit CRC</span><span class="en">Link layer control flits and the flit CRC</span></label>
+    <label><input type="radio" value="b"><span class="zh">CXL.mem 的資料 Slot</span><span class="en">CXL.mem data slots</span></label>
+    <label><input type="radio" value="c"><span class="zh">CXL.cache 的 Header Slot</span><span class="en">CXL.cache header slots</span></label>
+    <label><input type="radio" value="d"><span class="zh">Multi-Data Header</span><span class="en">Multi-data headers</span></label>
+    <div class="explain"><span class="zh">所有可由協定重送的 Flit 都受保護；Link Layer Control Flit 與 CRC 沒有機密性也沒有完整性保護（§11.3）。</span><span class="en">All protocol-level retryable flits are protected; link layer control flits and the CRC have neither confidentiality nor integrity (§11.3).</span></div>
+  </div>
+  <div class="q" data-answer="d">
+    <div class="stem"><span class="zh">3. 什麼讓發送端開始用新金鑰？</span><span class="en">3. What makes a transmitter start using new keys?</span></div>
+    <label><input type="radio" value="a"><span class="zh">CXL_KEY_PROG 一完成就立即生效</span><span class="en">CXL_KEY_PROG takes effect immediately</span></label>
+    <label><input type="radio" value="b"><span class="zh">接收端收到 IDE.TMAC</span><span class="en">The receiver getting an IDE.TMAC</span></label>
+    <label><input type="radio" value="c"><span class="zh">設定 CXL IDE Capability 的 Enable</span><span class="en">Setting an Enable bit in the CXL IDE capability</span></label>
+    <label><input type="radio" value="d"><span class="zh">收到 CXL_K_SET_GO 後送出 IDE.Start，再送 IDE.Idle</span><span class="en">Receiving CXL_K_SET_GO, then sending IDE.Start followed by IDE.Idle</span></label>
+    <div class="explain"><span class="zh">金鑰先放在 Pending 暫存器；K_SET_GO 讓發送端送 IDE.Start，經過 Tx Key Refresh Time 的 IDE.Idle 後，協定 Flit 才用新金鑰（§11.3.7）。</span><span class="en">Keys wait in pending registers; K_SET_GO makes the transmitter send IDE.Start, and after IDE.Idle for the Tx Key Refresh Time, protocol flits use the new key (§11.3.7).</span></div>
   </div>
   <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？保護機制需要安全協調金鑰與相關狀態，並依支援的流程開始與結束保護。檢查時應有可追蹤的狀態、版本和錯誤通報。</span><span class="en">4. Which concept explains the following? Protection requires coordinating keys and associated state and entering or leaving protection through a supported flow. Capture state, version, and error information for verification.</span></div>
-    <label><input type="radio" value="a"><span class="zh">CXL.io 與 cachemem 的 IDE 分別查</span><span class="en">Look up IDE for I/O and cachemem separately</span></label>
-    <label><input type="radio" value="b"><span class="zh">金鑰管理是獨立流程</span><span class="en">Key management is a separate process</span></label>
-    <div class="explain"><span class="zh">保護機制需要安全協調金鑰與相關狀態，並依支援的流程開始與結束保護。檢查時應有可追蹤的狀態、版本和錯誤通報。</span><span class="en">Protection requires coordinating keys and associated state and entering or leaving protection through a supported flow. Capture state, version, and error information for verification.</span></div>
+    <div class="stem"><span class="zh">4. 目標已鎖定並開啟 Read Access Control。一個 MemRdTEE 讀到 TE State = 0 的位址，結果是？</span><span class="en">4. The target is locked with Read Access Control on. A MemRdTEE hits an address with TE State = 0. What happens?</span></div>
+    <label><input type="radio" value="a"><span class="zh">正常回傳資料</span><span class="en">Data returned normally</span></label>
+    <label><input type="radio" value="b"><span class="zh">回全 1 的資料，S2M DRS 用非 TEE 的 Opcode</span><span class="en">All-1s data, with a non-TEE S2M DRS opcode</span></label>
+    <label><input type="radio" value="c"><span class="zh">回 Poison</span><span class="en">Poison returned</span></label>
+    <label><input type="radio" value="d"><span class="zh">TE State 被改成 1</span><span class="en">TE State flips to 1</span></label>
+    <div class="explain"><span class="zh">表 11-24：TEE 讀非 TEE 記憶體 → 全 1、DRS 非 TEE Opcode，可選擇記錄事件。</span><span class="en">Table 11-24: a TEE read of non-TEE memory → all 1s with a non-TEE DRS opcode, optionally logged.</span></div>
   </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. CXL 3.2 §11.5 中，哪一節說明 TSP 的威脅模型？</span><span class="en">5. Which CXL 3.2 §11.5 subsection describes the TSP threat model?</span></div>
-    <label><input type="radio" value="a">§11.5.4</label>
-    <label><input type="radio" value="b">§11.5.3</label>
-    <div class="explain"><span class="zh">答案是 §11.5.3。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §11.5.3. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">5. 目標在 CONFIG_LOCKED，發生 CXL Reset。接著它會？</span><span class="en">5. A target in CONFIG_LOCKED gets a CXL Reset. What next?</span></div>
+    <label><input type="radio" value="a"><span class="zh">留在 CONFIG_LOCKED</span><span class="en">Stays in CONFIG_LOCKED</span></label>
+    <label><input type="radio" value="b"><span class="zh">直接回到 CONFIG_UNLOCKED，不需清理</span><span class="en">Goes straight to CONFIG_UNLOCKED without cleanup</span></label>
+    <label><input type="radio" value="c"><span class="zh">進入 ERROR，清理 Session 與資料後自動回到 CONFIG_UNLOCKED</span><span class="en">Enters ERROR, then returns to CONFIG_UNLOCKED after cleaning up sessions and data</span></label>
+    <label><input type="radio" value="d"><span class="zh">進入 RUN</span><span class="en">Enters RUN</span></label>
+    <div class="explain"><span class="zh">CXL Reset 不會重置整個裝置，所以被當成錯誤：進 ERROR、停收 TEE 請求、清理後回 UNLOCKED（§11.5.4.8.3.2）。TSP 沒有 RUN 狀態。</span><span class="en">CXL Reset doesn't reset the whole device, so it's treated as an error: ERROR, stop accepting TEE requests, then back to UNLOCKED after cleanup (§11.5.4.8.3.2). TSP has no RUN state.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">6. 主機經過一個 CXL Switch 連到記憶體裝置，並啟用 CXL.cachemem IDE。關於 Switch，哪一個正確？</span><span class="en">6. A host reaches a memory device through a CXL switch with CXL.cachemem IDE enabled. Which is true of the switch?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Switch 必須支援 IDE，而且在 TCB 內</span><span class="en">It must support IDE and is inside the TCB</span></label>
+    <label><input type="radio" value="b"><span class="zh">Selective IDE 讓 Switch 看不到 CXL.mem 資料</span><span class="en">Selective IDE keeps CXL.mem data hidden from it</span></label>
+    <label><input type="radio" value="c"><span class="zh">Switch 不需要任何金鑰</span><span class="en">It needs no keys at all</span></label>
+    <label><input type="radio" value="d"><span class="zh">這個拓撲也在 TSP 的範圍內</span><span class="en">This topology is within TSP's scope</span></label>
+    <div class="explain"><span class="zh">CXL.cachemem IDE 是點對點的，路徑上的 Switch 必須支援並在 TCB 內（§11.1）。Selective IDE 只適用於 CXL.io；TSP 不涵蓋經過 Switch 的裝置。</span><span class="en">CXL.cachemem IDE is point to point; switches on the path must support it and sit inside the TCB (§11.1). Selective IDE is CXL.io-only, and TSP excludes devices behind switches.</span></div>
   </div>
 </div>
-<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+
+<h2 id="media"><span class="zh">13. 投影片與教學影片</span><span class="en">13. Slides &amp; video</span></h2>
 <div class="media" data-slug="11-security"></div>
+
 </main>
 <nav class="toc"></nav>
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/glossary.js"></script>
 <script src="../assets/site.js"></script>
+<script>
+/* ---------- TE State access-control simulator ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const T = (o) => Site.t(o);
+  const L = (zh, en) => ({ zh, en });
+  const ST = { U: 'CONFIG_UNLOCKED', L: 'CONFIG_LOCKED', E: 'ERROR' };
+  let te = 0, st = 'U', log = [];
+  function push(op, before, res, bad) { log.unshift({ op, before, after: te, res, bad, st }); log = log.slice(0, 8); draw(); }
+  function exec(op) {
+    const wp = $('te-wp').value, rac = $('te-rac').checked;
+    const tee = /TEE$/.test(op), isWr = /^MemWr/.test(op), isRd = /^MemRd/.test(op), upd = op.startsWith('TEUpdate');
+    const before = te;
+    if (st === 'U') {
+      if (tee || upd) return push(op, before, L('CONFIG_UNLOCKED：目標不接受 TEE 相關請求', 'CONFIG_UNLOCKED: the target does not accept TEE requests'), true);
+      return push(op, before, L('未鎖定：照一般非 TEE 存取處理，不做 TE 檢查', 'unlocked: handled as a normal non-TEE access, no TE checks'), false);
+    }
+    if (st === 'E' && (tee || upd)) {
+      if (upd) return push(op, before, L('ERROR：不再接受 TEE 請求', 'ERROR: no more TEE requests accepted'), true);
+      return push(op, before, isWr ? L('寫入丟掉；回 NDR（非 TEE Opcode）', 'write dropped; NDR with non-TEE opcode')
+                                   : L('回全 1 的資料；DRS（非 TEE Opcode）', 'all-1s data; DRS with non-TEE opcode'), true);
+    }
+    if (upd) { te = op.endsWith('1') ? 1 : 0; return push(op, before, L(`明確變更 TE State → ${te}（目標無法拒絕 TEUpdate）`, `explicit TE State change → ${te} (a target can't reject TEUpdate)`), false); }
+    const I = tee ? 'TEE' : L('非 TEE', 'non-TEE');
+    const nm = (x) => typeof x === 'string' ? L(x, x) : x;
+    const i = nm(I), s = nm(te ? 'TEE' : L('非 TEE', 'non-TEE'));
+    if (isWr) {
+      if (wp === 'imp') {
+        if (tee && te === 0) { te = 1; return push(op, before, L('寫入；隱含變更 TE → 1；NDR（TEE）', 'written; implicit TE → 1; NDR (TEE)'), false); }
+        if (!tee && te === 1) { te = 0; return push(op, before, L('寫入；隱含變更 TE → 0；NDR（非 TEE）', 'written; implicit TE → 0; NDR (non-TEE)'), false); }
+        return push(op, before, L(`寫入；TE 不變；NDR（${i.zh}）`, `written; TE unchanged; NDR (${i.en})`), false);
+      }
+      if (wp === 'wac') {
+        if (tee === (te === 1)) return push(op, before, L(`允許；NDR（${i.zh}）`, `allowed; NDR (${i.en})`), false);
+        return push(op, before, L(`<b>丟掉</b>；NDR（${s.zh} Opcode）；可記錄事件`, `<b>dropped</b>; NDR (${s.en} opcode); may log an event`), true);
+      }
+      return push(op, before, L('沒有寫入檢查：照寫，TE 不變', 'no write checks: written, TE unchanged'), false);
+    }
+    if (!rac) return push(op, before, L('沒有讀取檢查：回傳資料', 'no read checks: data returned'), false);
+    if (tee === (te === 1)) return push(op, before, L(`允許；DRS（${i.zh}）`, `allowed; DRS (${i.en})`), false);
+    return push(op, before, L(`回<b>全 1</b>；DRS（${s.zh} Opcode，仍透露 TE State）；可記錄事件`, `<b>all 1s</b> returned; DRS (${s.en} opcode, which still reveals TE State); may log an event`), true);
+  }
+  function ev(e) {
+    const before = te;
+    if (e === 'lock') {
+      if (st !== 'U') return push('Lock', before, L('失敗：只有 CONFIG_UNLOCKED 才能鎖定', 'fails: locking is only allowed from CONFIG_UNLOCKED'), true);
+      st = 'L'; if ($('te-wp').value === 'wac') te = 0;
+      return push('Lock', before, L('→ CONFIG_LOCKED；設定被鎖住，開始檢查 TE State', '→ CONFIG_LOCKED; configuration frozen, TE State checks start'), false);
+    }
+    if (e === 'err') {
+      if (st !== 'L') return push('Error', before, L('只有 CONFIG_LOCKED 會因此進入 ERROR', 'only CONFIG_LOCKED moves to ERROR on this'), true);
+      st = 'E'; return push('Error', before, L('→ ERROR；Link 還在，停止接受 TEE 請求', '→ ERROR; link stays up, TEE requests no longer accepted'), true);
+    }
+    if (e === 'clean') {
+      if (st !== 'E') return push('Cleanup', before, L('只有 ERROR 狀態需要清理', 'only the ERROR state needs cleanup'), true);
+      st = 'U'; return push('Cleanup', before, L('Session、金鑰、TE = 1 的明文都清理完 → 自動回 CONFIG_UNLOCKED', 'sessions, keys and TE = 1 plaintext cleaned up → back to CONFIG_UNLOCKED automatically'), false);
+    }
+    st = 'U'; return push('Conv. Reset', before, L('Link 中斷；結束 Session、清金鑰 → CONFIG_UNLOCKED', 'link down; sessions ended, keys cleared → CONFIG_UNLOCKED'), false);
+  }
+  function draw() {
+    const wp = $('te-wp').value;
+    $('te-wp').disabled = $('te-rac').disabled = st !== 'U';
+    const warn = [];
+    if (st !== 'U') warn.push(L('設定在鎖定後不能改；要改請先回到 CONFIG_UNLOCKED。', 'Configuration can\'t change after locking; return to CONFIG_UNLOCKED to change it.'));
+    else warn.push(L('CONFIG_UNLOCKED：選好政策後按 Lock。', 'CONFIG_UNLOCKED: pick a policy, then press Lock.'));
+    if (wp === 'imp') warn.push(L('Implicit TE 與 Write Access Control 互斥，而且要求同時啟用 64B 的明確 TEUpdate。', 'Implicit TE and Write Access Control are mutually exclusive, and implicit also requires explicit 64B TEUpdate.'));
+    if (wp === 'wac') warn.push(L('Write Access Control 必須搭配明確的 TE 變更機制；鎖定時所有 TE State 清成 0。', 'Write Access Control needs an explicit TE change mechanism; locking clears all TE State to 0.'));
+    if ($('te-rac').checked) warn.push(L('Read Access Control 至少需要一種 TE 變更機制（隱含或明確）。', 'Read Access Control needs at least one TE change mechanism (implicit or explicit).'));
+    if (st === 'E') warn.push(L('ERROR：TEE 寫入丟掉、TEE 讀取回全 1；非 TEE 存取照一般規則。', 'ERROR: TEE writes dropped, TEE reads return all 1s; non-TEE accesses follow the normal rules.'));
+    const cell = `<div style="display:flex;gap:1em;align-items:center;flex-wrap:wrap;margin:.4em 0"><svg viewBox="0 0 220 60" style="width:220px"><rect x="4" y="8" width="212" height="44" rx="10" class="${te ? 'sw' : 'fill-soft stroke-line'}" stroke-width="2.5"/><text x="110" y="36" text-anchor="middle" class="txt" font-size="15" font-weight="700">64B line · TE State = ${te}</text></svg><span class="mono">${ST[st]}</span></div>`;
+    const rows = log.map(l => `<tr><td class="mono">${l.op}</td><td>${l.before}→${l.after}</td><td style="color:${l.bad ? 'var(--warn)' : 'inherit'}">${T(l.res)}</td></tr>`).join('');
+    $('te-out').innerHTML = cell + warn.map(w => `<p class="txt-muted" style="margin:.2em 0;font-size:.9em">${T(w)}</p>`).join('') +
+      `<div class="table-wrap"><table><tr><th>${T({ zh: '請求／事件', en: 'Request / event' })}</th><th>TE</th><th>${T({ zh: '目標的反應', en: 'Target response' })}</th></tr>${rows || `<tr><td colspan="3" class="txt-muted">${T({ zh: '先按 Lock，再送出請求', en: 'Press Lock, then send requests' })}</td></tr>`}</table></div>`;
+    $('te-hint').textContent = `${ST[st]} · TE = ${te}`;
+  }
+  document.querySelectorAll('#te [data-op]').forEach(b => b.addEventListener('click', () => exec(b.dataset.op)));
+  document.querySelectorAll('#te [data-ev]').forEach(b => b.addEventListener('click', () => ev(b.dataset.ev)));
+  ['te-wp', 'te-rac'].forEach(id => $(id).addEventListener('input', () => { log = []; draw(); }));
+  Site.onLang(draw);
+  draw();
+})();
+</script>
 </body>
 </html>

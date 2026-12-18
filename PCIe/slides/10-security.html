@@ -3,62 +3,291 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>安全性：DOE、SPDM、IDE、TDISP</title>
+<title>10 Slides</title>
 <link rel="stylesheet" href="../assets/slides.css">
 </head>
 <body data-ch="10">
-
 <div class="deck">
+
 <section class="slide title-slide">
-  <div class="kicker">PCIe · Base 6.4 · 10</div>
-  <h1><span class="zh">安全性：DOE、SPDM、IDE、TDISP</span><span class="en">Security: DOE, SPDM, IDE, TDISP</span></h1>
-  <div class="sub"><span class="zh">裝置認證、鏈路加密與 TEE-I/O：機密運算如何延伸到 PCIe 裝置。</span><span class="en">Device attestation, link encryption and TEE-I/O: confidential computing for devices.</span></div>
-  <aside class="notes"><p class="zh">這一章來看安全性：DOE、SPDM、IDE、TDISP。裝置認證、鏈路加密與 TEE-I/O：機密運算如何延伸到 PCIe 裝置。</p><p class="en">This chapter looks at security: DOE, SPDM, IDE, TDISP. Device attestation, link encryption and TEE-I/O: confidential computing for devices.</p></aside>
+  <div class="kicker">PCIe · CHAPTER 10</div>
+  <h1><span class="zh">安全性：DOE、SPDM、IDE 與 TDISP</span><span class="en">Security: DOE, SPDM, IDE &amp; TDISP</span></h1>
+  <div class="sub"><span class="zh">你是誰？跑什麼韌體？路上的封包被看過、改過嗎？</span><span class="en">Who are you, what firmware do you run, and has anyone touched the packets?</span></div>
+  <div class="meta">PCI Express Base Specification 6.4 · §6.30, §6.31, §6.33, Ch 11</div>
+  <aside class="notes">
+    <p class="zh">歡迎來到第十章，安全性。前面九章都假設每個元件都是誠實的。但在雲端和機密運算的時代，裝置可能被竄改，Link 上可能有人竊聽，甚至 Hypervisor 都不可信。這一章會看 PCIe 怎麼用一整組工具應對：DOE 是設定空間裡的信箱，SPDM 驗證裝置身分和韌體，IDE 加密並驗證受保護的 TLP，TDISP 則讓機密虛擬機安全地使用裝置。</p>
+    <p class="en">Welcome to chapter ten, security. The first nine chapters assumed every component was honest. In the era of cloud and confidential computing, a device may be tampered with, someone may be probing the link, and even the hypervisor may not be trusted. In this chapter we'll see the toolbox PCIe uses: DOE is a mailbox in configuration space, SPDM verifies a device's identity and firmware, IDE encrypts and authenticates protected TLPs, and TDISP lets a confidential VM use a device safely.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
-  <div class="card tl"><p class="zh">主機要先確認加速器身分，再保護線路上的資料。應找哪些機制？</p><p class="en">A host must authenticate an accelerator and protect data on the path. Which mechanisms address these needs?</p></div>
-  <aside class="notes"><p class="zh">主機要先確認加速器身分，再保護線路上的資料。應找哪些機制？</p><p class="en">A host must authenticate an accelerator and protect data on the path. Which mechanisms address these needs?</p></aside>
+  <h2><span class="zh">先預測</span><span class="en">Make a prediction</span></h2>
+  <div class="card warn">
+    <p><span class="zh">GPU 與插槽之間被塞了一塊 interposer，能看、改、丟、重排每個位元。GPU 的流量走在<b>已進入 Secure 的 IDE Stream</b> 上。攻擊者還做得到哪些？</span><span class="en">An interposer sits between a GPU and its slot; it can see, change, drop and reorder every bit. <b>The GPU traffic runs on a Secure IDE stream.</b> What can the attacker still do?</span></p>
+    <ol class="small zh"><li>讀出 DMA 的資料內容</li><li>偷改一個 Memory Write 的資料</li><li>重送一個舊的 Memory Write</li><li>看出 GPU 正在讀哪個位址</li><li>丟掉封包讓系統出錯</li></ol>
+    <ol class="small en"><li>Read DMA payload data</li><li>Silently change a Memory Write's data</li><li>Replay an old Memory Write</li><li>See which address the GPU is reading</li><li>Drop packets to make the system fail</li></ol>
+  </div>
+  <aside class="notes">
+    <p class="zh">先做個預測。攻擊者在 GPU 和主機板插槽之間塞了一塊 interposer，可以看見、修改、丟棄、重排每一個位元。GPU 的流量走在已經進入 Secure 狀態的 IDE Stream 上。下面五件事，哪些攻擊者仍然做得到？讀出資料內容、偷改寫入的資料、重送舊的寫入、看出 GPU 在讀哪個位址，還有丟掉封包讓系統出錯。把答案寫下來，看完 IDE 再對答案。</p>
+    <p class="en">Let's start with a prediction. An attacker has placed an interposer between a GPU and its slot, able to see, change, drop and reorder every bit. The GPU traffic runs on a secure IDE stream. Which of these five can the attacker still do: read the data, silently change a write's data, replay an old write, see which address the GPU is reading, or drop packets to make the system fail? Write down your answers; we'll check them after IDE.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">DOE 提供組態信箱</span><span class="en">DOE provides a configuration mailbox</span></h2>
-  <div class="card tl"><p class="zh">Data Object Exchange Capability 提供交換資料物件的傳輸方式。軟體可查找雙方支援的資料物件協定。</p><p class="en">The Data Object Exchange capability provides a transport for data objects. Software can discover the data object protocols the endpoints support.</p></div>
-  <aside class="notes"><p class="zh">Data Object Exchange Capability 提供交換資料物件的傳輸方式。軟體可查找雙方支援的資料物件協定。</p><p class="en">The Data Object Exchange capability provides a transport for data objects. Software can discover the data object protocols the endpoints support.</p></aside>
+  <h2><span class="zh">三種攻擊者，三種對策</span><span class="en">Three attackers, three countermeasures</span></h2>
+  <div class="cols c3">
+    <div class="card tl"><h3><span class="zh">惡意裝置</span><span class="en">Malicious device</span></h3><p class="small"><span class="zh">冒充合法網卡、韌體被換掉或降版、仿冒卡<br>→ <b>CMA-SPDM</b>：驗證身分、量測韌體</span><span class="en">Poses as a real NIC, swapped or rolled-back firmware, counterfeit card<br>→ <b>CMA-SPDM</b>: verify identity, measure firmware</span></p></div>
+    <div class="card phy"><h3><span class="zh">Link 上的實體攻擊</span><span class="en">Physical attacker on the link</span></h3><p class="small"><span class="zh">邏輯分析儀、interposer、惡意 Retimer／Switch<br>→ <b>IDE</b>：加密與驗證 TLP</span><span class="en">Logic analyzers, interposers, rogue retimers/switches<br>→ <b>IDE</b>: encrypt and authenticate TLPs</span></p></div>
+    <div class="card sw"><h3><span class="zh">不可信的主機軟體</span><span class="en">Untrusted host software</span></h3><p class="small"><span class="zh">Hypervisor 不在機密 VM 的 TCB 內，可能偷改設定<br>→ <b>TDISP</b>：鎖定並回報裝置介面設定</span><span class="en">The hypervisor is outside the confidential VM's TCB and may reconfigure things<br>→ <b>TDISP</b>: lock and report the interface configuration</span></p></div>
+  </div>
+  <aside class="notes">
+    <p class="zh">規格描述了三種攻擊者。第一是惡意或被竄改的裝置，它可以假冒合法的 Vendor ID，韌體可能被換掉或降版，對策是 CMA-SPDM，驗證身分並量測韌體。第二是 Link 上的實體攻擊者，例如 interposer 或惡意 Retimer，對策是 IDE，加密並驗證 IDE Stream 裡的 TLP。第三是不可信的主機軟體，Hypervisor 不在機密虛擬機的信任範圍內，對策是 TDISP。</p>
+    <p class="en">The spec describes three attackers. First, a malicious or tampered device, which can fake a legitimate vendor ID and may run swapped or rolled-back firmware; the countermeasure is CMA-SPDM, which verifies identity and measures firmware. Second, a physical attacker on the link, such as an interposer or rogue retimer; the countermeasure is IDE, which encrypts and authenticates the TLPs in an IDE stream. Third, untrusted host software: the hypervisor is outside the confidential VM's trust boundary, and TDISP addresses that.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">SPDM 建立可驗證的身分</span><span class="en">SPDM makes identity verifiable</span></h2>
-  <div class="card dll"><p class="zh">SPDM 有協商、憑證、挑戰、量測與工作階段等機制。主機依其信任根與策略判斷裝置是否符合要求。</p><p class="en">SPDM defines mechanisms for negotiation, certificates, challenges, measurements, and sessions. The host checks the device against its trust anchors and policy.</p></div>
-  <aside class="notes"><p class="zh">SPDM 有協商、憑證、挑戰、量測與工作階段等機制。主機依其信任根與策略判斷裝置是否符合要求。</p><p class="en">SPDM defines mechanisms for negotiation, certificates, challenges, measurements, and sessions. The host checks the device against its trust anchors and policy.</p></aside>
+  <h2><span class="zh">安全堆疊</span><span class="en">The security stack</span></h2>
+  <div class="grow"><svg viewBox="0 0 1600 540">
+    <text x="420" y="40" text-anchor="middle" class="txt" font-size="28" font-weight="700"><tspan class="zh">控制平面（軟體：建立、換鑰）</tspan><tspan class="en">Control plane (software: setup, re-key)</tspan></text>
+    <g font-size="27" text-anchor="middle">
+      <rect x="60" y="70" width="360" height="80" rx="10" class="acc" stroke-width="3"/><text x="240" y="122" class="txt">IDE_KM</text>
+      <rect x="440" y="70" width="320" height="80" rx="10" class="acc" stroke-width="3"/><text x="600" y="122" class="txt">TDISP</text>
+      <rect x="60" y="165" width="700" height="80" rx="10" class="sw" stroke-width="3"/><text x="410" y="217" class="txt"><tspan class="zh">SPDM 安全 Session（DOE 02h／04h）</tspan><tspan class="en">SPDM secure session (DOE 02h/04h)</tspan></text>
+      <rect x="60" y="260" width="700" height="80" rx="10" class="tl" stroke-width="3"/><text x="410" y="312" class="txt"><tspan class="zh">CMA-SPDM（DMTF DSP0274）</tspan><tspan class="en">CMA-SPDM (DMTF DSP0274)</tspan></text>
+      <rect x="60" y="355" width="700" height="80" rx="10" class="dll" stroke-width="3"/><text x="410" y="407" class="txt"><tspan class="zh">DOE 信箱（§6.30）</tspan><tspan class="en">DOE mailbox (§6.30)</tspan></text>
+      <rect x="60" y="450" width="700" height="70" rx="10" class="fill-soft stroke-line" stroke-width="3"/><text x="410" y="497" class="txt"><tspan class="zh">一般 Config Read／Write</tspan><tspan class="en">ordinary config reads/writes</tspan></text>
+    </g>
+    <text x="1200" y="40" text-anchor="middle" class="txt" font-size="28" font-weight="700"><tspan class="zh">資料平面（硬體，線速）</tspan><tspan class="en">Data plane (hardware, line rate)</tspan></text>
+    <rect x="880" y="70" width="660" height="450" rx="14" class="phy" stroke-width="3"/>
+    <text x="1210" y="200" text-anchor="middle" class="txt" font-size="44" font-weight="700">IDE</text>
+    <text x="1210" y="270" text-anchor="middle" class="txt" font-size="27"><tspan class="zh">Stream 內的 TLP：AES-256-GCM</tspan><tspan class="en">TLPs in a stream: AES-256-GCM</tspan></text>
+    <text x="1210" y="330" text-anchor="middle" class="txt-muted" font-size="25"><tspan class="zh">金鑰由 IDE_KM 送進來（DOE 或 MCTP）</tspan><tspan class="en">keys come via IDE_KM (over DOE or MCTP)</tspan></text>
+    <path d="M420 110 C 650 20, 800 120, 872 200" class="s-acc" stroke-width="4" fill="none" stroke-dasharray="12 8"/>
+  </svg></div>
+  <aside class="notes">
+    <p class="zh">這些機制像網路協定一樣疊起來。最底層是一般的設定讀寫；上面是 DOE 信箱；信箱裡跑的是 DMTF 定義的 SPDM 訊息；SPDM 建立安全 Session 之後，PCI-SIG 定義的 IDE_KM 和 TDISP 就在 Session 裡跑。這些是控制平面，由軟體建立，之後也可以在 Secure 狀態下換金鑰；IDE_KM 也可以改走 MCTP。IDE 本身是資料平面：金鑰到位後，硬體以線速加解密受保護的 TLP。</p>
+    <p class="en">These mechanisms stack like a network protocol stack. At the bottom are ordinary config reads and writes; above them the DOE mailbox; inside the mailbox run DMTF-defined SPDM messages; once SPDM has a secure session, the PCI-SIG-defined IDE_KM and TDISP run inside it. That's the control plane, set up by software and able to re-key later; IDE_KM can also travel over MCTP. IDE itself is the data plane: once keys are in place, hardware protects stream TLPs at line rate.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">IDE 保護指定流量</span><span class="en">IDE protects configured traffic</span></h2>
-  <div class="card phy"><p class="zh">Integrity and Data Encryption 為符合 Stream 設定的流量提供機密性、完整性及重播防護。驗證時要確認哪些路徑和流量實際落在保護範圍。</p><p class="en">Integrity and Data Encryption provides confidentiality, integrity, and replay protection for traffic covered by a configured stream. Verify which paths and traffic are in scope.</p></div>
-  <aside class="notes"><p class="zh">Integrity and Data Encryption 為符合 Stream 設定的流量提供機密性、完整性及重播防護。驗證時要確認哪些路徑和流量實際落在保護範圍。</p><p class="en">Integrity and Data Encryption provides confidentiality, integrity, and replay protection for traffic covered by a configured stream. Verify which paths and traffic are in scope.</p></aside>
+  <h2><span class="zh">DOE：設定空間裡的信箱</span><span class="en">DOE: a mailbox in configuration space</span></h2>
+  <div class="cols">
+    <div class="card dll">
+      <h3><span class="zh">一次交換</span><span class="en">One exchange</span></h3>
+      <ol class="small zh"><li>確認 DOE Busy = 0</li><li>逐 DW 寫進 <b>Write Mailbox</b></li><li>設 <b>DOE Go</b></li><li>等 <b>Data Object Ready</b> 或 <b>DOE Error</b>（預設 1 秒內）</li><li>逐 DW 讀 <b>Read Mailbox</b>，每讀一個寫回任意值</li></ol>
+      <ol class="small en"><li>Check DOE Busy = 0</li><li>Write the object DW by DW to the <b>Write Mailbox</b></li><li>Set <b>DOE Go</b></li><li>Wait for <b>Data Object Ready</b> or <b>DOE Error</b> (default: within 1 s)</li><li>Read the <b>Read Mailbox</b> DW by DW, writing any value back after each</li></ol>
+    </div>
+    <div class="card tl">
+      <h3><span class="zh">為什麼放在 Config Space？</span><span class="en">Why config space?</span></h3>
+      <ul class="small zh"><li>驅動載入、BAR 配置前就能用，韌體開機時就能檢查</li><li>Data Object：2 DW Header（Vendor ID、Type、Length）</li><li>長度與 Length 不符或類型不支援 → 預設整個丟棄（物件定義可另訂）</li><li>FLR 會中止進行中的傳輸</li></ul>
+      <ul class="small en"><li>Works before drivers load or BARs exist, so firmware can check at boot</li><li>Data object: 2-DW header (Vendor ID, Type, Length)</li><li>Wrong length or unsupported type → silently discarded by default</li><li>An FLR aborts any transfer in progress</li></ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">安全協定要交換很長的訊息，一條憑證鏈就可能好幾 KB，但設定空間只是一堆 32 位元的暫存器。DOE 把它變成信箱：一次寫一個 DW，按下 Go，等 Data Object Ready 或 DOE Error，再一次讀一個 DW。放在設定空間的好處是驅動還沒載入、BAR 還沒配置之前就能用。要注意，長度不符或類型不支援時，預設是整個丟棄而且不回應。</p>
+    <p class="en">Security protocols exchange long messages; a certificate chain alone can be several kilobytes, but configuration space is just a set of 32-bit registers. DOE turns it into a mailbox: write one DW at a time, press Go, wait for Data Object Ready or DOE Error, then read one DW at a time. Living in config space means it works before any driver loads or BARs are assigned. Beware: by default, a wrong length or unsupported type means the whole object is silently discarded.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">TDISP 定義介面交付狀態</span><span class="en">TDISP defines interface assignment states</span></h2>
-  <div class="card sw"><p class="zh">TEE Device Interface Security Protocol 管理受信任裝置介面的狀態與報告。平台仍要協調 DMA 映射、裝置配置，以及交付前的驗證。</p><p class="en">The TEE Device Interface Security Protocol manages a trusted device interface&#x27;s states and reports. The platform also coordinates DMA mappings, configuration, and validation before assignment.</p></div>
-  <aside class="notes"><p class="zh">TEE Device Interface Security Protocol 管理受信任裝置介面的狀態與報告。平台仍要協調 DMA 映射、裝置配置，以及交付前的驗證。</p><p class="en">The TEE Device Interface Security Protocol manages a trusted device interface&#x27;s states and reports. The platform also coordinates DMA mappings, configuration, and validation before assignment.</p></aside>
+  <h2><span class="zh">DOE Discovery 與物件類型</span><span class="en">DOE discovery and object types</span></h2>
+  <div class="cols">
+    <table class="small">
+      <tr><th>Type</th><th><span class="zh">用途</span><span class="en">Purpose</span></th></tr>
+      <tr><td class="mono">00h</td><td><span class="zh">DOE Discovery（必須支援）</span><span class="en">DOE Discovery (mandatory)</span></td></tr>
+      <tr><td class="mono">01h</td><td>CMA-SPDM</td></tr>
+      <tr><td class="mono">02h</td><td><span class="zh">Secured CMA-SPDM（IDE_KM、TDISP）</span><span class="en">Secured CMA-SPDM (IDE_KM, TDISP)</span></td></tr>
+      <tr><td class="mono">03h／04h</td><td><span class="zh">同上，帶 Connection ID</span><span class="en">as above, with a Connection ID</span></td></tr>
+      <tr><td class="mono">05h</td><td>Async Message</td></tr>
+    </table>
+    <div class="card sw">
+      <h3><span class="zh">Discovery 怎麼問</span><span class="en">How discovery works</span></h3>
+      <ul class="small zh"><li>送 Index = 00h 的 Discovery Request</li><li>回應：該 Index 的 Vendor ID、Type 與 Next Index</li><li>一直問到 Next Index = 00h</li><li>PCI-SIG 的 Vendor ID 是 0001h</li><li>Capability 版本 ≥ 02h：Request 帶 Discovery Version = 02h</li></ul>
+      <ul class="small en"><li>Send a Discovery request with Index = 00h</li><li>The response gives that index's Vendor ID, Type and Next Index</li><li>Repeat until Next Index = 00h</li><li>PCI-SIG's Vendor ID is 0001h</li><li>Capability version ≥ 02h: send Discovery Version = 02h</li></ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">一個 DOE 可以支援好幾種物件類型，所以第一步是問它會說哪些語言，這就是每個 DOE 都必須支援的 Discovery。軟體從 Index 0 開始問，回應會給出那個 Index 的 Vendor ID 和 Type，以及下一個 Index，一直問到下一個 Index 是 0 為止。PCI-SIG 定義的類型包括 Discovery、CMA-SPDM、加密 Session 裡的 Secured CMA-SPDM，以及 Async Message。</p>
+    <p class="en">One DOE instance may support several object types, so the first step is to ask which languages it speaks: the Discovery feature every DOE must support. Software starts at index zero; the response gives the vendor ID and type at that index plus the next index, and you keep asking until the next index is zero. The PCI-SIG-defined types include Discovery, CMA-SPDM, Secured CMA-SPDM for messages inside a secure session, and Async Message.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
-  <div class="card ok"><p class="zh">從 DOE 等傳輸介面與 SPDM 的認證、量測機制查起。IDE 提供事先設定的 Stream 保護。若系統將介面指派給機密 VM，另查 TDISP 的介面與狀態規則。</p><p class="en">Start with a transport such as DOE and SPDM authentication and measurements. IDE protects configured streams. When an interface is assigned to a confidential VM, also review TDISP interface and state rules.</p></div>
-  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">DOE 信箱</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">DOE mailbox</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">傳輸物件</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Carry objects</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">SPDM 認證</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">SPDM authentication</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">依策略啟用</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Enable by policy</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">IDE Stream</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">IDE stream</text></svg></div>
-  <aside class="notes"><p class="zh">從 DOE 等傳輸介面與 SPDM 的認證、量測機制查起。IDE 提供事先設定的 Stream 保護。若系統將介面指派給機密 VM，另查 TDISP 的介面與狀態規則。</p><p class="en">Start with a transport such as DOE and SPDM authentication and measurements. IDE protects configured streams. When an interface is assigned to a confidential VM, also review TDISP interface and state rules.</p></aside>
+  <h2><span class="zh">CMA-SPDM：你是誰、跑什麼韌體</span><span class="en">CMA-SPDM: who are you, what firmware?</span></h2>
+  <table class="small">
+    <tr><th>Request → Response</th><th><span class="zh">得到什麼</span><span class="en">What you gain</span></th></tr>
+    <tr><td>GET_VERSION · GET_CAPABILITIES · NEGOTIATE_ALGORITHMS</td><td><span class="zh">版本、能力、演算法</span><span class="en">version, capabilities, algorithms</span></td></tr>
+    <tr><td>GET_DIGESTS · GET_CERTIFICATE</td><td><span class="zh">憑證鏈——只是「宣稱」，憑證是公開的</span><span class="en">certificate chain: only a claim, certificates are public</span></td></tr>
+    <tr><td><b>CHALLENGE</b> → CHALLENGE_AUTH</td><td><span class="zh">私鑰簽署含我們 Nonce 的訊息紀錄 → <b>證明持有私鑰</b></span><span class="en">signs a transcript including our nonce → <b>proves private-key possession</b></span></td></tr>
+    <tr><td>GET_MEASUREMENTS</td><td><span class="zh">韌體／設定量測值（可要求簽章）</span><span class="en">firmware/config measurements (signature optional)</span></td></tr>
+    <tr><td>KEY_EXCHANGE · FINISH</td><td><span class="zh">安全 Session（加密訊息走 DOE 02h／04h；也可證明持有私鑰）</span><span class="en">secure session (secured messages on DOE 02h/04h; also proves key possession)</span></td></tr>
+  </table>
+  <p class="small muted" style="margin-top:20px"><span class="zh">SPDM 是 DMTF 規格；PCIe §6.31 只定義對應方式與必備演算法。Root Port 不實作 CMA-SPDM。</span><span class="en">SPDM is a DMTF spec; PCIe §6.31 defines only the mapping and mandatory algorithms. Root Ports don't implement CMA-SPDM.</span></p>
+  <aside class="notes">
+    <p class="zh">SPDM 是 DMTF 的規格，PCIe 只定義怎麼在 PCIe 上使用它。流程先交換版本、能力和演算法，再取得憑證鏈。注意，憑證是公開的，任何人都能複製，所以拿到憑證只是宣稱。真正證明的是 CHALLENGE，或以憑證驗證的 KEY_EXCHANGE：裝置用私鑰簽署包含我們隨機數的訊息紀錄。接著用 GET_MEASUREMENTS 取得韌體量測值，可要求簽章，最後用 KEY_EXCHANGE 和 FINISH 建立安全 Session。</p>
+    <p class="en">SPDM is a DMTF specification; PCIe only defines how it is used on PCIe. The flow first exchanges versions, capabilities and algorithms, then fetches the certificate chain. Note that certificates are public and anyone can copy one, so having a certificate is only a claim. Proof comes from CHALLENGE, or a certificate-authenticated KEY_EXCHANGE: the device signs a transcript that includes our nonce. Then GET_MEASUREMENTS returns firmware measurements, optionally signed, and KEY_EXCHANGE and FINISH set up a secure session.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
-  <div class="card warn"><p class="zh">哪個機制保護已配置 Stream 的線上資料？</p><p class="en">Which mechanism protects data carried in a configured stream?</p></div>
-  <p class="zh">DOE、SPDM、IDE 與 TDISP 各有自己的適用範圍。評估系統時，將信任根、保護邊界及軟體生命週期分開列出。</p><p class="en">DOE, SPDM, IDE, and TDISP have distinct scopes. List the trust anchor, protection boundary, and software lifecycle independently.</p>
-  <aside class="notes"><p class="zh">哪個機制保護已配置 Stream 的線上資料？DOE、SPDM、IDE 與 TDISP 各有自己的適用範圍。評估系統時，將信任根、保護邊界及軟體生命週期分開列出。這一題的答案是IDE。</p><p class="en">Which mechanism protects data carried in a configured stream? DOE, SPDM, IDE, and TDISP have distinct scopes. List the trust anchor, protection boundary, and software lifecycle independently. The answer is IDE.</p></aside>
+  <h2><span class="zh">IDE：Link 與 Selective Stream</span><span class="en">IDE: link and selective streams</span></h2>
+  <div class="grow"><svg viewBox="0 0 1600 480">
+    <g font-size="27" text-anchor="middle">
+      <rect x="40" y="180" width="260" height="120" rx="14" class="sw" stroke-width="3"/><text x="170" y="250" class="txt" font-weight="700">Root Port</text>
+      <rect x="670" y="180" width="260" height="120" rx="14" class="fill-panel stroke-line" stroke-width="3"/><text x="800" y="250" class="txt" font-weight="700">Switch</text>
+      <rect x="1300" y="180" width="260" height="120" rx="14" class="tl" stroke-width="3"/><text x="1430" y="250" class="txt" font-weight="700">Endpoint</text>
+    </g>
+    <path d="M300 240 L670 240" class="s-muted" stroke-width="4"/><path d="M930 240 L1300 240" class="s-muted" stroke-width="4"/>
+    <rect x="310" y="200" width="350" height="80" rx="12" fill="none" class="s-tl" stroke-width="4" stroke-dasharray="14 8"/>
+    <rect x="940" y="200" width="350" height="80" rx="12" fill="none" class="s-tl" stroke-width="4" stroke-dasharray="14 8"/>
+    <text x="485" y="180" text-anchor="middle" class="txt" font-size="24">Link IDE</text><text x="1115" y="180" text-anchor="middle" class="txt" font-size="24">Link IDE</text>
+    <path d="M170 330 L170 380 L1430 380 L1430 330" fill="none" class="s-dll" stroke-width="5"/>
+    <text x="800" y="420" text-anchor="middle" class="txt" font-size="26"><tspan class="zh">Selective IDE：端到端，Switch 只看得到路由用的 Header</tspan><tspan class="en">Selective IDE: end to end, the switch sees only routing headers</tspan></text>
+    <text x="800" y="90" text-anchor="middle" class="txt" font-size="26"><tspan class="zh">Link IDE：逐段加解密 → Switch 裡是明文，必須信任 Switch</tspan><tspan class="en">Link IDE: hop by hop → plaintext inside the switch, which must be trusted</tspan></text>
+  </svg></div>
+  <aside class="notes">
+    <p class="zh">IDE 在兩個 Port 之間建立 IDE Stream。Link IDE Stream 保護一條 Link 上某個 TC 的 TLP（被 Selective Stream 選中的優先走 Selective），逐段進行，TLP 到了 Switch 會被解密再重新加密，所以 Switch 必須被信任。Selective IDE Stream 只保護選定的 TLP，例如依 RID 和位址範圍挑選，而且直接穿過 Switch，Switch 看得到 Header 但看不到資料，也不需要被信任。TEE-I/O 裝置必須支援 Selective IDE。</p>
+    <p class="en">IDE sets up an IDE stream between two ports. A link IDE stream protects TLPs of a given TC on one link, unless a selective stream claims them, hop by hop; at a switch the TLP is decrypted and re-encrypted, so the switch must be trusted. A selective IDE stream protects only selected TLPs, chosen for example by RID and address ranges, and passes through switches end to end: the switch reads the routing header but not the payload, and need not be trusted. TEE-I/O devices must support selective IDE.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
-  <p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
-  <ul><li><span class="mono">§6.30–6.33</span> <span class="zh">由 DOE、CMA 與 IDE 的節名查各自功能。</span><span class="en">Use DOE, CMA, and IDE headings to find each role.</span></li><li><span class="mono">第 11 章 / Ch 11</span> <span class="zh">查 TDISP 的信任邊界與介面生命週期。</span><span class="en">Read TDISP trust boundaries and interface lifecycle.</span></li></ul>
-  <p class="zh">接著閱讀第 11 章。</p><p class="en">Continue with Chapter 11.</p>
-  <aside class="notes"><p class="zh">由 DOE、CMA 與 IDE 的節名查各自功能。查 TDISP 的信任邊界與介面生命週期。接著閱讀第 11 章。</p><p class="en">Use DOE, CMA, and IDE headings to find each role. Read TDISP trust boundaries and interface lifecycle. Continue with Chapter 11.</p></aside>
+  <h2><span class="zh">IDE TLP：加密什麼、驗證什麼</span><span class="en">An IDE TLP: what's encrypted, what's authenticated</span></h2>
+  <div class="grow"><svg viewBox="0 0 1600 300">
+    <g font-size="26" text-anchor="middle">
+      <rect x="40" y="40" width="300" height="100" class="acc" stroke-width="3"/><text x="190" y="100" class="txt">IDE Prefix*</text>
+      <rect x="340" y="40" width="380" height="100" class="sw" stroke-width="3"/><text x="530" y="100" class="txt">Header (+OHC-C*)</text>
+      <rect x="720" y="40" width="560" height="100" class="phy" stroke-width="3"/><text x="1000" y="100" class="txt" font-weight="700">Data Payload</text>
+      <rect x="1280" y="40" width="280" height="100" class="dll" stroke-width="3"/><text x="1420" y="100" class="txt">MAC (96 bit)</text>
+    </g>
+    <path d="M40 170 L720 170" class="s-sw" stroke-width="6"/><text x="380" y="210" text-anchor="middle" class="txt" font-size="25"><tspan class="zh">A：只驗證（PHE 可加密部分位址）</tspan><tspan class="en">A: authenticated only (PHE may encrypt some address bits)</tspan></text>
+    <path d="M720 170 L1280 170" class="s-phy" stroke-width="6"/><text x="1000" y="210" text-anchor="middle" class="txt" font-size="25"><tspan class="zh">P：加密＋驗證</tspan><tspan class="en">P: encrypted + authenticated</tspan></text>
+    <text x="800" y="270" text-anchor="middle" class="txt-muted" font-size="24"><tspan class="zh">AES-256-GCM · 3 個 Sub-stream（P／NP／Cpl）× 2 方向 × 2 Key Set · 最多 8 個 TLP 共用一個 MAC · *Non-Flit 用 Prefix，Flit 用 OHC-C</tspan><tspan class="en">AES-256-GCM · 3 sub-streams (P/NP/Cpl) × 2 directions × 2 key sets · up to 8 TLPs share one MAC · *Prefix in Non-Flit, OHC-C in Flit</tspan></text>
+  </svg></div>
+  <aside class="notes">
+    <p class="zh">IDE 用 256 位元金鑰的 AES-GCM。資料內容會被加密，TLP Header 和 IDE Prefix 則只驗證不加密，所以看得到但改不了；Partial Header Encryption 可再加密部分位址。IV 由兩端的計數器推導，所以兩端必須看到相同順序。因為 Posted 請求可以超車，每個 Stream 分成 Posted、Non-Posted 和 Completion 三個 Sub-stream，各自按順序、各有金鑰。重送或同一 Sub-stream 內的重排會讓 MAC 失敗；跨 Sub-stream 的非法重排則靠計數器偵測。</p>
+    <p class="en">IDE uses AES-GCM with 256-bit keys. The data payload is encrypted, while the header and IDE prefix are authenticated but not encrypted, unless partial header encryption covers some address bits. The IV is derived from counters at both ends, so both must see TLPs in the same order. Because posted requests may pass others, each stream is split into posted, non-posted and completion sub-streams, each strictly ordered with its own keys. Replay or reordering within a sub-stream fails the MAC; counters catch illegal cross-sub-stream reordering.</p>
+  </aside>
 </section>
+
+<section class="slide">
+  <h2><span class="zh">IDE_KM：把金鑰送進去</span><span class="en">IDE_KM: delivering the keys</span></h2>
+  <div class="cols">
+    <table class="small">
+      <tr><th>ID</th><th><span class="zh">物件</span><span class="en">Object</span></th></tr>
+      <tr><td class="mono">00h／01h</td><td>QUERY / QUERY_RESP</td></tr>
+      <tr><td class="mono">02h／03h</td><td>KEY_PROG / KP_ACK</td></tr>
+      <tr><td class="mono">04h</td><td>K_SET_GO</td></tr>
+      <tr><td class="mono">05h</td><td>K_SET_STOP</td></tr>
+      <tr><td class="mono">06h</td><td>K_GOSTOP_ACK</td></tr>
+    </table>
+    <div class="card acc">
+      <h3><span class="zh">規則</span><span class="en">Rules</span></h3>
+      <ul class="small zh"><li>只在 SPDM 安全 Session 裡傳；明文收到要忽略</li><li>QUERY 結果要與 Capability 暫存器比對，防止降級</li><li>兩端都 KEY_PROG 選定的 Key Set；另一組留給換鑰</li><li><b>先對兩端接收端 K_SET_GO，再對發送端</b>；例：最後設 Enable → Secure</li><li>IDE Check Failed → Insecure：換新金鑰與 IV，Enable 寫 0 再寫 1</li></ul>
+      <ul class="small en"><li>Only inside an SPDM secure session; ignore it in the clear</li><li>Check QUERY against capability registers (anti-downgrade)</li><li>Program the chosen key set at both ends; the other is for re-keying</li><li><b>K_SET_GO: receivers first, then transmitters</b>; e.g. Enable last → Secure</li><li>IDE Check Failed → Insecure: new keys and IVs, write Enable 0 then 1</li></ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">金鑰用 IDE_KM 傳送，它只能在 SPDM 的安全 Session 裡傳，明文收到必須忽略。先用 QUERY 讀出 Port 的能力，並和暫存器比對，防止被降級；再用 KEY_PROG 為兩端寫入選定的那組金鑰，另一組留給之後換鑰；然後用 K_SET_GO 啟用。順序很重要：先讓兩端的接收端啟用，再啟用發送端，否則對方可能收到還解不開的封包。出錯時 Stream 變成 Insecure，要換新金鑰和 IV，並把 Enable 清成 0 再設回 1。</p>
+    <p class="en">Keys travel via IDE_KM, which may only be carried inside an SPDM secure session; anything received in the clear must be ignored. First QUERY reads the port's capabilities, checked against the registers to guard against downgrade; then KEY_PROG programs the chosen key set at both ends; then K_SET_GO starts using them. Order matters: enable the receivers at both ends before the transmitters, or a port might receive packets it can't yet decrypt. On an error the stream goes insecure; recovery needs new keys and IVs, and Enable cleared then set again.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">對照你的預測</span><span class="en">Check your prediction</span></h2>
+  <table>
+    <tr><th></th><th><span class="zh">攻擊</span><span class="en">Attack</span></th><th><span class="zh">結果</span><span class="en">Result</span></th></tr>
+    <tr><td>1</td><td><span class="zh">讀出資料內容</span><span class="en">Read payload</span></td><td>❌ <span class="zh">已加密</span><span class="en">encrypted</span></td></tr>
+    <tr><td>2</td><td><span class="zh">偷改資料</span><span class="en">Change data</span></td><td>❌ <span class="zh">MAC 失敗 → Insecure</span><span class="en">MAC fails → Insecure</span></td></tr>
+    <tr><td>3</td><td><span class="zh">重送舊封包</span><span class="en">Replay</span></td><td>❌ <span class="zh">IV 已前進，MAC 驗不過</span><span class="en">IV has advanced; MAC won't verify</span></td></tr>
+    <tr><td>4</td><td><span class="zh">看出位址</span><span class="en">See the address</span></td><td>✅ <span class="zh">Header 只驗證不加密（除非 Partial Header Encryption）</span><span class="en">header is authenticated, not encrypted (unless Partial Header Encryption)</span></td></tr>
+    <tr><td>5</td><td><span class="zh">丟封包</span><span class="en">Drop packets</span></td><td>✅ <span class="zh">無法阻止；後續流量才可能暴露缺口</span><span class="en">can't be prevented; later traffic may expose the gap</span></td></tr>
+  </table>
+  <aside class="notes">
+    <p class="zh">來對答案。第一，讀不到資料，因為內容已加密。第二，改不了，因為 MAC 會失敗，Stream 立刻變成 Insecure。第三，重送也沒用，因為 IV 已經前進，舊封包的 MAC 驗不過。第四，看得出位址，因為 Header 只驗證不加密，除非使用 Partial Header Encryption。第五，丟封包做得到，IDE 無法阻止，只有後續流量才可能暴露缺口，規格甚至假設錯誤回報也會被擋掉。</p>
+    <p class="en">Let's check. One: the attacker can't read the data, because it's encrypted. Two: can't change it, because the MAC fails and the stream immediately goes insecure. Three: replay doesn't work, because the IV has advanced and the old packet's MAC won't verify. Four: yes, the address is visible, since the header is authenticated but not encrypted, unless partial header encryption is used. Five: yes, dropping works; IDE can't prevent it, later traffic may expose the gap, and the spec assumes error reports may be blocked.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">TDISP：把裝置的一部分交給機密 VM</span><span class="en">TDISP: handing part of a device to a confidential VM</span></h2>
+  <div class="cols">
+    <div class="grow"><svg viewBox="0 0 760 520">
+      <defs><marker id="t12" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-acc"/></marker></defs>
+      <g font-size="24" text-anchor="middle">
+        <rect x="20" y="30" width="300" height="90" rx="14" class="fill-soft stroke-line" stroke-width="3"/><text x="170" y="85" class="txt" font-weight="700">CONFIG_UNLOCKED</text>
+        <rect x="440" y="30" width="300" height="90" rx="14" class="sw" stroke-width="3"/><text x="590" y="85" class="txt" font-weight="700">CONFIG_LOCKED</text>
+        <rect x="440" y="250" width="300" height="90" rx="14" class="tl" stroke-width="3"/><text x="590" y="305" class="txt" font-weight="700">RUN</text>
+        <rect x="20" y="250" width="300" height="90" rx="14" class="phy" stroke-width="3"/><text x="170" y="305" class="txt" font-weight="700">ERROR</text>
+      </g>
+      <g class="s-acc" stroke-width="4" fill="none">
+        <path d="M320 75 L432 75" marker-end="url(#t12)"/>
+        <path d="M590 120 L590 242" marker-end="url(#t12)"/>
+        <path d="M440 295 L328 295" marker-end="url(#t12)"/>
+        <path d="M170 250 L170 128" marker-end="url(#t12)"/>
+        <path d="M460 120 L300 246" marker-end="url(#t12)"/>
+      </g>
+      <text x="380" y="60" text-anchor="middle" class="txt" font-size="20">LOCK</text>
+      <text x="600" y="185" class="txt" font-size="20">START + nonce</text>
+      <text x="384" y="330" text-anchor="middle" class="txt" font-size="20"><tspan class="zh">設定被改</tspan><tspan class="en">config change</tspan></text>
+      <text x="180" y="190" class="txt" font-size="20">STOP</text>
+      <text x="20" y="420" class="txt" font-size="22"><tspan class="zh">LOCKED／RUN 中改 BAR、FLR、IDE Insecure… → ERROR</tspan><tspan class="en">In LOCKED/RUN: BAR rewrite, FLR, IDE Insecure… → ERROR</tspan></text>
+      <text x="20" y="465" class="txt" font-size="22"><tspan class="zh">STOP（LOCKED／RUN／ERROR → UNLOCKED）：先清除 TVM 機密</tspan><tspan class="en">STOP (LOCKED/RUN/ERROR → UNLOCKED): scrub TVM secrets first</tspan></text>
+    </svg></div>
+    <div class="card sw">
+      <h3><span class="zh">四個角色</span><span class="en">Four roles</span></h3>
+      <ul class="small zh"><li><b>TVM</b>：機密 VM，決定是否接受 TDI</li><li><b>TSM</b>：主機端安全管理者（SPDM 請求方）</li><li><b>DSM</b>：裝置端安全管理者，鎖定並追蹤設定</li><li><b>TDI</b>：可指派單位，例如一個 VF</li><li>需要 IDE 時：只有 RUN、走綁定 Stream、T = 1 的請求能存取 TEE 記憶體（依拓撲而定）</li></ul>
+      <ul class="small en"><li><b>TVM</b>: the confidential VM; accepts a TDI or not</li><li><b>TSM</b>: host security manager (SPDM requester)</li><li><b>DSM</b>: device security manager; locks and tracks config</li><li><b>TDI</b>: the assignable unit, e.g. a VF</li><li>Where IDE applies: only T = 1 requests on the bound stream, in RUN, reach TEE memory</li></ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">SR-IOV 讓我們把 VF 交給虛擬機，但機密虛擬機不信任 Hypervisor，而設定 VF 的偏偏是 Hypervisor。TDISP 的做法是讓 Hypervisor 照常設定，然後鎖住設定，由裝置可信地回報，讓虛擬機自己檢查。每個 TDI 有狀態機：從未鎖定、鎖定，到確認報告後用 START 進入 RUN。鎖定後任何安全相關的變更都會進入 ERROR；TSM 可以用 STOP 回到未鎖定，清除機密後也可能自動回去。</p>
+    <p class="en">SR-IOV lets us assign a VF to a VM, but a confidential VM doesn't trust the hypervisor, which is exactly what configures the VF. TDISP lets the hypervisor configure as usual, then locks the configuration and has the device report it in a trustworthy way so the VM can check it. Each TDI has a state machine: unlocked, locked, then RUN via START after the report is approved. Once locked, any security-relevant change leads to ERROR; STOP from the TSM returns it to unlocked, as may automatic recovery once secrets are scrubbed.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">常見誤解</span><span class="en">Common misconceptions</span></h2>
+  <ul class="small zh">
+    <li>❌ 拿到憑證就證明是真的 → ✅ 要證明持有私鑰（CHALLENGE 或憑證式 KEY_EXCHANGE）</li>
+    <li>❌ IDE 加密整個 TLP → ✅ 加密資料；Header 只驗證（PHE 例外）；DLLP 不在範圍內</li>
+    <li>❌ IDE 能防止攻擊者讓系統當機 → ✅ 只能偵測，不能阻止丟封包</li>
+    <li>❌ SPDM 是 PCIe 規格的一部分 → ✅ DMTF DSP0274；PCIe 只定義對應</li>
+    <li>❌ Link IDE 保護穿過 Switch 的流量 → ✅ Switch 裡是明文；用 Selective IDE</li>
+    <li>❌ TDI 從 ERROR 能直接回 RUN → ✅ 先回 UNLOCKED（清機密），再 LOCK、START</li>
+  </ul>
+  <ul class="small en">
+    <li>❌ A certificate proves authenticity → ✅ prove key possession (CHALLENGE or cert-based KEY_EXCHANGE)</li>
+    <li>❌ IDE encrypts the whole TLP → ✅ payload; header authenticated (PHE aside); no DLLPs</li>
+    <li>❌ IDE prevents crashing the system → ✅ it detects, but can't stop dropped packets</li>
+    <li>❌ SPDM is part of PCIe → ✅ DMTF DSP0274; PCIe defines the mapping</li>
+    <li>❌ Link IDE protects traffic through a switch → ✅ plaintext inside; use Selective IDE</li>
+    <li>❌ A TDI goes from ERROR straight back to RUN → ✅ back to UNLOCKED first, then LOCK, START</li>
+  </ul>
+  <aside class="notes">
+    <p class="zh">整理常見誤解。第一，拿到憑證不代表是真的，要用 CHALLENGE 或憑證式的 KEY_EXCHANGE 證明裝置持有私鑰。第二，IDE 加密資料內容，Header 通常只驗證。第三，IDE 只能偵測竄改，不能阻止丟封包。第四，SPDM 是 DMTF 的規格。第五，Link IDE 在 Switch 裡是明文，要用 Selective IDE。第六，TDI 進入 ERROR 後不能直接回到 RUN，要先回到未鎖定並清除機密，再重新鎖定。</p>
+    <p class="en">Let's list the common misconceptions. First, a certificate doesn't prove authenticity; CHALLENGE or a certificate-based KEY_EXCHANGE proves the device holds the private key. Second, IDE encrypts the payload; the header is normally just authenticated. Third, IDE detects tampering but can't stop dropped packets. Fourth, SPDM is a DMTF specification. Fifth, with link IDE the traffic is plaintext inside a switch, so use selective IDE. Sixth, a TDI in ERROR cannot jump back to RUN; it returns to unlocked, secrets scrubbed, and is locked again.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">回到規格：該讀哪裡</span><span class="en">Back to the spec: what to read</span></h2>
+  <table>
+    <tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">重點</span><span class="en">Focus</span></th></tr>
+    <tr><td>§6.30</td><td><span class="zh">DOE、Data Object、Discovery</span><span class="en">DOE, data objects, discovery</span></td></tr>
+    <tr><td>§6.31</td><td><span class="zh">CMA-SPDM 對應、必備演算法（訊息本身見 DMTF DSP0274）</span><span class="en">CMA-SPDM mapping, mandatory algorithms (messages in DMTF DSP0274)</span></td></tr>
+    <tr><td>§6.33</td><td><span class="zh">IDE：Stream、IDE_KM、TLP 格式、Sub-stream、錯誤</span><span class="en">IDE: streams, IDE_KM, TLP format, sub-streams, errors</span></td></tr>
+    <tr><td>§11.1–11.2, §11.6</td><td><span class="zh">TEE-I/O、TDISP 狀態機、威脅模型</span><span class="en">TEE-I/O, the TDISP state machine, threat model</span></td></tr>
+  </table>
+  <p class="small muted" style="margin-top:24px"><span class="zh">下一章：世代演進與如何閱讀規格 →</span><span class="en">Next: generations &amp; how to read the spec →</span></p>
+  <aside class="notes">
+    <p class="zh">現在可以回到規格了。DOE 在 6.30 節，先讀資料物件的格式和 Discovery。CMA-SPDM 在 6.31 節，但訊息本身要看 DMTF 的 DSP0274。IDE 在 6.33 節，包括 Stream 的種類、IDE_KM、TLP 格式和錯誤處理。TDISP 在第十一章，先讀 11.1、11.2 和 11.6 節的威脅模型。下一章是最後一章，我們看 PCIe 的世代演進，以及怎麼有效地閱讀規格。</p>
+    <p class="en">Now you're ready for the spec. DOE is in section 6.30; start with the data-object format and discovery. CMA-SPDM is in section 6.31, though the messages themselves are in DMTF's DSP0274. IDE is in section 6.33, including stream types, IDE_KM, the TLP format and error handling. TDISP is chapter 11; read sections 11.1, 11.2 and the threat model in 11.6 first. The next chapter is the last: PCIe's generations, and how to read the spec effectively.</p>
+  </aside>
+</section>
+
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/slides.js"></script>

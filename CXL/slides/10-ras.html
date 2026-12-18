@@ -3,62 +3,281 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RAS：錯誤處理、Viral 與 Poison</title>
+<title>10 Slides</title>
 <link rel="stylesheet" href="../assets/slides.css">
 </head>
 <body data-ch="10">
-
 <div class="deck">
+
 <section class="slide title-slide">
-  <div class="kicker">CXL · Rev 3.2 · 10</div>
-  <h1><span class="zh">RAS：錯誤處理、Viral 與 Poison</span><span class="en">RAS: errors, viral &amp; poison</span></h1>
-  <div class="sub"><span class="zh">CXL 錯誤分類與回報、Viral 與 Poison 的差別、Isolation 與錯誤注入。</span><span class="en">CXL error classes and reporting, viral vs poison, isolation and error injection.</span></div>
-  <aside class="notes"><p class="zh">這一章來看RAS：錯誤處理、Viral 與 Poison。CXL 錯誤分類與回報、Viral 與 Poison 的差別、Isolation 與錯誤注入。</p><p class="en">This chapter looks at rAS: errors, viral &amp; poison. CXL error classes and reporting, viral vs poison, isolation and error injection.</p></aside>
+  <div class="kicker">CXL · CHAPTER 10</div>
+  <h1><span class="zh">RAS：錯誤、Viral 與 Poison</span><span class="en">RAS: errors, viral &amp; poison</span></h1>
+  <div class="sub"><span class="zh">錯誤一定會發生；重點是壞資料不能被悄悄用掉</span><span class="en">Errors will happen; bad data must never be used silently</span></div>
+  <div class="meta">Compute Express Link Specification 3.2 · Ch 12, §8.2.4.17, §8.2.4.24</div>
+  <aside class="notes">
+    <p class="zh">歡迎來到第十章，RAS，也就是可靠度、可用度和可維護性。錯誤一定會發生，真正重要的是壞資料不能被悄悄使用，系統能繼續跑的時候就繼續跑，並留下足夠的紀錄。CXL 比 PCIe 多了兩個麻煩：裝置可以快取主機記憶體，主機也把裝置記憶體當成一般記憶體。這一章會看錯誤怎麼記錄和回報，以及 Poison、Viral 和 Isolation 三種圍堵方式。</p>
+    <p class="en">Welcome to chapter ten: RAS, which stands for reliability, availability and serviceability. Errors will happen; what matters is that bad data is never used silently, that the system keeps running where it can, and that it leaves enough logs. CXL adds two complications over PCIe: devices can cache host memory, and the host treats device memory as ordinary memory. In this chapter we'll see how errors are logged and reported, and three ways to contain them: poison, viral and isolation.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
-  <div class="card tl"><p class="zh">媒體回報一條 Cache Line 的資料無法修正。這是要限制一筆有問題的資料，還是宣布系統進入更廣的錯誤圍堵狀態？</p><p class="en">Media reports uncorrectable data for one cache line. Is the goal to mark the affected data or signal a wider containment state?</p></div>
-  <aside class="notes"><p class="zh">媒體回報一條 Cache Line 的資料無法修正。這是要限制一筆有問題的資料，還是宣布系統進入更廣的錯誤圍堵狀態？</p><p class="en">Media reports uncorrectable data for one cache line. Is the goal to mark the affected data or signal a wider containment state?</p></aside>
+  <h2><span class="zh">先預測</span><span class="en">Make a prediction</span></h2>
+  <div class="cols">
+    <div class="card tl">
+      <h3><span class="zh">情境</span><span class="en">Scenario</span></h3>
+      <p><span class="zh">CPU 從 Type 3 記憶體裝置讀一條 64 byte 的 Cache Line，裝置的 DRAM 發現一個<b>無法更正的 ECC 錯誤</b>。</span><span class="en">The CPU reads a 64-byte cache line from a Type 3 memory device, and the device's DRAM finds an <b>uncorrectable ECC error</b>.</span></p>
+    </div>
+    <div class="card warn">
+      <h3><span class="zh">裝置應該…</span><span class="en">The device should…</span></h3>
+      <ol class="small zh"><li>立刻送出 AER 不可更正錯誤訊息</li><li>把資料標上 Poison 回傳</li><li>觸發 Viral，讓整個系統進入圍堵</li></ol>
+      <ol class="small en"><li>Send an AER uncorrectable error message at once</li><li>Return the data marked with Poison</li><li>Trigger Viral and put the whole system into containment</li></ol>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">先做個預測。CPU 從一個 Type 3 記憶體裝置讀取一條 64 byte 的 Cache Line，裝置的 DRAM 在這條資料裡發現一個無法更正的 ECC 錯誤。裝置應該怎麼做？第一，立刻送出 AER 的不可更正錯誤訊息；第二，把資料標上 Poison 回傳；第三，觸發 Viral，讓整個系統進入圍堵。把答案寫下來，看完記憶體錯誤的規則後再對答案。</p>
+    <p class="en">Let's start with a prediction. The CPU reads a 64-byte cache line from a Type 3 memory device, and the device's DRAM finds an uncorrectable ECC error in it. What should the device do? One: send an AER uncorrectable error message at once. Two: return the data marked with poison. Three: trigger viral and put the whole system into containment. Write down your answer; we'll check it after the memory-error rules.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">錯誤層級決定線索的位置</span><span class="en">Error scope determines where evidence appears</span></h2>
-  <div class="card tl"><p class="zh">CXL.io 可沿 PCIe 錯誤模型上報。cachemem、裝置媒體和記憶體事件另有相關狀態及日誌，讀取時需要用位址和拓樸比對。</p><p class="en">CXL.io can report through the PCIe error model. Cachemem, device media, and memory events have related status or logs. Compare them by address and topology.</p></div>
-  <aside class="notes"><p class="zh">CXL.io 可沿 PCIe 錯誤模型上報。cachemem、裝置媒體和記憶體事件另有相關狀態及日誌，讀取時需要用位址和拓樸比對。</p><p class="en">CXL.io can report through the PCIe error model. Cachemem, device media, and memory events have related status or logs. Compare them by address and topology.</p></aside>
+  <h2><span class="zh">兩類錯誤，沒有錯誤腳位</span><span class="en">Two kinds of errors, no error pins</span></h2>
+  <div class="cols">
+    <div class="card sw">
+      <h3><span class="zh">§12.2 的分類</span><span class="en">The §12.2 split</span></h3>
+      <ul class="small zh"><li><b>Link／協定錯誤</b>：元件之間通訊失敗，含 CXL.cache／CXL.mem 協定邏輯發現的錯誤</li><li><b>裝置錯誤</b>：裝置本身的錯誤，例如記憶體媒體錯誤</li><li>CXL 裝置和主機之間<b>沒有錯誤腳位</b>：錯誤以 CXL.io 訊息回報（壞資料則以 Poison 隨資料告知）</li></ul>
+      <ul class="small en"><li><b>Link and protocol errors</b>: communication failures, including errors found by CXL.cache / CXL.mem protocol logic</li><li><b>Device errors</b>: errors of the device itself, such as memory media errors</li><li>There are <b>no error pins</b>: errors are reported as CXL.io messages (bad data is flagged by poison)</li></ul>
+    </div>
+    <table class="small">
+      <tr><th><span class="zh">功能（表 12-1）</span><span class="en">Feature (Table 12-1)</span></th><th>CXL.io</th><th>cache + mem</th></tr>
+      <tr><td>Link CRC / Retry</td><td><span class="zh">必要</span><span class="en">Required</span></td><td><span class="zh">必要</span><span class="en">Required</span></td></tr>
+      <tr><td>Data Poisoning</td><td><span class="zh">必要</span><span class="en">Required</span></td><td><span class="zh">必要</span><span class="en">Required</span></td></tr>
+      <tr><td>eDPC</td><td><span class="zh">選用</span><span class="en">Optional</span></td><td><span class="zh">借用 CXL.io</span><span class="en">via CXL.io</span></td></tr>
+      <tr><td>CXL Isolation</td><td>N/A</td><td><span class="zh">選用</span><span class="en">Optional</span></td></tr>
+      <tr><td>Viral</td><td>N/A</td><td><span class="zh">必要</span><span class="en">Required</span></td></tr>
+    </table>
+  </div>
+  <aside class="notes">
+    <p class="zh">第十二章一開頭就說，CXL 的 RAS 建立在 PCIe 之上。錯誤分成兩類：Link 和協定錯誤，以及裝置本身的錯誤，例如記憶體媒體壞掉。關鍵事實是，CXL 裝置和主機之間沒有錯誤腳位，錯誤以 CXL.io 訊息回報，壞資料則以 Poison 隨資料告知。看右邊的表，Viral 和 Isolation 只存在於 CXL.cache 和 CXL.mem，因為它們處理的正是一致性記憶體帶來的新風險。</p>
+    <p class="en">Chapter 12 opens by saying CXL RAS is built on top of PCIe. Errors come in two kinds: link and protocol errors, and errors of the device itself, such as failing memory media. The key fact: there are no error pins between a CXL device and the host, so errors are reported as CXL.io messages, while bad data is flagged with poison. In the table on the right, viral and isolation exist only for CXL.cache and CXL.mem, because they address exactly the new risks of coherent memory.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">Poison 標出受影響資料</span><span class="en">Poison marks affected data</span></h2>
-  <div class="card dll"><p class="zh">當資料無法安全使用時，路徑中的有關層可依規定標記 Poison 或傳遞其狀態。處理端應根據位址、資料來源及清除條件執行恢復。</p><p class="en">When data cannot be safely consumed, relevant layers can tag or propagate poison according to the rules. Recovery uses address, origin, and the applicable clear conditions.</p></div>
-  <aside class="notes"><p class="zh">當資料無法安全使用時，路徑中的有關層可依規定標記 Poison 或傳遞其狀態。處理端應根據位址、資料來源及清除條件執行恢復。</p><p class="en">When data cannot be safely consumed, relevant layers can tag or propagate poison according to the rules. Recovery uses address, origin, and the applicable clear conditions.</p></aside>
+  <h2><span class="zh">三條回報路徑</span><span class="en">Three reporting paths</span></h2>
+  <div class="grow"><svg viewBox="0 0 1600 560">
+    <defs><marker id="a4" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-acc"/></marker></defs>
+    <g font-size="26" text-anchor="middle">
+      <rect x="40" y="40" width="360" height="110" rx="14" class="tl" stroke-width="3"/><text x="220" y="88" class="txt" font-weight="700"><tspan class="zh">CXL.io 錯誤</tspan><tspan class="en">CXL.io error</tspan></text><text x="220" y="125" class="txt-muted" font-size="22"><tspan class="zh">例：Completion Timeout</tspan><tspan class="en">e.g. completion timeout</tspan></text>
+      <rect x="40" y="220" width="360" height="110" rx="14" class="sw" stroke-width="3"/><text x="220" y="268" class="txt" font-weight="700"><tspan class="zh">CXL.cachemem 錯誤</tspan><tspan class="en">CXL.cachemem error</tspan></text><text x="220" y="305" class="txt-muted" font-size="22"><tspan class="zh">例：Mem_Data_Parity</tspan><tspan class="en">e.g. Mem_Data_Parity</tspan></text>
+      <rect x="40" y="400" width="360" height="110" rx="14" class="phy" stroke-width="3"/><text x="220" y="448" class="txt" font-weight="700"><tspan class="zh">記憶體媒體錯誤</tspan><tspan class="en">Memory media error</tspan></text><text x="220" y="485" class="txt-muted" font-size="22"><tspan class="zh">例：DRAM UE</tspan><tspan class="en">e.g. DRAM UE</tspan></text>
+      <rect x="560" y="220" width="400" height="110" rx="14" class="fill-soft stroke-line" stroke-width="3"/><text x="760" y="268" class="txt" font-weight="700">CXL RAS Capability</text><text x="760" y="305" class="txt-muted" font-size="22"><tspan class="zh">先記錄細節（§8.2.4.17）</tspan><tspan class="en">log details first (§8.2.4.17)</tspan></text>
+      <rect x="1120" y="130" width="440" height="110" rx="14" class="dll" stroke-width="3"/><text x="1340" y="178" class="txt" font-weight="700">PCIe AER</text><text x="1340" y="215" class="txt-muted" font-size="22">ERR_COR / NONFATAL / FATAL</text>
+      <rect x="1120" y="400" width="440" height="110" rx="14" class="acc" stroke-width="3"/><text x="1340" y="440" class="txt" font-weight="700"><tspan class="zh">Poison（隨資料）</tspan><tspan class="en">Poison (with the data)</tspan></text><text x="1340" y="480" class="txt-muted" font-size="22"><tspan class="zh">及／或 Event Record（中斷依設定）</tspan><tspan class="en">and/or event record (interrupt per policy)</tspan></text>
+    </g>
+    <g class="s-acc" stroke-width="4" fill="none">
+      <path d="M400 95 L1110 170" marker-end="url(#a4)"/>
+      <path d="M400 275 L552 275" marker-end="url(#a4)"/>
+      <path d="M960 260 L1110 210" marker-end="url(#a4)"/>
+      <path d="M400 455 L1110 455" marker-end="url(#a4)"/>
+    </g>
+    <text x="1040" y="345" text-anchor="middle" class="txt" font-size="22"><tspan class="zh">升級為 UIE／CIE</tspan><tspan class="en">escalated as UIE/CIE</tspan></text>
+    <text x="760" y="110" text-anchor="middle" class="txt" font-size="22"><tspan class="zh">標準 PCIe AER（受 Mask 控制）</tspan><tspan class="en">standard PCIe AER (subject to masks)</tspan></text>
+  </svg></div>
+  <aside class="notes">
+    <p class="zh">錯誤走三條路到主機。CXL.io 錯誤就是 PCIe 錯誤，照 AER 規則分類並回報。CXL.cachemem 錯誤在 PCIe AER 裡沒有對應的位元，所以先記錄在 CXL RAS Capability 裡，再升級成 PCIe 的內部錯誤，也就是不可更正的 UIE 或可更正的 CIE，透過 CXL.io 的 AER 回報。記憶體媒體錯誤則以 Poison 跟著資料走，也可以寫成 Event Record，是否發中斷看設定。這些回報都受 Mask 控制，RCD 模式則經過 RCEC。</p>
+    <p class="en">Errors take three paths to the host. CXL.io errors are just PCIe errors, classified and reported under AER rules. CXL.cachemem errors have no bits in PCIe AER, so they are first logged in the CXL RAS capability, then escalated as PCIe internal errors, uncorrectable UIE or corrected CIE, and reported through CXL.io AER. Memory media errors travel as poison with the data and may also be logged as event records, with interrupts per policy. All of this is subject to masks, and RCD mode goes through an RCEC.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">Viral 與 Isolation 各有條件</span><span class="en">Viral and isolation apply under defined conditions</span></h2>
-  <div class="card phy"><p class="zh">Viral 用來限制更廣泛的嚴重錯誤影響。Isolation 的目的是處理裝置無回應等狀況並維持系統可處理性，必須確認裝置與平台支援。</p><p class="en">Viral is for wider propagation or containment of serious conditions. Isolation addresses conditions such as nonresponsive devices and requires support in the device and platform path.</p></div>
-  <aside class="notes"><p class="zh">Viral 用來限制更廣泛的嚴重錯誤影響。Isolation 的目的是處理裝置無回應等狀況並維持系統可處理性，必須確認裝置與平台支援。</p><p class="en">Viral is for wider propagation or containment of serious conditions. Isolation addresses conditions such as nonresponsive devices and requires support in the device and platform path.</p></aside>
+  <h2><span class="zh">CXL RAS Capability：cachemem 版的 AER</span><span class="en">CXL RAS Capability: AER for cachemem</span></h2>
+  <table class="small">
+    <tr><th>Offset</th><th><span class="zh">暫存器</span><span class="en">Register</span></th><th><span class="zh">重點</span><span class="en">Key point</span></th></tr>
+    <tr><td class="mono">00h</td><td>Uncorrectable Error Status</td><td><span class="zh">RW1CS：Mem_Data_Parity、Poison_Received、Receiver_Overflow…</span><span class="en">RW1CS: Mem_Data_Parity, Poison_Received, Receiver_Overflow…</span></td></tr>
+    <tr><td class="mono">04h</td><td>Uncorrectable Error Mask</td><td><span class="zh">設 1：不記錄、不存 Header、不發訊號</span><span class="en">1 = no status, no header log, no signalling</span></td></tr>
+    <tr><td class="mono">08h</td><td>Uncorrectable Error Severity</td><td><span class="zh">1 = Fatal → 若 Viral 已啟用就觸發 Viral；<b>不決定</b> ERR_FATAL／NONFATAL</span><span class="en">1 = Fatal → triggers Viral if enabled; <b>doesn't pick</b> ERR_FATAL/NONFATAL</span></td></tr>
+    <tr><td class="mono">0Ch／10h</td><td>Correctable Status / Mask</td><td><span class="zh">Mem_Data_ECC、CRC／Retry Threshold（僅 68B Flit）、Poison 收到…</span><span class="en">Mem_Data_ECC, CRC/Retry threshold (68B flit only), poison received…</span></td></tr>
+    <tr><td class="mono">14h</td><td>Error Capabilities and Control</td><td><span class="zh">First_Error_Pointer；Poison_Enabled（1 = 收到 Poison 算可更正）</span><span class="en">First_Error_Pointer; Poison_Enabled (1 = received poison is correctable)</span></td></tr>
+    <tr><td class="mono">18h</td><td>Header Log</td><td><span class="zh">512 bit：First_Error_Pointer 那筆錯誤的相關資訊（依錯誤而定）</span><span class="en">512 bits: error-specific info for the error at First_Error_Pointer</span></td></tr>
+  </table>
+  <aside class="notes">
+    <p class="zh">如果你懂 PCIe AER，這個結構會很眼熟。狀態、遮罩、嚴重度、控制和 Header Log 都有。要特別注意兩點。第一，Severity 設成 Fatal 時，如果 Viral 已啟用就會觸發 Viral，但它不決定 CXL.io 送的是 ERR_FATAL 還是 ERR_NONFATAL。第二，Switch 和一般裝置的 Poison_Enabled 固定為 1，收到 Poison 只算可更正事件，真正的處理交給資料的使用者。</p>
+    <p class="en">If you know PCIe AER, this structure looks familiar: status, mask, severity, control and a header log. Two points stand out. First, when severity is fatal and viral is enabled, a viral indication is generated, but this register doesn't choose between ERR_FATAL and ERR_NONFATAL on CXL.io. Second, Poison_Enabled is hardwired to one in switches and ordinary devices, so receiving poison is just a correctable event; the real handling belongs to the data's consumer.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">恢復流程需要可觀測資料</span><span class="en">Recovery depends on observable evidence</span></h2>
-  <div class="card sw"><p class="zh">同時保存裝置錯誤日誌、上游 Port 紀錄、地址區域、時間及復原結果。以可重現的受控案例檢查是否收到預期通報和恢復動作。</p><p class="en">Save device errors, upstream port records, affected address ranges, timing, and recovery outcomes. Use a controlled scenario to check for the expected reporting and recovery behavior.</p></div>
-  <aside class="notes"><p class="zh">同時保存裝置錯誤日誌、上游 Port 紀錄、地址區域、時間及復原結果。以可重現的受控案例檢查是否收到預期通報和恢復動作。</p><p class="en">Save device errors, upstream port records, affected address ranges, timing, and recovery outcomes. Use a controlled scenario to check for the expected reporting and recovery behavior.</p></aside>
+  <h2><span class="zh">記憶體錯誤怎麼處理</span><span class="en">Handling memory errors</span></h2>
+  <table class="small">
+    <tr><th><span class="zh">情況（§12.2.3.1）</span><span class="en">Case (§12.2.3.1)</span></th><th><span class="zh">裝置該做什麼</span><span class="en">What the device does</span></th></tr>
+    <tr><td><span class="zh">Demand 存取時的不可更正錯誤</span><span class="en">Uncorrectable error on a demand access</span></td><td><span class="zh">回傳帶 <b>Poison</b> 的資料，<b>不要</b>同時發不可更正錯誤；由使用者處理</span><span class="en">Return the data with <b>poison</b>; <b>don't</b> also signal an uncorrected error; the consumer handles it</span></td></tr>
+    <tr><td><span class="zh">非 Demand 的 UE（例：Patrol Scrub）、可更正錯誤</span><span class="en">Non-demand UE (e.g. patrol scrub), corrected errors</span></td><td><span class="zh">有 Memory Error Logging 強化：寫 Event Record；沒有：MSI／MSI-X 通知驅動</span><span class="en">With the logging enhancements: write an event record; without: MSI/MSI-X to the driver</span></td></tr>
+    <tr><td><span class="zh">無法解碼的 CXL.mem 位址</span><span class="en">Undecodable CXL.mem address</span></td><td><span class="zh">沒有 HDM Decoder 的元件：丟掉寫入、讀取回全 1</span><span class="en">Components without HDM decoders: drop writes, return all 1s on reads</span></td></tr>
+  </table>
+  <p class="small muted" style="margin-top:20px"><span class="zh">一般 Event Log 四種：Informational／Warning／Failure／Fatal（另有 Dynamic Capacity Event Log）；Get Event Records（0100h）讀、Clear Event Records（0101h）刪；紀錄是 Sticky。</span><span class="en">Four general event logs: Informational / Warning / Failure / Fatal (plus a Dynamic Capacity log); read with Get Event Records (0100h), remove with Clear Event Records (0101h); records are sticky.</span></p>
+  <aside class="notes">
+    <p class="zh">第 12.2.3 節的核心只有一句話：裝置回傳已知是壞的資料時，必須在使用之前或使用當下讓使用者知道。記憶體錯誤分三種情況。Demand 讀取遇到不可更正錯誤，就回傳帶 Poison 的資料，不要另外發不可更正錯誤。Patrol Scrub 找到的錯誤和可更正錯誤，則寫成 Event Record 或用中斷通知驅動。沒有 HDM Decoder 的元件遇到無法解碼的位址，寫入丟掉、讀取回全 1。</p>
+    <p class="en">The core of section 12.2.3 is one sentence: whenever a device returns data known to be bad, it must make the consumer aware before or at the time of use. Memory errors fall into three cases. An uncorrectable error on a demand read returns the data with poison, without also signalling an uncorrected error. Errors found by patrol scrub, and corrected errors, become event records or an interrupt to the driver. A component without HDM decoders drops writes to an undecodable address and reads back all ones.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
-  <div class="card ok"><p class="zh">Poison 可以標示問題資料，讓使用端依錯誤流程處理。Viral 是特定條件下的圍堵機制，影響範圍較大。遇到實際事件要對照錯誤來源與平台策略。</p><p class="en">Poison marks affected data so its consumer can follow the error-handling path. Viral is a wider containment mechanism under specific conditions. For a real incident, check the source and platform policy.</p></div>
-  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">裝置讀取媒體</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Device reads media</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">遇不可修正</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Uncorrectable data</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">標記受損資料</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Mark affected data</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">傳遞 Poison</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Propagate poison</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">主機處理錯誤</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Host error handling</text></svg></div>
-  <aside class="notes"><p class="zh">Poison 可以標示問題資料，讓使用端依錯誤流程處理。Viral 是特定條件下的圍堵機制，影響範圍較大。遇到實際事件要對照錯誤來源與平台策略。</p><p class="en">Poison marks affected data so its consumer can follow the error-handling path. Viral is a wider containment mechanism under specific conditions. For a real incident, check the source and platform policy.</p></aside>
+  <h2><span class="zh">對照你的預測</span><span class="en">Check your prediction</span></h2>
+  <div class="cols">
+    <div class="card ok">
+      <h3><span class="zh">答案：(2) 回傳 Poison</span><span class="en">Answer: (2) return poison</span></h3>
+      <p class="small"><span class="zh">Demand 讀取遇到 UE，裝置回傳 Poison，並且「不應該同時發出不可更正錯誤」（§12.2.3.1）。要不要殺掉行程、退休這一頁，由使用者（主機）決定。</span><span class="en">On a UE during a demand read, the device returns poison and "should not signal an uncorrected error along with the poison" (§12.2.3.1). Whether to kill a process or retire the page is the consumer's (host's) call.</span></p>
+    </div>
+    <div class="card warn">
+      <h3><span class="zh">為什麼不是 (1) 或 (3)？</span><span class="en">Why not (1) or (3)?</span></h3>
+      <ul class="small zh"><li>(1)：錯誤已經隨資料告知使用者，再發 AER 是重複</li><li>(3)：Viral 是給 <b>Uncorrected_Fatal</b> 錯誤（且 Viral 已啟用）</li><li>CPU 真的用到 Poison 時，由主機記錄並回報</li></ul>
+      <ul class="small en"><li>(1): the consumer is already told via the data; AER would duplicate it</li><li>(3): Viral is for <b>Uncorrected_Fatal</b> errors (with Viral enabled)</li><li>If a core actually consumes the poison, the host logs and signals it</li></ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">來對答案。正確答案是第二個，回傳 Poison。規格明確說，Demand 讀取遇到不可更正錯誤時，裝置回傳 Poison，而且不應該同時發出不可更正錯誤。要殺掉哪個行程、要不要退休這一頁記憶體，是使用者，也就是主機的決定。第一個答案多此一舉，第三個太過頭了：Viral 是留給 Uncorrected Fatal 的致命錯誤，而且要先啟用。CPU 真的用到這筆 Poison 時，由主機記錄並回報。</p>
+    <p class="en">Let's check. The answer is two: return poison. The spec says plainly that on an uncorrectable error during a demand read, the device returns poison and should not also signal an uncorrected error. Which process to kill, and whether to retire that page, is the consumer's decision, meaning the host's. Answer one is redundant, and answer three goes too far: viral is reserved for uncorrected fatal errors, and only when enabled. If a core actually consumes the poison, the host logs and signals it.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
-  <div class="card warn"><p class="zh">錯誤紀錄應搭配什麼資訊定位？</p><p class="en">What helps correlate separate error records?</p></div>
-  <p class="zh">主機收到上報時，應區分錯誤記錄、資料受損及圍堵措施，再選擇恢復路徑。</p><p class="en">When an event is reported, identify the log entry, affected data, and containment action before choosing a recovery path.</p>
-  <aside class="notes"><p class="zh">錯誤紀錄應搭配什麼資訊定位？主機收到上報時，應區分錯誤記錄、資料受損及圍堵措施，再選擇恢復路徑。這一題的答案是時間、路徑與位址範圍。</p><p class="en">What helps correlate separate error records? When an event is reported, identify the log entry, affected data, and containment action before choosing a recovery path. The answer is Time, path, and address range.</p></aside>
+  <h2><span class="zh">Poison 與 Viral：兩種圍堵範圍</span><span class="en">Poison vs Viral: two containment scopes</span></h2>
+  <table class="small">
+    <tr><th></th><th>Poison</th><th>Viral</th></tr>
+    <tr><td><span class="zh">範圍</span><span class="en">Scope</span></td><td><span class="zh">一筆資料（以 64B 追蹤）</span><span class="en">One piece of data (tracked at 64B)</span></td><td><span class="zh">一致性領域（主機向下全傳；Switch 以 VCS 為界）</span><span class="en">Coherency domain (host spreads it downstream; switches per VCS)</span></td></tr>
+    <tr><td><span class="zh">觸發</span><span class="en">Trigger</span></td><td><span class="zh">已知壞或可疑的資料</span><span class="en">Data known bad or suspect</span></td><td><span class="zh">Uncorrected_Fatal（且 Viral 已啟用）</span><span class="en">Uncorrected_Fatal (with Viral enabled)</span></td></tr>
+    <tr><td><span class="zh">協定</span><span class="en">Protocols</span></td><td>CXL.io + CXL.cachemem</td><td><span class="zh">只有 CXL.cachemem</span><span class="en">CXL.cachemem only</span></td></tr>
+    <tr><td><span class="zh">誰決定</span><span class="en">Who decides</span></td><td><span class="zh">資料的使用者</span><span class="en">The data's consumer</span></td><td><span class="zh">每個元件依規則圍堵</span><span class="en">Every component contains by rule</span></td></tr>
+    <tr><td><span class="zh">之後的資料</span><span class="en">Later data</span></td><td><span class="zh">其他資料仍可信</span><span class="en">Other data still trusted</span></td><td><span class="zh">裝置宣告 Viral 後回的 cachemem 資料都可疑</span><span class="en">cachemem data returned after the device goes Viral is suspect</span></td></tr>
+    <tr><td><span class="zh">結束</span><span class="en">Ends</span></td><td><span class="zh">寫入好資料／Clear Poison（選用）</span><span class="en">Overwrite with good data / Clear Poison (optional)</span></td><td><span class="zh">Conventional Reset</span><span class="en">Conventional reset</span></td></tr>
+  </table>
+  <aside class="notes">
+    <p class="zh">Poison 和 Viral 的差別在範圍。Poison 以資料為單位，每個 S2M DRS、M2S RwD、D2H 和 H2D Data 的 Header 都有 Poison 位元，意思是這一塊壞了，別用，誰收到誰處理，其他資料仍然可信。Viral 以領域為單位：發生致命錯誤時，已經不知道哪些資料被污染，只好宣告整個領域都不可信，裝置宣告 Viral 之後回傳的 cachemem 資料都可疑，直到 Conventional Reset 為止。</p>
+    <p class="en">The difference between poison and viral is scope. Poison is per piece of data: the S2M DRS, M2S RwD, D2H and H2D data headers each carry a poison bit meaning this chunk is bad, don't use it; the receiver handles it, and other data stays trusted. Viral is per domain: after a fatal error nobody knows which data is polluted, so the whole domain is declared untrustworthy, and cachemem data a device returns after going viral is suspect until a conventional reset.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
-  <p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
-  <ul><li><span class="mono">§12.1–12.3</span> <span class="zh">先判斷 RAS、錯誤記錄和 Isolation 的適用範圍。</span><span class="en">Identify applicable RAS features, error logging, and isolation.</span></li><li><span class="mono">§12.4–12.6</span> <span class="zh">查 Viral、維護以及具備支援的測試功能。</span><span class="en">Look up Viral, maintenance, and supported test facilities.</span></li></ul>
-  <p class="zh">接著閱讀第 11 章。</p><p class="en">Continue with Chapter 11.</p>
-  <aside class="notes"><p class="zh">先判斷 RAS、錯誤記錄和 Isolation 的適用範圍。查 Viral、維護以及具備支援的測試功能。接著閱讀第 11 章。</p><p class="en">Identify applicable RAS features, error logging, and isolation. Look up Viral, maintenance, and supported test facilities. Continue with Chapter 11.</p></aside>
+  <h2><span class="zh">Viral 的規則</span><span class="en">Viral rules</span></h2>
+  <div class="cols">
+    <div class="card warn">
+      <h3><span class="zh">啟用與觸發</span><span class="en">Enable and trigger</span></h3>
+      <ul class="small zh"><li>平台在開機時決定啟用；裝置端是 DVSEC CXL Control 的 <b>Viral_Enable</b>（bit 14）</li><li>啟用後偵測到 Uncorrected_Fatal 就產生 Viral</li><li>Viral <b>不取代</b> AER：兩者都要發</li><li>雙向傳播：Viral 必須早於任何可能受影響的資料</li></ul>
+      <ul class="small en"><li>The platform enables it at boot; on a device it's <b>Viral_Enable</b> (bit 14) in DVSEC CXL Control</li><li>Once enabled, any Uncorrected_Fatal error generates Viral</li><li>Viral <b>doesn't replace</b> AER: both are sent</li><li>Spreads both ways, ahead of any potentially affected data</li></ul>
+    </div>
+    <div class="card dll">
+      <h3><span class="zh">怎麼傳、怎麼清</span><span class="en">Transport and clearing</span></h3>
+      <ul class="small zh"><li>68B Flit：強制下一個 Flit CRC 錯誤，Viral 位元放在 RETRY.Ack</li><li>256B Flit：送 Viral Control Flit；MLD 兩種模式都帶 LD-ID Vector</li><li>Switch 以 VCS 為單位傳播，其他 VCS 不受影響</li><li>Viral 狀態只有 Conventional Reset 能解除；Viral_Status（RW1CS）只是歷史紀錄</li></ul>
+      <ul class="small en"><li>68B flit: force a CRC error on the next flit; carry Viral in RETRY.Ack</li><li>256B flit: send a Viral control flit; MLDs carry an LD-ID vector in both modes</li><li>Switches spread it per VCS; other VCSs are unaffected</li><li>Only a conventional reset ends the Viral condition; Viral_Status (RW1CS) is just a record</li></ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">Viral 必須由平台在開機時決定啟用，裝置端是 DVSEC 裡的 Viral_Enable。啟用後，只要偵測到 Uncorrected Fatal 錯誤就會產生 Viral，但它不取代 AER，兩者都要發。Viral 雙向傳播，而且必須比可能受影響的資料先到。在 68B Flit 模式，它藉由強制 CRC 錯誤和 Retry 流程傳遞；在 256B 模式則送專用的控制 Flit。Switch 以 VCS 為單位傳播，只有 Conventional Reset 能解除 Viral 狀態。</p>
+    <p class="en">The platform must choose to enable viral at boot; on a device that's Viral_Enable in the DVSEC. Once enabled, any uncorrected fatal error generates viral, but it doesn't replace AER: both are sent. Viral spreads in both directions and must arrive before any data that may be affected. In 68B flit mode it rides a forced CRC error and the retry flow; in 256B mode a dedicated control flit carries it. Switches spread it per VCS, and only a conventional reset ends the viral condition.</p>
+  </aside>
 </section>
+
+<section class="slide">
+  <h2><span class="zh">裝置收到 Viral 之後</span><span class="en">What a device does on Viral</span></h2>
+  <div class="cols">
+    <div class="card phy">
+      <h3><span class="zh">不讓壞資料落地</span><span class="en">Stop bad data from landing</span></h3>
+      <ul class="small zh"><li>丟掉寫到 Persistent HDM 的寫入</li><li>回應裡的 MetaField 一律設為 No-Op</li><li>Set Shutdown State 從 dirty 改 clean → Internal Error</li><li>GPF 流程後不把 Shutdown State 標成 clean</li><li>接著（或可能通往）永久儲存的裝置要自我隔離</li></ul>
+      <ul class="small en"><li>Drop writes to persistent HDM ranges</li><li>Set MetaField to No-Op in responses that carry it</li><li>Fail Set Shutdown State dirty→clean with Internal Error</li><li>Don't mark Shutdown State clean after a GPF flow</li><li>A device that may lead to permanent storage self-isolates</li></ul>
+    </div>
+    <div class="card tl">
+      <h3><span class="zh">讓主機繼續動</span><span class="en">Keep the host moving</span></h3>
+      <ul class="small zh"><li>一定要回 Completion</li><li>繼續回應 Snoop</li><li>完成對主機記憶體的待處理寫入</li><li>完成揮發性記憶體的讀寫</li><li>Viral 之前已完成的 Persistent 寫入仍要 Commit</li></ul>
+      <ul class="small en"><li>Always return a completion</li><li>Keep responding to snoops</li><li>Complete pending writes to host memory</li><li>Complete reads and writes to volatile memory</li><li>Still commit persistent writes completed before Viral</li></ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">第 12.4.2 節列出裝置進入 Viral 後的義務，注意它的平衡。一方面不讓壞資料落地：丟掉寫到 Persistent 記憶體的寫入，不把 Shutdown State 標成乾淨，接著永久儲存的裝置要自我隔離。另一方面要讓主機繼續動：一定要回 Completion，繼續回應 Snoop，完成揮發性記憶體的讀寫。如果裝置乾脆不回應，主機會一路逾時，反而無法診斷和有序地重置。</p>
+    <p class="en">Section 12.4.2 lists a device's duties once viral, and notice the balance. On one side, stop bad data from landing: drop writes to persistent memory, don't mark the shutdown state clean, and self-isolate if attached to permanent storage. On the other side, keep the host moving: always return completions, keep answering snoops, and finish reads and writes to volatile memory. A device that simply stopped responding would cascade the host into timeouts and prevent diagnosis and an orderly reset.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">Isolation：裝置不回應時 Root Port 代答</span><span class="en">Isolation: the root port answers for a silent device</span></h2>
+  <div class="cols">
+    <div class="card sw">
+      <h3><span class="zh">兩種觸發（各協定分開啟用，§8.2.4.24）</span><span class="en">Two triggers (enabled per protocol, §8.2.4.24)</span></h3>
+      <ul class="small zh"><li><b>Link Down</b>：啟用後無條件觸發</li><li><b>交易逾時</b>：CXL.cache／CXL.mem 各自啟用；可程式化時 Range A 50 µs–10 ms（預設）…D 4–64 s</li><li>D2H Data 準時到但 D2H Rsp 沒到，也算逾時</li></ul>
+      <ul class="small en"><li><b>Link Down</b>: triggers unconditionally once enabled</li><li><b>Transaction timeout</b>: per CXL.cache / CXL.mem; if programmable, Range A 50 µs–10 ms (default)…D 4–64 s</li><li>D2H Data on time but no D2H Rsp still counts as a timeout</li></ul>
+    </div>
+    <div class="card dll">
+      <h3><span class="zh">Root Port 怎麼代答（§12.3.1–12.3.2）</span><span class="en">How the root port answers (§12.3.1–12.3.2)</span></h3>
+      <ul class="small zh"><li>CXL.mem 讀：同步例外（例如帶 Poison 的資料）</li><li>CXL.mem 寫：合成 Completion（實作而定，例如 NDR）</li><li>Snoop：可能是 Exclusive 擁有者 → 視為 Poison；只可能 S／I → Invalid</li><li>離開：RP Busy 清除後軟體清 Isolation Status；重新列舉前 Link 要經過 Link Down</li></ul>
+      <ul class="small en"><li>CXL.mem read: synchronous exception (e.g. poisoned data)</li><li>CXL.mem write: synthesized completion (implementation-specific, e.g. NDR)</li><li>Snoop: possible exclusive owner → poison; only S/I → Invalid</li><li>Exit: clear Isolation Status once RP Busy clears; Link Down before re-enumeration</li></ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">CXL.mem 讀取就是 CPU 的 Load，如果裝置死掉不回應，核心會卡住，甚至拖垮整台主機。Isolation 是 Root Port 的選用能力：觸發後，它停止那個協定的流量，替所有待處理和之後的交易合成回應。觸發條件有兩個：Link Down，以及可設定的交易逾時。讀取得到同步例外，寫入得到合成的完成。要離開必須由軟體清除狀態，並讓 Link 經過 Link Down 再重新列舉。</p>
+    <p class="en">A CXL.mem read is a CPU load; if the device dies and never answers, the core stalls and can take down the whole host. Isolation is an optional root-port capability: once triggered, the root port halts that protocol's traffic and synthesizes responses for all pending and later transactions. There are two triggers: link down, and a configurable transaction timeout. Reads get a synchronous exception; writes get a synthesized completion. To exit, software clears the status and the link goes through link down before re-enumeration.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">維護操作與錯誤注入</span><span class="en">Maintenance and error injection</span></h2>
+  <div class="cols">
+    <table class="small">
+      <tr><th><span class="zh">類別（表 8-125）</span><span class="en">Class (Table 8-125)</span></th><th><span class="zh">內容</span><span class="en">What it does</span></th></tr>
+      <tr><td class="mono">01h PPR</td><td><span class="zh">Soft PPR（斷電失效；資料保留才可在執行期做）／Hard PPR（永久；DRAM 只能開機時做）</span><span class="en">Soft PPR (lost on power cycle; runtime only if data is retained) / Hard PPR (permanent; boot-only for DRAM)</span></td></tr>
+      <tr><td class="mono">02h Sparing</td><td><span class="zh">Cacheline／Row／Bank／Rank，同一 DPA 換成好的記憶體</span><span class="en">Cacheline / row / bank / rank: good memory at the same DPA</span></td></tr>
+      <tr><td class="mono">03h Built-in Test</td><td><span class="zh">要求裝置做媒體測試</span><span class="en">Ask the device to run media tests</span></td></tr>
+    </table>
+    <div class="card acc">
+      <h3><span class="zh">要記住的規則</span><span class="en">Rules to remember</span></h3>
+      <ul class="small zh"><li>Event Record 可設 Maintenance Needed，建議類別</li><li>主機用 Perform Maintenance（0600h）執行</li><li>PPR 中無法正確處理 CXL.mem：讀回 Poison、寫入丟掉並回 NDR</li><li>錯誤注入（§12.6）：cache／mem UC、Link 可更正、CXL.mem 指定位址讀回 Poison</li></ul>
+      <ul class="small en"><li>Event records can flag Maintenance Needed and suggest a class</li><li>The host runs it with Perform Maintenance (0600h)</li><li>If CXL.mem can't be served during PPR: reads return poison, writes are dropped with NDR</li><li>Error injection (§12.6): cache/mem UC, link correctable, poison on CXL.mem reads at an address</li></ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">RAS 不只是處理錯誤，也包括修復。裝置可以在 Event Record 裡標示需要維護，並建議類別，主機再用 Perform Maintenance 指令執行。PPR 把壞掉的 DRAM Row 換成備用 Row；Sparing 把壞的部分換成好的記憶體，位址不變。PPR 期間如果無法正確處理請求，讀取回 Poison，寫入丟掉。另外，為了驗證系統，Port 建議實作錯誤注入，例如在指定位址回傳 Poison。</p>
+    <p class="en">RAS isn't only about handling errors; it also covers repair. A device can flag Maintenance Needed in an event record and suggest a class, and the host runs it with the Perform Maintenance command. PPR swaps a failing DRAM row for a spare; sparing replaces a failing portion with good memory at the same address. If requests can't be served correctly during PPR, reads return poison and writes are dropped. For validation, ports should also implement error injection, such as returning poison at a chosen address.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">常見誤解</span><span class="en">Common misconceptions</span></h2>
+  <ul class="small zh">
+    <li>❌ Viral 是另一種錯誤回報 → ✅ 它是圍堵機制；偵測者照樣走 AER</li>
+    <li>❌ 收到 Poison 就是不可更正錯誤 → ✅ Poison_Enabled = 1 時記為可更正</li>
+    <li>❌ Severity = Fatal 就會送 ERR_FATAL → ✅ 它分類 Fatal／Non-fatal，並決定（啟用時）是否觸發 Viral</li>
+    <li>❌ FLR 或 CXL Reset 能清除 Viral → ✅ 只有 Conventional Reset</li>
+    <li>❌ Isolation 會自己恢復 → ✅ 軟體清狀態；重新列舉前要 Link Down</li>
+    <li>❌ Viral 時裝置應停止回應 → ✅ 一定要回應，只是不讓新的壞資料落地</li>
+  </ul>
+  <ul class="small en">
+    <li>❌ Viral is another way to report errors → ✅ it contains; the detector still uses AER</li>
+    <li>❌ Received poison is uncorrectable → ✅ with Poison_Enabled = 1 it's logged as correctable</li>
+    <li>❌ Severity = Fatal sends ERR_FATAL → ✅ it classifies Fatal/Non-fatal and gates Viral (if enabled)</li>
+    <li>❌ FLR or CXL Reset clears Viral → ✅ only a conventional reset does</li>
+    <li>❌ Isolation recovers by itself → ✅ software clears status; Link Down before re-enumeration</li>
+    <li>❌ On Viral a device should go silent → ✅ keep responding; just don't persist new writes</li>
+  </ul>
+  <aside class="notes">
+    <p class="zh">整理常見誤解。第一，Viral 不是回報方式，而是圍堵機制，偵測者照樣走 AER。第二，一般裝置收到 Poison 記為可更正，處理交給使用者。第三，Severity 把錯誤分成 Fatal 或 Non-fatal，並在 Viral 啟用時決定是否觸發，但不決定送哪種 ERR 訊息。第四，FLR 和 CXL Reset 都清不掉 Viral。第五，Isolation 不會自己恢復。第六，Viral 時裝置一定要繼續回應，只是不讓之後的寫入落到永久儲存。</p>
+    <p class="en">Let's list the common misconceptions. First, viral isn't a reporting method but a containment mechanism; the detector still uses AER. Second, ordinary devices log received poison as correctable, leaving the handling to the consumer. Third, severity classifies errors as fatal or non-fatal and gates viral when enabled, but doesn't pick the ERR message. Fourth, neither FLR nor CXL reset clears viral. Fifth, isolation doesn't recover by itself. Sixth, a viral device must keep responding; it just stops persisting new writes.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">回到規格：該讀哪裡</span><span class="en">Back to the spec: what to read</span></h2>
+  <table>
+    <tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">重點</span><span class="en">Focus</span></th></tr>
+    <tr><td>§12.1–12.2.1</td><td><span class="zh">表 12-1、兩類錯誤、UIE／CIE 回報</span><span class="en">Table 12-1, two error classes, UIE/CIE reporting</span></td></tr>
+    <tr><td>§12.2.3</td><td><span class="zh">Poison、Viral 定義、記憶體錯誤、Event Log 強化</span><span class="en">Poison and Viral, memory errors, logging enhancements</span></td></tr>
+    <tr><td>§12.3–12.4</td><td><span class="zh">Isolation 規則；Viral 與 Switch／裝置的義務</span><span class="en">Isolation rules; Viral and switch/device duties</span></td></tr>
+    <tr><td>§8.2.4.17, §8.2.4.24</td><td><span class="zh">RAS Capability 與 Timeout／Isolation 暫存器（查表用）</span><span class="en">RAS capability and timeout/isolation registers (look up)</span></td></tr>
+  </table>
+  <p class="small muted" style="margin-top:24px"><span class="zh">下一章：安全性 →</span><span class="en">Next: security →</span></p>
+  <aside class="notes">
+    <p class="zh">現在可以回到規格了。先讀 12.1 到 12.2.1 節，掌握表 12-1 和 UIE、CIE 的回報方式。接著讀 12.2.3 節的 Poison、Viral 和記憶體錯誤處理。然後是 12.3 的 Isolation 和 12.4 的 Viral 規則。暫存器細節在 8.2.4.17 和 8.2.4.24 節，需要時再查。下一章我們看 CXL 的安全性：IDE、TSP，以及機密運算怎麼延伸到 CXL 記憶體。</p>
+    <p class="en">Now you're ready for the spec. Start with sections 12.1 through 12.2.1 for Table 12-1 and UIE/CIE reporting. Then read 12.2.3 on poison, viral and memory errors, followed by isolation in 12.3 and the viral rules in 12.4. Register details live in 8.2.4.17 and 8.2.4.24; look them up when needed. Next chapter covers CXL security: IDE, TSP, and how confidential computing extends to CXL memory.</p>
+  </aside>
+</section>
+
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/slides.js"></script>

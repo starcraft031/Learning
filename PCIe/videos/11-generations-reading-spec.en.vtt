@@ -1,79 +1,421 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:04.024
-This chapter looks at generations & how to read the spec.
+1
+00:00:00.000 --> 00:00:01.926
+Welcome to the final chapter.
 
-00:00:04.107 --> 00:00:11.450
-Gen1→Gen8 speeds and encodings, electrical overview, and how to navigate a 2000-page spec.
+2
+00:00:01.926 --> 00:00:09.031
+First we'll see how each PCIe generation raised bandwidth: from 8b/10b and 128b/130b to PAM4 and Flit Mode.
 
-00:00:12.000 --> 00:00:16.019
-Two cards advertise PCIe 6.0.
+3
+00:00:09.031 --> 00:00:14.742
+Then we'll learn to compute bandwidth, separate the bound from what you'll really get,
 
-00:00:16.102 --> 00:00:20.916
-How do you tell whether they will run at the same speed and bandwidth in one host?
+4
+00:00:14.742 --> 00:00:18.062
+and read a link's negotiated speed from registers.
 
-00:00:21.400 --> 00:00:25.434
-A Base Specification revision identifies a rule set.
+5
+00:00:18.062 --> 00:00:22.711
+Finally, we'll look at how this spec of over 2,200 pages is organized,
 
-00:00:25.517 --> 00:00:29.036
-Link Status reports the trained speed and width.
+6
+00:00:22.711 --> 00:00:26.496
+and how to trace a question all the way to the registers.
 
-00:00:29.119 --> 00:00:31.448
-Record both for a deployment.
+7
+00:00:27.200 --> 00:00:29.300
+Let's start with a prediction.
 
-00:00:32.000 --> 00:00:45.192
-For 32 GT/s, x4, and 128b/130b, multiply by four lanes and the ratio 128 over 130, then divide by
+8
+00:00:29.300 --> 00:00:35.809
+An NVMe SSD datasheet says PCIe 5.0 x4, and the marketing says about 16 gigabytes per second.
 
-00:00:45.276 --> 00:00:46.445
-eight.
+9
+00:00:35.809 --> 00:00:39.728
+One: is that one way, or both directions added together?
 
-00:00:46.528 --> 00:00:52.677
-The one-way upper bound after line coding is about 15.75 gigabytes per second.
+10
+00:00:39.728 --> 00:00:44.137
+Two: can sequential reads really reach 16 gigabytes per second?
 
-00:00:53.200 --> 00:01:01.318
-Actual payload rate also depends on headers, completion shape, packet size, credits, the platform
+11
+00:00:44.137 --> 00:00:49.317
+Three: what happens if you plug it into a slot that only supports 16 GT/s?
 
-00:01:01.401 --> 00:01:03.921
-path, and software.
+12
+00:00:49.317 --> 00:00:50.996
+Write down your answers;
 
-00:01:04.004 --> 00:01:08.123
-Hold direction and workload constant when comparing results.
+13
+00:00:50.996 --> 00:00:53.936
+we'll check them after the bandwidth math.
 
-00:01:08.600 --> 00:01:17.128
-Start with Chapter 1 for topology, 2 for transactions, 3 for replay, 4 for training, and 7 for
+14
+00:00:54.636 --> 00:00:57.431
+Everyday "Gen5" mixes two things.
 
-00:01:17.211 --> 00:01:18.821
-registers.
+15
+00:00:57.431 --> 00:01:02.344
+A spec revision, like Base 5.0 or 6.4, defines a rule set;
 
-00:01:18.904 --> 00:01:23.433
-Review revision history and relevant errata when changing baselines.
+16
+00:01:02.344 --> 00:01:07.596
+a data rate, like 32 GT/s, is how fast the link actually runs.
 
-00:01:24.000 --> 00:01:30.913
-Confirm both ends' capabilities, the trained speed and width, the active mode, and the workload
+17
+00:01:07.596 --> 00:01:12.594
+A device compliant with Base 6.4 may support only 2.5 GT/s.
 
-00:01:30.997 --> 00:01:32.691
-packet mix.
+18
+00:01:12.594 --> 00:01:18.947
+The spec itself says terms like "Gen3" are ambiguous and should be avoided.
 
-00:01:32.774 --> 00:01:37.593
-Distinguish one-way throughput, bidirectional total, and useful payload.
+19
+00:01:18.947 --> 00:01:26.316
+Also, GT/s means encoded bits per second in one direction of one lane, not useful data.
 
-00:01:38.200 --> 00:01:42.259
-What should a quoted x4 bandwidth bound first specify?
+20
+00:01:27.036 --> 00:01:30.217
+This table summarizes the rates.
 
-00:01:42.342 --> 00:01:46.291
-GT/s expresses a transfer rate per lane.
+21
+00:01:30.217 --> 00:01:37.972
+The first two generations used 8b/10b, where only 8 of every 10 bits are data.
 
-00:01:46.374 --> 00:01:55.152
-Before estimating useful GB/s, identify encoding, direction, lane count, and protocol overhead.
+22
+00:01:37.972 --> 00:01:44.932
+8 GT/s switched to 128b/130b, cutting overhead from 20% to about 1.5%,
 
-00:01:55.235 --> 00:01:58.674
-The answer is Direction, rate, and encoding.
+23
+00:01:44.932 --> 00:01:52.289
+so the raw rate rose only 1.6 times while usable bandwidth nearly doubled.
 
-00:01:59.200 --> 00:02:03.064
-Compare transfer rates, modulation, and coding.
+24
+00:01:52.289 --> 00:01:57.260
+16 and 32 GT/s kept 128b/130b and raised the rate,
 
-00:02:03.147 --> 00:02:07.956
-Check electrical conditions and revision changes against a pinned baseline.
+25
+00:01:57.260 --> 00:02:04.418
+adding tools such as lane margining at 16 GT/s and precoding at 32 GT/s.
 
-00:02:08.039 --> 00:02:11.793
-Return to the course home to revisit related chapters.
+26
+00:02:04.418 --> 00:02:07.998
+64 GT/s moved to PAM4 and Flit Mode.
+
+27
+00:02:07.998 --> 00:02:14.460
+128 GT/s belongs to PCIe 7.0, outside the 6.4 spec we're reading.
+
+28
+00:02:15.160 --> 00:02:20.849
+The key to 64 GT/s is PAM4: four voltage levels carry two bits per UI,
+
+29
+00:02:20.849 --> 00:02:26.782
+so the symbol rate matches 32 GT/s and channel loss doesn't double again.
+
+30
+00:02:26.782 --> 00:02:31.577
+The price is three small eyes and a much higher error rate.
+
+31
+00:02:31.577 --> 00:02:38.323
+The answer is the flit: a fixed 256 bytes, with 236 for TLPs plus DLP, CRC and ECC.
+
+32
+00:02:38.323 --> 00:02:43.850
+FEC corrects errors first, and only what it can't fix gets replayed.
+
+33
+00:02:43.850 --> 00:02:46.125
+64 GT/s is always Flit Mode;
+
+34
+00:02:46.125 --> 00:02:53.440
+lower rates use it when both ends and any retimers support it and it hasn't been disabled.
+
+35
+00:02:54.160 --> 00:03:01.332
+The one-way bound is simple: GT/s times lanes times encoding efficiency, divided by eight.
+
+36
+00:03:01.332 --> 00:03:05.795
+32 GT/s x4 is about 15.75 gigabytes per second, one way.
+
+37
+00:03:05.795 --> 00:03:08.266
+But that only removes encoding.
+
+38
+00:03:08.266 --> 00:03:11.135
+Real data also loses the TLP header;
+
+39
+00:03:11.135 --> 00:03:18.626
+in Non-Flit mode each TLP adds about 8 bytes of framing, sequence number and LCRC, plus DLLPs;
+
+40
+00:03:18.626 --> 00:03:23.248
+in Flit mode 20 of every 256 bytes go to DLP, CRC and ECC.
+
+41
+00:03:23.248 --> 00:03:31.696
+The smaller the payload, the bigger the header's share, which is why the Max_Payload_Size setting matters.
+
+42
+00:03:32.396 --> 00:03:33.353
+Let's check.
+
+43
+00:03:33.353 --> 00:03:38.935
+One: it's one way, about 15.75 gigabytes per second in each direction.
+
+44
+00:03:38.935 --> 00:03:39.572
+Two: no.
+
+45
+00:03:39.572 --> 00:03:44.915
+On a read, the SSD writes data into host memory with Memory Writes;
+
+46
+00:03:44.915 --> 00:03:53.686
+a 256-byte payload plus a 16-byte header and about 8 bytes of framing and LCRC caps it near 14.4 gigabytes per
+
+47
+00:03:53.686 --> 00:03:58.949
+second, and DLLPs, SKPs and device limits push real numbers lower.
+
+48
+00:03:58.949 --> 00:04:04.531
+Three: the link trains to the highest rate both ends support, 16 GT/s;
+
+49
+00:04:04.531 --> 00:04:08.996
+if it stays at x4, the bound halves, but it still works.
+
+50
+00:04:09.696 --> 00:04:16.563
+A link's speed, width and Flit Mode are negotiated by the two ends during training, with no software involved.
+
+51
+00:04:16.563 --> 00:04:20.932
+Every link starts at 2.5 GT/s and then changes speed through Recovery;
+
+52
+00:04:20.932 --> 00:04:25.677
+with poor signal quality it may settle at a lower speed or a narrower width.
+
+53
+00:04:25.677 --> 00:04:28.049
+So the datasheet number doesn't count.
+
+54
+00:04:28.049 --> 00:04:34.728
+Look at Current Link Speed and Negotiated Link Width in Link Status, and Flit Mode Status in Link Status 2.
+
+55
+00:04:35.428 --> 00:04:41.153
+Since Base 4.0 the electrical spec lives in its own Chapter 8: transmitter, receiver,
+
+56
+00:04:41.153 --> 00:04:43.106
+channel and reference clocks.
+
+57
+00:04:43.106 --> 00:04:49.909
+There are three clock architectures: common refclk, SRNS with separate clocks and no spread spectrum,
+
+58
+00:04:49.909 --> 00:04:54.219
+and SRIS with separate clocks using independent spread spectrum.
+
+59
+00:04:54.219 --> 00:05:00.820
+Two logical tools are related: the equalization procedure at 8 GT/s and above, and lane margining,
+
+60
+00:05:00.820 --> 00:05:04.187
+which measures receiver margin without leaving L0.
+
+61
+00:05:04.187 --> 00:05:07.420
+For most readers, Chapter 8 is look-up material.
+
+62
+00:05:08.128 --> 00:05:13.484
+The spec runs over 2,200 pages, so reading it cover to cover isn't realistic;
+
+63
+00:05:13.484 --> 00:05:16.058
+first learn what each chapter is for.
+
+64
+00:05:16.058 --> 00:05:18.145
+Chapter 1 is the introduction;
+
+65
+00:05:18.145 --> 00:05:22.805
+Chapters 2 to 4 are the transaction, data link and physical layers;
+
+66
+00:05:22.805 --> 00:05:24.892
+Chapter 5 is power management;
+
+67
+00:05:24.892 --> 00:05:27.883
+Chapter 6 is a grab bag of system features.
+
+68
+00:05:27.883 --> 00:05:30.040
+Chapter 7 holds most registers;
+
+69
+00:05:30.040 --> 00:05:34.561
+a few MMIO and virtualization registers live in Chapters 6 and 9.
+
+70
+00:05:34.561 --> 00:05:40.543
+A useful rule of thumb: behavior is in Chapters 2 to 6, registers mostly in Chapter 7,
+
+71
+00:05:40.543 --> 00:05:42.352
+and you usually need both.
+
+72
+00:05:43.052 --> 00:05:49.276
+When reading the spec, first tell the normative strengths apart: must and shall are mandatory,
+
+73
+00:05:49.276 --> 00:05:51.594
+should is advisory, may is allowed.
+
+74
+00:05:51.594 --> 00:05:58.613
+6.x adds MUST@FLIT, mandatory for components that support Flit Mode and strongly recommended for the rest.
+
+75
+00:05:58.613 --> 00:06:01.593
+Implementation Notes aren't part of the spec;
+
+76
+00:06:01.593 --> 00:06:02.785
+they only explain.
+
+77
+00:06:02.785 --> 00:06:09.142
+Watch register attributes too: HwInit is fixed after initialization, RW1C clears on writing one,
+
+78
+00:06:09.142 --> 00:06:11.459
+and anything ending in S is sticky.
+
+79
+00:06:11.459 --> 00:06:16.757
+Reserved bits come in two kinds: RsvdP must be written back with the value read,
+
+80
+00:06:16.757 --> 00:06:19.604
+while RsvdZ must always be written as zero.
+
+81
+00:06:20.352 --> 00:06:21.370
+Let's practice.
+
+82
+00:06:21.370 --> 00:06:26.869
+The question: may an endpoint disable Completion Timeout, and what's the default?
+
+83
+00:06:26.869 --> 00:06:32.436
+Completions are a transaction-layer concept, so start at section 2.8 in Chapter 2.
+
+84
+00:06:32.436 --> 00:06:37.188
+The default encoding, 0000b, means 50 microseconds to 50 milliseconds,
+
+85
+00:06:37.188 --> 00:06:41.465
+and Flit-capable components must land in 40 to 50 milliseconds.
+
+86
+00:06:41.465 --> 00:06:48.932
+Then jump to Device Capabilities 2 and Device Control 2 in Chapter 7: endpoints issuing their own Non-Posted o
+
+87
+00:06:48.932 --> 00:06:53.752
+r UIO Requests must support disabling, and VFs use their PF's settings.
+
+88
+00:06:53.752 --> 00:06:56.400
+Finally, cite the revision and section.
+
+89
+00:06:57.100 --> 00:07:00.042
+Let's list the common misconceptions.
+
+90
+00:07:00.042 --> 00:07:03.461
+First, 6.0 compliance doesn't mean 64 GT/s.
+
+91
+00:07:03.461 --> 00:07:07.437
+Second, GT/s counts encoded bits, not useful data.
+
+92
+00:07:07.437 --> 00:07:13.480
+Third, 128 gigabytes per second for x16 is the raw rate for both directions;
+
+93
+00:07:13.480 --> 00:07:16.263
+one way after encoding is about 63.
+
+94
+00:07:16.263 --> 00:07:21.113
+Fourth, PAM4 carries two bits per UI at the same symbol rate.
+
+95
+00:07:21.113 --> 00:07:24.930
+Fifth, Implementation Notes aren't requirements.
+
+96
+00:07:24.930 --> 00:07:33.676
+Sixth, reserved bits aren't always written as zero: RsvdP takes the value read, while RsvdZ always takes zero.
+
+97
+00:07:34.400 --> 00:07:35.990
+Finally, what to read.
+
+98
+00:07:35.990 --> 00:07:41.412
+Start with the front matter: documentation conventions, terms and acronyms,
+
+99
+00:07:41.412 --> 00:07:44.882
+and the register attribute table in section 7.4.
+
+100
+00:07:44.882 --> 00:07:51.026
+Then read Table 1-1 in section 1.2, Table 4-1 in Chapter 4, and the flit byte layout.
+
+101
+00:07:51.026 --> 00:07:53.339
+The link registers are in 7.5.3;
+
+102
+00:07:53.339 --> 00:07:55.146
+look them up when needed.
+
+103
+00:07:55.146 --> 00:07:59.556
+The revision history shows which ECNs each revision absorbed.
+
+104
+00:07:59.556 --> 00:08:03.242
+Congratulations on finishing the whole PCIe course!
+
+105
+00:08:03.242 --> 00:08:10.688
+To keep going, the CXL course runs CXL.io plus cache and memory protocols over the PCIe physical layer.

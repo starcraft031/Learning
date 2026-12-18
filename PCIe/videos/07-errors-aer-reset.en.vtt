@@ -1,79 +1,461 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:04.149
-This chapter looks at errors, AER & reset.
+1
+00:00:00.000 --> 00:00:01.478
+Welcome to chapter seven.
 
-00:00:04.232 --> 00:00:12.545
-Correctable / non-fatal / fatal errors, error messages, AER registers, resets and DPC.
+2
+00:00:01.478 --> 00:00:06.621
+We've already met scattered error mechanisms such as LCRC replay and completion status;
 
-00:00:13.000 --> 00:00:17.249
-A driver sees a rising count of correctable receiver errors.
+3
+00:00:06.621 --> 00:00:08.513
+this chapter ties them together.
 
-00:00:17.332 --> 00:00:20.406
-Should it reset the entire bus immediately?
+4
+00:00:08.513 --> 00:00:13.006
+We'll answer three questions: when an error happens, who reports it and how;
 
-00:00:21.000 --> 00:00:23.869
-Hardware handles correctable errors.
+5
+00:00:13.006 --> 00:00:15.016
+which registers hold the evidence;
 
-00:00:23.952 --> 00:00:29.301
-Uncorrectable errors are classified as non-fatal or fatal according to their impact.
+6
+00:00:15.016 --> 00:00:19.391
+and how DPC and the different resets keep the damage as small as possible.
 
-00:00:29.384 --> 00:00:34.093
-Reporting also depends on platform configuration and enable bits.
+7
+00:00:19.391 --> 00:00:23.352
+By the end you should be able to read a set of AER register values.
 
-00:00:34.600 --> 00:00:42.188
-AER status records errors, masks affect reporting, and severity classifies uncorrectable errors.
+8
+00:00:24.100 --> 00:00:25.921
+Let's start with a prediction.
 
-00:00:42.272 --> 00:00:48.025
-Combine function and upstream port logs and use a header log where available to identify the
+9
+00:00:25.921 --> 00:00:32.416
+At boot, the BIOS sends a configuration read to every possible bus, device and function to see who is home.
 
-00:00:48.108 --> 00:00:50.167
-associated packet.
+10
+00:00:32.416 --> 00:00:38.608
+On a multi-function device, a missing function makes the completer return a completion with status UR.
 
-00:00:50.600 --> 00:00:56.518
-A DPC-capable port can contain downstream traffic when a qualifying event occurs.
+11
+00:00:38.608 --> 00:00:40.247
+UR is non-fatal by default.
 
-00:00:56.602 --> 00:01:03.390
-The platform still must diagnose the issue, recover the link, and initialize affected functions
+12
+00:00:40.247 --> 00:00:46.256
+If every probe made the device send ERR_NONFATAL, and the platform turned that into a System Error,
 
-00:01:03.473 --> 00:01:05.122
-where required.
+13
+00:00:46.256 --> 00:00:47.349
+what would happen?
 
-00:01:05.600 --> 00:01:09.324
-Function Level Reset targets one supporting function.
+14
+00:00:47.349 --> 00:00:48.745
+How does PCIe avoid it?
 
-00:01:09.407 --> 00:01:13.241
-Link or downstream bus resets affect a wider scope.
+15
+00:00:48.745 --> 00:00:50.020
+Think about it first.
 
-00:01:13.324 --> 00:01:17.493
-Account for other devices and software state before resetting.
+16
+00:00:50.720 --> 00:00:54.376
+Section 6.2.2 asks one question: was functionality lost?
 
-00:01:18.000 --> 00:01:24.743
-First identify severity, trend, the reporting port, and whether the link still works.
+17
+00:00:54.376 --> 00:01:00.642
+Correctable means hardware already fixed it with no loss, like an LCRC error repaired by replay;
 
-00:01:24.827 --> 00:01:28.420
-Hardware normally recovers from correctable errors.
+18
+00:01:00.642 --> 00:01:02.796
+it signals degraded link quality.
 
-00:01:28.504 --> 00:01:33.687
-Choose an appropriate, supported recovery scope if further action is needed.
+19
+00:01:02.796 --> 00:01:09.585
+Non-fatal means one transaction is unreliable but the link still works, like UR or a completion timeout.
 
-00:01:34.200 --> 00:01:38.124
-Which mechanism can limit reset to one supporting function?
+20
+00:01:09.585 --> 00:01:16.505
+Fatal means the link and related hardware are unreliable, like a malformed TLP, and a reset may be needed.
 
-00:01:38.207 --> 00:01:43.576
-Reporting, downstream containment, and reset are separate mechanisms.
+21
+00:01:16.505 --> 00:01:20.944
+Every device has baseline reporting, which tells you only the class.
 
-00:01:43.659 --> 00:01:47.973
-Identify the stage your system has reached before diagnosing it.
+22
+00:01:20.944 --> 00:01:26.427
+Optional AER records each individual error, lets software change severity and masks,
 
-00:01:48.056 --> 00:01:50.850
-The answer is Function Level Reset.
+23
+00:01:26.427 --> 00:01:28.712
+and keeps the offending TLP header.
 
-00:01:51.400 --> 00:01:56.289
-Compare error categories with AER status, mask, and severity.
+24
+00:01:29.420 --> 00:01:33.010
+Section 6.2.3 defines three complementary mechanisms,
 
-00:01:56.372 --> 00:02:00.361
-Look up reset scope and software recovery requirements.
+25
+00:01:33.010 --> 00:01:37.751
+and the agent that detects the error is responsible for signalling it.
 
-00:02:00.444 --> 00:02:02.738
-Continue with Chapter 8.
+26
+00:01:37.751 --> 00:01:41.612
+First, completion status: the completer returns UR or CA.
+
+27
+00:01:41.612 --> 00:01:48.723
+Only non-posted requests get completions, so this is how a requester ties an error to a specific request.
+
+28
+00:01:48.723 --> 00:01:54.684
+Second, error messages: ERR_COR, ERR_NONFATAL and ERR_FATAL, routed to the Root Complex,
+
+29
+00:01:54.684 --> 00:01:57.935
+which identifies the sender by its Requester ID.
+
+30
+00:01:57.935 --> 00:02:03.692
+Third, poisoning: data known to be bad is still sent, but with the EP bit set to one.
+
+31
+00:02:04.420 --> 00:02:09.391
+The agent that detects an error isn't always the one that should decide what to do.
+
+32
+00:02:09.391 --> 00:02:12.985
+So the spec added role-based error reporting: in five cases,
+
+33
+00:02:12.985 --> 00:02:16.219
+a non-fatal error becomes an Advisory Non-Fatal Error.
+
+34
+00:02:16.219 --> 00:02:22.148
+For example, when a completer returns UR, the requester that receives the completion should decide.
+
+35
+00:02:22.148 --> 00:02:27.898
+When a switch sees poison while forwarding, the final destination should apply its own settings.
+
+36
+00:02:27.898 --> 00:02:34.127
+In these cases a detector with AER sends only ERR_COR as an advisory, and one without AER sends nothing.
+
+37
+00:02:34.127 --> 00:02:38.020
+If software sets the severity to fatal, ERR_FATAL is always sent.
+
+38
+00:02:38.720 --> 00:02:40.140
+Back to our prediction.
+
+39
+00:02:40.140 --> 00:02:44.585
+When a configuration read hits UR, the completer is in an advisory role,
+
+40
+00:02:44.585 --> 00:02:47.178
+so even with AER it sends at most ERR_COR.
+
+41
+00:02:47.178 --> 00:02:53.661
+And bit thirteen of the correctable error mask, the Advisory Non-Fatal mask, defaults to one after reset,
+
+42
+00:02:53.661 --> 00:02:56.069
+so by default not even ERR_COR is sent.
+
+43
+00:02:56.069 --> 00:03:01.564
+When the Root Complex gets the UR completion, many platforms return all ones to software,
+
+44
+00:03:01.564 --> 00:03:03.663
+which then knows nothing is there.
+
+45
+00:03:03.663 --> 00:03:09.405
+But be careful: a memory write is posted and has no completion, so it's not an advisory case,
+
+46
+00:03:09.405 --> 00:03:11.504
+and ERR_NONFATAL is sent as usual.
+
+47
+00:03:12.220 --> 00:03:15.867
+Figure 6-2 is the most important flowchart in this chapter.
+
+48
+00:03:15.867 --> 00:03:19.824
+Once an error is detected, the severity register sets its class,
+
+49
+00:03:19.824 --> 00:03:22.977
+and the agent checks whether it's an advisory case.
+
+50
+00:03:22.977 --> 00:03:29.407
+On the ordinary uncorrectable path, Device Status is set next, and with AER the matching status bit too.
+
+51
+00:03:29.407 --> 00:03:34.970
+Then the mask is checked: a masked error stops here, with no header logged and no message.
+
+52
+00:03:34.970 --> 00:03:38.989
+An unmasked one gets its header and First Error Pointer recorded.
+
+53
+00:03:38.989 --> 00:03:44.615
+Finally, a message is sent only if a Device Control reporting enable or SERR# Enable is on.
+
+54
+00:03:44.615 --> 00:03:47.644
+Note that these enables are all zero after reset.
+
+55
+00:03:48.344 --> 00:03:53.022
+The AER layout is regular: first the uncorrectable status, mask and severity,
+
+56
+00:03:53.022 --> 00:03:58.672
+then the correctable status and mask, then the control register with the First Error Pointer,
+
+57
+00:03:58.672 --> 00:03:59.826
+and the header log.
+
+58
+00:03:59.826 --> 00:04:03.897
+A root port adds Root Error Status and Error Source Identification.
+
+59
+00:04:03.897 --> 00:04:07.603
+To triage, read Root Error Status to see which class arrived,
+
+60
+00:04:07.603 --> 00:04:13.192
+take the first source's BDF from Error Source ID, and read that function's status registers.
+
+61
+00:04:13.192 --> 00:04:17.991
+The FEP points to the oldest error, and the header log holds that TLP's header.
+
+62
+00:04:17.991 --> 00:04:21.272
+These status bits are sticky, so they survive a reset.
+
+63
+00:04:21.972 --> 00:04:24.570
+Let's decode a real set of values.
+
+64
+00:04:24.570 --> 00:04:32.441
+The root port's Root Error Status is 54h, bits two, four and six: a fatal or non-fatal message arrived,
+
+65
+00:04:32.441 --> 00:04:37.942
+the first uncorrectable one was fatal, and fatal messages were received.
+
+66
+00:04:37.942 --> 00:04:45.507
+The upper sixteen bits of Error Source ID are 0300h, meaning bus three, device zero, function zero.
+
+67
+00:04:45.507 --> 00:04:52.003
+At 03:00.0, UE Status bit eighteen is Malformed TLP, with the default fatal severity.
+
+68
+00:04:52.003 --> 00:04:55.900
+The First Error Pointer is eighteen, so it's valid.
+
+69
+00:04:55.900 --> 00:05:01.860
+The first header log DW is 4000_0001h, which decodes to a one-DW memory write.
+
+70
+00:05:02.572 --> 00:05:04.249
+Error messages only notify;
+
+71
+00:05:04.249 --> 00:05:07.602
+by the time software reacts, bad data may have spread.
+
+72
+00:05:07.602 --> 00:05:13.440
+Downstream Port Containment lets a downstream port shut its link the moment the error happens.
+
+73
+00:05:13.440 --> 00:05:20.272
+With Trigger Enable at 01b, it triggers when the port itself detects an unmasked uncorrectable error or receiv
+
+74
+00:05:20.272 --> 00:05:21.079
+es ERR_FATAL;
+
+75
+00:05:21.079 --> 00:05:23.812
+at 10b, a received ERR_NONFATAL also counts.
+
+76
+00:05:23.812 --> 00:05:30.146
+On trigger the LTSSM goes to Disabled, the triggering error message is discarded instead of forwarded,
+
+77
+00:05:30.146 --> 00:05:34.804
+and the port itself completes downstream non-posted requests with UR or CA.
+
+78
+00:05:35.504 --> 00:05:38.559
+Let's walk through an NVMe SSD below a switch.
+
+79
+00:05:38.559 --> 00:05:42.743
+Step one: the SSD receives a malformed TLP and sends ERR_FATAL.
+
+80
+00:05:42.743 --> 00:05:48.786
+Step two: the switch downstream port receives it and triggers DPC, with trigger reason 10b,
+
+81
+00:05:48.786 --> 00:05:50.712
+and the message is discarded.
+
+82
+00:05:50.712 --> 00:05:57.020
+Step three: the link goes to Disabled, and the port answers CPU reads of the SSD with UR or CA,
+
+83
+00:05:57.020 --> 00:06:00.341
+which many platforms show to software as all ones.
+
+84
+00:06:00.341 --> 00:06:07.646
+Step four: software logs the state and must wait until Data Link Layer Link Active reads zero before releasing
+
+85
+00:06:07.646 --> 00:06:07.712
+.
+
+86
+00:06:07.712 --> 00:06:11.763
+Step five: clear Trigger Status, the LTSSM returns to Detect,
+
+87
+00:06:11.763 --> 00:06:17.408
+and a hundred milliseconds after training completes, the SSD can be configured again.
+
+88
+00:06:18.108 --> 00:06:21.456
+To recover, choose a reset of just the right scope.
+
+89
+00:06:21.456 --> 00:06:24.739
+FLR resets one function and leaves the link alone,
+
+90
+00:06:24.739 --> 00:06:29.400
+which suits reclaiming one NIC function from a crashed virtual machine.
+
+91
+00:06:29.400 --> 00:06:34.455
+Hot reset, triggered by Secondary Bus Reset, affects the whole subtree below.
+
+92
+00:06:34.455 --> 00:06:38.525
+Link Disable and DPC also hot-reset the downstream components.
+
+93
+00:06:38.525 --> 00:06:43.843
+Warm and cold resets are fundamental resets, and the whole component starts over.
+
+94
+00:06:43.843 --> 00:06:47.257
+Timing rules: if the port supports more than 5 GT/s,
+
+95
+00:06:47.257 --> 00:06:51.984
+wait 100 milliseconds after link training before configuration requests;
+
+96
+00:06:51.984 --> 00:06:54.675
+a device must be ready within one second;
+
+97
+00:06:54.675 --> 00:06:57.564
+and FLR must finish within 100 milliseconds.
+
+98
+00:06:58.308 --> 00:07:00.759
+Let's list the common misconceptions.
+
+99
+00:07:00.759 --> 00:07:03.939
+First, a masked error still sets its status bit;
+
+100
+00:07:03.939 --> 00:07:06.853
+it just sends no message and logs no header.
+
+101
+00:07:06.853 --> 00:07:09.702
+Second, an ERR_COR isn't always link noise;
+
+102
+00:07:09.702 --> 00:07:13.742
+it may be an Advisory Non-Fatal Error, so check bit thirteen.
+
+103
+00:07:13.742 --> 00:07:18.843
+Third, Error Source ID records only the first source, so scan the whole path.
+
+104
+00:07:18.843 --> 00:07:20.698
+Fourth, AER bits are sticky;
+
+105
+00:07:20.698 --> 00:07:23.215
+neither hot reset nor FLR clears them.
+
+106
+00:07:23.215 --> 00:07:25.666
+Fifth, a DPC trigger is not an error.
+
+107
+00:07:25.666 --> 00:07:27.984
+Sixth, FLR doesn't affect the link;
+
+108
+00:07:27.984 --> 00:07:31.164
+the physical and data link layers are not reset.
+
+109
+00:07:31.908 --> 00:07:34.459
+Now you're ready for the spec.
+
+110
+00:07:34.459 --> 00:07:43.727
+Start with sections 6.2.1 to 6.2.3 for the three classes, the three mechanisms and Advisory Non-Fatal Errors.
+
+111
+00:07:43.727 --> 00:07:49.679
+Then read the logging rules and Figure 6-2 in sections 6.2.4 to 6.2.7,
+
+112
+00:07:49.679 --> 00:07:54.695
+and look up the error lists in Tables 6-2 to 6-5 as needed.
+
+113
+00:07:54.695 --> 00:07:59.712
+DPC is in sections 6.2.11 and 2.9.3, resets in section 6.6,
+
+114
+00:07:59.712 --> 00:08:04.303
+and the register details in sections 7.8.4 and 7.9.14.
+
+115
+00:08:04.303 --> 00:08:09.660
+Next chapter, we'll see how PCIe saves power: power management.

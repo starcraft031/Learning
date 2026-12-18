@@ -3,62 +3,319 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>虛擬化：SR-IOV、ATS、PASID、ACS</title>
+<title>09 Slides</title>
 <link rel="stylesheet" href="../assets/slides.css">
 </head>
 <body data-ch="09">
-
 <div class="deck">
+
 <section class="slide title-slide">
-  <div class="kicker">PCIe · Base 6.4 · 09</div>
-  <h1><span class="zh">虛擬化：SR-IOV、ATS、PASID、ACS</span><span class="en">Virtualization: SR-IOV, ATS, PASID, ACS</span></h1>
-  <div class="sub"><span class="zh">PF/VF、ARI、位址轉譯服務、PASID 與 ACS 如何讓裝置安全地直通給 VM。</span><span class="en">PF/VF, ARI, address translation, PASID and ACS: safely assigning devices to VMs.</span></div>
-  <aside class="notes"><p class="zh">這一章來看虛擬化：SR-IOV、ATS、PASID、ACS。PF/VF、ARI、位址轉譯服務、PASID 與 ACS 如何讓裝置安全地直通給 VM。</p><p class="en">This chapter looks at virtualization: SR-IOV, ATS, PASID, ACS. PF/VF, ARI, address translation, PASID and ACS: safely assigning devices to VMs.</p></aside>
+  <div class="kicker">PCIe · CHAPTER 09</div>
+  <h1><span class="zh">虛擬化：SR-IOV、ATS、PASID 與 ACS</span><span class="en">Virtualization: SR-IOV, ATS, PASID &amp; ACS</span></h1>
+  <div class="sub"><span class="zh">一張卡分給很多 VM，而且彼此看不到對方</span><span class="en">One card, many VMs, none able to see the others</span></div>
+  <div class="meta">PCI Express Base Specification 6.4 · Ch 9, Ch 10, §6.12, §6.13, §6.20</div>
+  <aside class="notes">
+    <p class="zh">歡迎來到第九章，虛擬化。雲端主機上，一張網卡常常要同時分給很多台虛擬機，而且每台虛擬機都要直接操作硬體，才能有好的效能。這一章會看 SR-IOV 怎麼把一個實體 Function 分成許多 Virtual Function，IOMMU 和 ATS 怎麼轉譯 DMA 位址，PASID 怎麼區分地址空間，以及 ACS 怎麼防止裝置繞過檢查。</p>
+    <p class="en">Welcome to chapter nine, virtualization. On a cloud server, one network card often serves many virtual machines at once, and each VM wants to drive the hardware directly for good performance. In this chapter we'll see how SR-IOV splits one physical function into many virtual functions, how the IOMMU and ATS translate DMA addresses, how PASIDs separate address spaces, and how ACS stops devices from bypassing the checks.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
-  <div class="card tl"><p class="zh">兩台 VM 需要同一張網卡的不同 Queue，還要各自隔離 DMA 位址。需要哪些硬體功能？</p><p class="en">Two VMs need distinct queues on one NIC and isolated DMA addressing. What roles must the hardware provide?</p></div>
-  <aside class="notes"><p class="zh">兩台 VM 需要同一張網卡的不同 Queue，還要各自隔離 DMA 位址。需要哪些硬體功能？</p><p class="en">Two VMs need distinct queues on one NIC and isolated DMA addressing. What roles must the hardware provide?</p></aside>
+  <h2><span class="zh">先預測</span><span class="en">Make a prediction</span></h2>
+  <div class="cols">
+    <div class="card tl">
+      <h3><span class="zh">設定</span><span class="en">Setup</span></h3>
+      <ul class="small zh"><li>PF 0 = <b>03:00.0</b></li><li>First VF Offset = <b>128</b></li><li>VF Stride = <b>2</b></li><li>NumVFs = <b>64</b>，ARI 已啟用</li></ul>
+      <ul class="small en"><li>PF 0 = <b>03:00.0</b></li><li>First VF Offset = <b>128</b></li><li>VF Stride = <b>2</b></li><li>NumVFs = <b>64</b>, ARI enabled</li></ul>
+    </div>
+    <div class="card sw">
+      <h3><span class="zh">問題</span><span class="en">Questions</span></h3>
+      <p><span class="zh">VF 1 與 VF 64 的 Routing ID 是多少？<br>這個裝置需要幾個 Bus Number？</span><span class="en">What are the Routing IDs of VF 1 and VF 64?<br>How many bus numbers does the device need?</span></p>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">先做個預測。一張網卡的 PF 0 在 03:00.0。它的 SR-IOV Capability 寫著 First VF Offset 是 128，VF Stride 是 2，軟體啟用 64 個 VF，上游 Port 也啟用了 ARI。請算出 VF 1 和 VF 64 的 Routing ID，再想想這個裝置需要幾個 Bus Number。提示：Routing ID 是 16 位元的數字，可以直接相加，進位會跑到 Bus 號碼。把答案寫下來，看完 Routing ID 的規則後再對答案。</p>
+    <p class="en">Let's start with a prediction. A NIC's PF 0 is at 03:00.0. Its SR-IOV capability says First VF Offset is 128 and VF Stride is 2, software enables 64 VFs, and ARI is enabled upstream. Work out the Routing IDs of VF 1 and VF 64, and how many bus numbers the device needs. Write your answers down; we'll check them after the Routing ID rules.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">PF 控制 VF 生命週期</span><span class="en">A PF controls its VFs</span></h2>
-  <div class="card tl"><p class="zh">Physical Function 管理裝置資源與 VF 啟用。Virtual Function 暴露能被獨立指派的功能介面，但仍消耗同一實體裝置的資源。</p><p class="en">The physical function manages device resources and VF activation. A virtual function exposes an interface that can be assigned independently while sharing the physical device.</p></div>
-  <aside class="notes"><p class="zh">Physical Function 管理裝置資源與 VF 啟用。Virtual Function 暴露能被獨立指派的功能介面，但仍消耗同一實體裝置的資源。</p><p class="en">The physical function manages device resources and VF activation. A virtual function exposes an interface that can be assigned independently while sharing the physical device.</p></aside>
+  <h2><span class="zh">直通給 VM 要解決三件事</span><span class="en">Three problems of device assignment</span></h2>
+  <div class="cols c3">
+    <div class="card tl"><h3><span class="zh">共用</span><span class="en">Sharing</span></h3><p class="small"><span class="zh">一個 Function 怎麼分給 8 個 VM？<br>→ <b>SR-IOV</b>（PF／VF）、<b>SIOV</b></span><span class="en">How do 8 VMs share one function?<br>→ <b>SR-IOV</b> (PF/VF), <b>SIOV</b></span></p></div>
+    <div class="card dll"><h3><span class="zh">DMA 隔離</span><span class="en">DMA isolation</span></h3><p class="small"><span class="zh">裝置拿到的是 Guest 位址<br>→ <b>IOMMU</b> 依 RID（＋PASID）轉譯；<b>ATS</b> 快取</span><span class="en">The device gets guest addresses<br>→ <b>IOMMU</b> translates by RID (+PASID); <b>ATS</b> caches</span></p></div>
+    <div class="card phy"><h3><span class="zh">繞路</span><span class="en">Bypass</span></h3><p class="small"><span class="zh">Switch 讓裝置之間直接 P2P<br>→ <b>ACS</b> 驗證、阻擋、導回 RC</span><span class="en">A switch routes device-to-device P2P<br>→ <b>ACS</b> validates, blocks, redirects to the RC</span></p></div>
+  </div>
+  <p class="small muted" style="margin-top:28px"><span class="zh">規格用語：SI = OS／VM；VI = Hypervisor；SR-PCIM = 管理 SR-IOV 的軟體</span><span class="en">Spec terms: SI = OS/VM; VI = hypervisor; SR-PCIM = the software managing SR-IOV</span></p>
+  <aside class="notes">
+    <p class="zh">規格把作業系統或虛擬機叫做 System Image，把 Hypervisor 叫做 Virtualization Intermediary。要把裝置直接交給虛擬機，有三個問題。第一是共用，一個 Function 怎麼分給很多台，答案是 SR-IOV 或 SIOV。第二是 DMA 隔離，靠 IOMMU 依 Requester ID 轉譯位址，ATS 讓裝置快取結果。第三是繞路，Switch 可能讓裝置直接互傳，要靠 ACS。</p>
+    <p class="en">The spec calls an OS or VM a System Image, and the hypervisor a Virtualization Intermediary. Handing a device straight to a VM raises three problems. First, sharing: how do many VMs share one function? SR-IOV or SIOV. Second, DMA isolation: the IOMMU translates addresses by Requester ID, and ATS lets the device cache the results. Third, bypass: a switch might let devices talk directly, which ACS prevents.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">IOMMU 管理 DMA 轉譯</span><span class="en">The IOMMU translates DMA</span></h2>
-  <div class="card dll"><p class="zh">平台根據裝置請求的身分及相關上下文選用 DMA 映射。配置時要考慮 IOMMU group、interrupt remapping 與設備的實際重置範圍。</p><p class="en">The platform selects a DMA mapping according to the identity and context of the request. Driver setup must account for IOMMU groups, interrupt remapping, and reset scope.</p></div>
-  <aside class="notes"><p class="zh">平台根據裝置請求的身分及相關上下文選用 DMA 映射。配置時要考慮 IOMMU group、interrupt remapping 與設備的實際重置範圍。</p><p class="en">The platform selects a DMA mapping according to the identity and context of the request. Driver setup must account for IOMMU groups, interrupt remapping, and reset scope.</p></aside>
+  <h2><span class="zh">PF 與 VF</span><span class="en">PFs and VFs</span></h2>
+  <div class="grow"><svg viewBox="0 0 1600 560">
+    <rect x="40" y="40" width="1520" height="470" rx="18" class="fill-panel stroke-line" stroke-width="2"/>
+    <text x="80" y="90" class="txt" font-size="30" font-weight="700"><tspan class="zh">SR-IOV 裝置</tspan><tspan class="en">SR-IOV device</tspan></text>
+    <rect x="80" y="120" width="440" height="340" rx="14" class="tl" stroke-width="3"/>
+    <text x="300" y="175" text-anchor="middle" class="txt" font-size="32" font-weight="700">PF 0</text>
+    <text x="300" y="225" text-anchor="middle" class="txt-muted" font-size="24"><tspan class="zh">完整 Function</tspan><tspan class="en">full function</tspan></text>
+    <text x="300" y="275" text-anchor="middle" class="txt" font-size="24">SR-IOV Ext Cap</text>
+    <text x="300" y="315" text-anchor="middle" class="txt-muted" font-size="22">NumVFs · Offset · Stride</text>
+    <text x="300" y="355" text-anchor="middle" class="txt-muted" font-size="22">VF BAR0–5 · VF Enable · VF MSE</text>
+    <text x="300" y="420" text-anchor="middle" class="txt" font-size="24"><tspan class="zh">PF 驅動（VI／管理 OS）</tspan><tspan class="en">PF driver (VI / mgmt OS)</tspan></text>
+    <g font-size="24" text-anchor="middle">
+      <rect x="620" y="120" width="270" height="150" rx="12" class="sw" stroke-width="3"/><text x="755" y="180" class="txt" font-weight="700">VF 1</text><text x="755" y="225" class="txt-muted" font-size="22">→ VM A</text>
+      <rect x="940" y="120" width="270" height="150" rx="12" class="sw" stroke-width="3"/><text x="1075" y="180" class="txt" font-weight="700">VF 2</text><text x="1075" y="225" class="txt-muted" font-size="22">→ VM B</text>
+      <rect x="1260" y="120" width="260" height="150" rx="12" class="sw" stroke-width="3"/><text x="1390" y="180" class="txt" font-weight="700">VF n</text><text x="1390" y="225" class="txt-muted" font-size="22">→ VM …</text>
+    </g>
+    <text x="620" y="330" class="txt" font-size="25"><tspan class="zh">• Vendor／Device ID 讀回 FFFFh</tspan><tspan class="en">• Vendor/Device ID read FFFFh</tspan></text>
+    <text x="620" y="372" class="txt" font-size="25"><tspan class="zh">• 沒有自己的 BAR 與 MSE（由 PF 統一描述）</tspan><tspan class="en">• no own BARs or MSE (described by the PF)</tspan></text>
+    <text x="620" y="414" class="txt" font-size="25"><tspan class="zh">• 不支援 INTx，用 MSI／MSI-X；可各自 FLR</tspan><tspan class="en">• no INTx, MSI/MSI-X only; per-VF FLR</tspan></text>
+    <text x="620" y="456" class="txt" font-size="25"><tspan class="zh">• 只支援記憶體空間，沒有 I/O 空間</tspan><tspan class="en">• memory space only, no I/O space</tspan></text>
+    <path d="M520 195 L612 195" class="s-muted" stroke-width="4"/>
+  </svg></div>
+  <aside class="notes">
+    <p class="zh">支援 SR-IOV 的裝置有 Physical Function，簡稱 PF。PF 是完整的 Function，含 SR-IOV Extended Capability，由 PF 驅動控制。每個 PF 可以啟用多個 Virtual Function，也就是 VF。VF 很輕量，只複製每台虛擬機需要獨立擁有的部分，例如佇列和中斷：Vendor ID 和 Device ID 讀回全 F，沒有自己的 BAR 和 MSE，改由 PF 統一描述；不支援 INTx，只用 MSI 或 MSI-X；每個 VF 可以單獨做 FLR，只重置自己，不影響 PF 和其他的 VF。</p>
+    <p class="en">An SR-IOV device has Physical Functions, or PFs. A PF is a full function containing the SR-IOV extended capability, controlled by the PF driver. Each PF can enable many Virtual Functions, or VFs. VFs are lightweight: their Vendor and Device IDs read all Fs; they have no BARs or memory space enable of their own, which the PF describes for them; they don't support INTx, only MSI or MSI-X; and each VF can be reset on its own with FLR.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">ATS、PASID 與 PRI 分工</span><span class="en">ATS, PASID, and PRI have separate roles</span></h2>
-  <div class="card phy"><p class="zh">ATS 讓支援裝置取得可快取的位址轉譯，PASID 標出特定處理程序位址空間，PRI 在支援的流程中提交 Page Request。這些功能各有啟用與失效要求。</p><p class="en">ATS lets a capable device obtain translations it can cache. PASID identifies a process address space. PRI can submit page requests in supported flows. Each has its own enable and invalidation requirements.</p></div>
-  <aside class="notes"><p class="zh">ATS 讓支援裝置取得可快取的位址轉譯，PASID 標出特定處理程序位址空間，PRI 在支援的流程中提交 Page Request。這些功能各有啟用與失效要求。</p><p class="en">ATS lets a capable device obtain translations it can cache. PASID identifies a process address space. PRI can submit page requests in supported flows. Each has its own enable and invalidation requirements.</p></aside>
+  <h2><span class="zh">SR-IOV Capability 與啟用流程</span><span class="en">The SR-IOV capability and enabling VFs</span></h2>
+  <div class="cols">
+    <div class="card warn">
+      <h3><span class="zh">啟用順序</span><span class="en">Enable sequence</span></h3>
+      <ol class="small zh"><li>設 NumVFs、ARI、Page Size</li><li>讀 Offset／Stride（會跟著變）</li><li>配置 VF BAR</li><li>設 <b>VF Enable</b> 與 VF MSE</li><li>等 <b>100 ms</b>（或 FRS／VF Enable Time）才發 Config</li><li>VF 可回 RRS 至多 <b>1.0 s</b></li></ol>
+      <ol class="small en"><li>Set NumVFs, ARI, page size</li><li>Read Offset/Stride (they may change)</li><li>Program VF BARs</li><li>Set <b>VF Enable</b> and VF MSE</li><li>Wait <b>100 ms</b> (or FRS / VF Enable Time) before config</li><li>VFs may return RRS up to <b>1.0 s</b></li></ol>
+    </div>
+    <table class="small">
+      <tr><th><span class="zh">偏移</span><span class="en">Offset</span></th><th><span class="zh">欄位</span><span class="en">Field</span></th></tr>
+      <tr><td class="mono">08h</td><td>VF Enable · VF MSE · ARI Capable Hierarchy</td></tr>
+      <tr><td class="mono">0Ch–10h</td><td>InitialVFs · TotalVFs · NumVFs</td></tr>
+      <tr><td class="mono">14h/16h</td><td><b>First VF Offset</b> / <b>VF Stride</b></td></tr>
+      <tr><td class="mono">1Ah</td><td>VF Device ID</td></tr>
+      <tr><td class="mono">1Ch/20h</td><td>Supported / System Page Size</td></tr>
+      <tr><td class="mono">24h–38h</td><td>VF BAR0–5</td></tr>
+    </table>
+  </div>
+  <aside class="notes">
+    <p class="zh">SR-IOV Capability 裡最重要的欄位：控制暫存器有 VF Enable、VF MSE 和 ARI Capable Hierarchy；TotalVFs 是最多幾個，NumVFs 是要啟用幾個；First VF Offset 和 VF Stride 用來算 Routing ID；還有 VF Device ID、頁大小和六個 VF BAR。啟用時先設 NumVFs，再讀 Offset 和 Stride，因為它們可能隨設定改變，然後配好 BAR，最後設 VF Enable 和 VF MSE，至少等 100 毫秒才能發設定請求；之後一秒內，VF 仍可能回應請稍後重試，軟體要有耐心。</p>
+    <p class="en">The key fields of the SR-IOV capability: the control register holds VF Enable, VF MSE and ARI Capable Hierarchy; TotalVFs is the maximum and NumVFs how many to enable; First VF Offset and VF Stride give the Routing IDs; then the VF Device ID, page sizes and six VF BARs. To enable, set NumVFs, read the offset and stride, program the BARs, then set VF Enable and VF MSE, and wait at least 100 milliseconds before sending the VFs config requests.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">ACS 與 ARI 影響拓樸</span><span class="en">ACS and ARI affect topology</span></h2>
-  <div class="card sw"><p class="zh">ACS 能依能力與配置控制同層請求的轉送。ARI 擴充功能編號方式。確認路徑的每個 Port 是否支援目前使用的功能。</p><p class="en">ACS controls peer forwarding according to capabilities and configuration. ARI extends function numbering. Check each port on the path for support for the features in use.</p></div>
-  <aside class="notes"><p class="zh">ACS 能依能力與配置控制同層請求的轉送。ARI 擴充功能編號方式。確認路徑的每個 Port 是否支援目前使用的功能。</p><p class="en">ACS controls peer forwarding according to capabilities and configuration. ARI extends function numbering. Check each port on the path for support for the features in use.</p></aside>
+  <h2><span class="zh">VF 的 Routing ID 與 ARI</span><span class="en">VF Routing IDs and ARI</span></h2>
+  <p class="mono" style="font-size:34px;text-align:center;margin:10px 0 24px">RID(VF n) = RID(PF) + First VF Offset + (n − 1) × VF Stride</p>
+  <div class="grow"><svg viewBox="0 0 1600 380">
+    <text x="40" y="50" class="txt" font-size="28" font-weight="700"><tspan class="zh">傳統 RID</tspan><tspan class="en">Traditional RID</tspan></text>
+    <rect x="40" y="70" width="640" height="80" class="phy" stroke-width="3"/><rect x="680" y="70" width="400" height="80" class="sw" stroke-width="3"/><rect x="1080" y="70" width="240" height="80" class="tl" stroke-width="3"/>
+    <text x="360" y="122" text-anchor="middle" class="txt" font-size="28">Bus [15:8]</text><text x="880" y="122" text-anchor="middle" class="txt" font-size="28">Device [7:3]</text><text x="1200" y="122" text-anchor="middle" class="txt" font-size="28">Fn [2:0]</text>
+    <text x="1350" y="122" class="txt-muted" font-size="24"><tspan class="zh">最多 8 個 Fn</tspan><tspan class="en">max 8 functions</tspan></text>
+    <text x="40" y="220" class="txt" font-size="28" font-weight="700">ARI</text>
+    <rect x="40" y="240" width="640" height="80" class="phy" stroke-width="3"/><rect x="680" y="240" width="640" height="80" class="acc" stroke-width="3"/>
+    <text x="360" y="292" text-anchor="middle" class="txt" font-size="28">Bus [15:8]</text><text x="1000" y="292" text-anchor="middle" class="txt" font-size="28">Function [7:0]</text>
+    <text x="1350" y="292" class="txt-muted" font-size="24"><tspan class="zh">最多 256 個 Fn</tspan><tspan class="en">up to 256 functions</tspan></text>
+    <text x="40" y="365" class="txt-muted" font-size="24"><tspan class="zh">16 位元加法會進位到 Bus：VF 可在較大的 Bus，但不可比 PF 小 · 需上游 ARI Forwarding Enable</tspan><tspan class="en">16-bit addition carries into the bus: VFs may sit on higher buses, never lower · needs ARI Forwarding Enable upstream</tspan></text>
+  </svg></div>
+  <aside class="notes">
+    <p class="zh">VF 不是靠掃描找到的，而是算出來的：PF 的 RID 加上 First VF Offset，再加上 n 減 1 乘以 VF Stride。這是 16 位元的加法，會進位到 Bus 號碼，所以 VF 可以在比 PF 大的 Bus 上。傳統 RID 只有 3 位元 Function，而 Downstream Port 下只有 Device 0。ARI 把 Device 和 Function 合成 8 位元，一個裝置就能有 256 個 Function，前提是上游 Port 啟用 ARI Forwarding，否則它會把這些請求當成找不到裝置。</p>
+    <p class="en">VFs aren't found by probing; their IDs are computed: the PF's RID, plus First VF Offset, plus n minus one times VF Stride. It's 16-bit addition that carries into the bus number, so VFs may sit on buses higher than the PF's. A traditional RID has only three function bits, and only device zero exists below a downstream port. ARI merges device and function into eight bits, so one device can have 256 functions, provided the upstream port enables ARI forwarding.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
-  <div class="card ok"><p class="zh">支援 SR-IOV 的 PF 可建立各自可指派的 VF。平台再以 IOMMU 對每個指派的工作負載執行位址轉譯和權限檢查，並按需求配置中斷及重置。</p><p class="en">An SR-IOV physical function can enable separately assignable VFs. The platform uses the IOMMU for address translation and permission checks for each workload, then configures interrupts and reset handling as needed.</p></div>
-  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">實體功能 PF</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Physical function</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">啟用 VF</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Enable VFs</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">虛擬功能 VF</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">Virtual function</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">配置 IOMMU</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Configure IOMMU</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">指派給 VM</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Assign to VM</text></svg></div>
-  <aside class="notes"><p class="zh">支援 SR-IOV 的 PF 可建立各自可指派的 VF。平台再以 IOMMU 對每個指派的工作負載執行位址轉譯和權限檢查，並按需求配置中斷及重置。</p><p class="en">An SR-IOV physical function can enable separately assignable VFs. The platform uses the IOMMU for address translation and permission checks for each workload, then configures interrupts and reset handling as needed.</p></aside>
+  <h2><span class="zh">對照你的預測</span><span class="en">Check your prediction</span></h2>
+  <table>
+    <tr><th></th><th><span class="zh">計算</span><span class="en">Computation</span></th><th>RID</th></tr>
+    <tr><td>PF 0</td><td>03:00.0</td><td class="mono">0300h</td></tr>
+    <tr><td>VF 1</td><td class="mono">0300h + 128</td><td class="mono"><b>0380h</b> → Bus 03, Fn 128</td></tr>
+    <tr><td>VF 64</td><td class="mono">0300h + 128 + 63 × 2</td><td class="mono"><b>03FEh</b> → Bus 03, Fn 254</td></tr>
+    <tr><td><span class="zh">若 NumVFs = 128</span><span class="en">If NumVFs = 128</span></td><td class="mono">0300h + 128 + 127 × 2</td><td class="mono">047Eh → Bus 04</td></tr>
+  </table>
+  <p class="small" style="margin-top:28px"><span class="zh">64 個 VF 只需要 <b>1 個 Bus</b>；沒有 ARI 時，Fn 128 會被讀成 Device 16 → 不存在。</span><span class="en">64 VFs need only <b>one bus</b>; without ARI, function 128 reads as device 16, which doesn't exist.</span></p>
+  <aside class="notes">
+    <p class="zh">來對答案。先把 PF 的位置換成數字，它的 RID 是 0300h。VF 1 是 0300h 加 128，等於 0380h，也就是 Bus 3 的 Function 128。VF 64 再加上 63 乘以 2，也就是 126，等於 03FEh，還在同一個 Bus 3。所以 64 個 VF 只需要一個 Bus。但這需要 ARI，否則 Function 128 會被讀成 Device 16，在 Downstream Port 下不存在。如果改成 128 個 VF，最後一個會落到 Bus 4，上游 Port 就要多分配一個 Bus 號碼給它。</p>
+    <p class="en">Let's check. The PF's RID is 0300 hex. VF 1 is 0300 hex plus 128, which is 0380 hex: bus 3, function 128. VF 64 adds 63 times two more, giving 03FE hex, still on bus 3. So 64 VFs need just one bus. But this needs ARI; otherwise function 128 would read as device 16, which doesn't exist below a downstream port. With 128 VFs, the last one would land on bus 4.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
-  <div class="card warn"><p class="zh">哪些元件執行 DMA 頁面轉譯與權限檢查？</p><p class="en">What enforces DMA address translation and permissions?</p></div>
-  <p class="zh">SR-IOV 提供可指派的功能，隔離還依賴 IOMMU、平台拓樸與系統軟體的配置。</p><p class="en">SR-IOV provides assignable functions. Isolation also depends on the IOMMU, topology, and system software configuration.</p>
-  <aside class="notes"><p class="zh">哪些元件執行 DMA 頁面轉譯與權限檢查？SR-IOV 提供可指派的功能，隔離還依賴 IOMMU、平台拓樸與系統軟體的配置。這一題的答案是已配置的 IOMMU。</p><p class="en">What enforces DMA address translation and permissions? SR-IOV provides assignable functions. Isolation also depends on the IOMMU, topology, and system software configuration. The answer is The configured IOMMU.</p></aside>
+  <h2><span class="zh">VF BAR 與 SIOV</span><span class="en">VF BARs and SIOV</span></h2>
+  <div class="cols">
+    <div class="card sw">
+      <h3>VF BAR</h3>
+      <div class="grow"><svg viewBox="0 0 700 300">
+        <g font-size="24" text-anchor="middle">
+          <rect x="20" y="40" width="150" height="80" class="tl" stroke-width="3"/><text x="95" y="90" class="txt">VF 1</text>
+          <rect x="170" y="40" width="150" height="80" class="tl" stroke-width="3"/><text x="245" y="90" class="txt">VF 2</text>
+          <rect x="320" y="40" width="150" height="80" class="tl" stroke-width="3"/><text x="395" y="90" class="txt">VF 3</text>
+          <rect x="470" y="40" width="210" height="80" class="fill-soft stroke-line" stroke-width="3"/><text x="575" y="90" class="txt">… VF n</text>
+        </g>
+        <text x="20" y="30" class="txt-muted" font-size="22"><tspan class="zh">VF BAR0 起點</tspan><tspan class="en">VF BAR0 base</tspan></text>
+        <text x="20" y="175" class="txt" font-size="24"><tspan class="zh">Sizing 讀到「一個 VF」的大小</tspan><tspan class="en">Sizing reads one VF's size</tspan></text>
+        <text x="20" y="215" class="txt" font-size="24"><tspan class="zh">實際佔 大小 × NumVFs，緊接排列</tspan><tspan class="en">occupies size × NumVFs, back to back</tspan></text>
+        <text x="20" y="255" class="txt" font-size="24"><tspan class="zh">大小是 System Page Size 的倍數</tspan><tspan class="en">size is a multiple of System Page Size</tspan></text>
+      </svg></div>
+    </div>
+    <div class="card acc">
+      <h3><span class="zh">SIOV（6.4）</span><span class="en">SIOV (6.4)</span></h3>
+      <ul class="small zh"><li>PF 提供 <b>SDI</b>，不是 VF</li><li>SDI <b>沒有 Config Space、沒有 BAR</b></li><li>VI 用頁表把 PF BAR 的一部分映射給 SI</li><li>仍有唯一 RID（Offset／Stride 或 VI 指定），常配合 PASID</li></ul>
+      <ul class="small en"><li>The PF offers <b>SDIs</b>, not VFs</li><li>SDIs have <b>no config space, no BARs</b></li><li>The VI maps parts of the PF BAR to an SI with page tables</li><li>Still a unique RID (offset/stride or VI-supplied), often with PASIDs</li></ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">VF BAR 的 Sizing 和一般 BAR 一樣，但讀到的是一個 VF 需要的大小。寫入的位址是 VF 1 的起點，NumVFs 個區塊緊接著排下去，所以實際佔用是大小乘以 NumVFs。大小必須是 System Page Size 的倍數，方便 Hypervisor 按頁映射給不同的虛擬機。6.4 版還有 SIOV：SDI 沒有自己的 Config Space 和 BAR，由 Hypervisor 用頁表映射，但仍有唯一的 RID。</p>
+    <p class="en">A VF BAR is sized like a normal BAR, but the result is one VF's size. The address written is where VF 1 starts, and the NumVFs blocks follow back to back, so the total is the size times NumVFs. The size must be a multiple of the System Page Size, so the hypervisor can map each VF's pages to a different VM. Version 6.4 adds SIOV: SDIs have no config space or BARs; the hypervisor maps them with page tables, but each still has a unique RID.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
-  <p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
-  <ul><li><span class="mono">第 9、10 章 / Ch 9–10</span> <span class="zh">先讀 SR-IOV 與 ATS 的架構。</span><span class="en">Begin with the SR-IOV and ATS architectures.</span></li><li><span class="mono">§6.12、§6.13、§6.20</span> <span class="zh">按標題查 ACS、ARI 及相關擴充功能。</span><span class="en">Use the section headings to locate ACS, ARI, and related extensions.</span></li></ul>
-  <p class="zh">接著閱讀第 10 章。</p><p class="en">Continue with Chapter 10.</p>
-  <aside class="notes"><p class="zh">先讀 SR-IOV 與 ATS 的架構。按標題查 ACS、ARI 及相關擴充功能。接著閱讀第 10 章。</p><p class="en">Begin with the SR-IOV and ATS architectures. Use the section headings to locate ACS, ARI, and related extensions. Continue with Chapter 10.</p></aside>
+  <h2><span class="zh">IOMMU 與 AT 欄位</span><span class="en">The IOMMU and the AT field</span></h2>
+  <div class="cols">
+    <div class="card dll">
+      <h3><span class="zh">誰做轉譯</span><span class="en">Who translates</span></h3>
+      <ul class="small zh"><li><b>TA</b>（Translation Agent）＝ RC 裡的 IOMMU</li><li>依 RID（＋PASID）查 <b>ATPT</b>，轉成實體位址並檢查權限</li><li><b>ATS</b>：裝置有自己的 <b>ATC</b>，先問轉譯、再送 AT = 10b</li><li>Translation Request 帶 AT = 01b 以外的請求類型 → UR</li></ul>
+      <ul class="small en"><li><b>TA</b> (Translation Agent) = the IOMMU in the RC</li><li>Looks up the <b>ATPT</b> by RID (+PASID), translates, checks permissions</li><li><b>ATS</b>: the device keeps an <b>ATC</b>, asks first, then sends AT = 10b</li><li>AT = 01b on anything but MRd → UR</li></ul>
+    </div>
+    <table class="small">
+      <tr><th>AT</th><th><span class="zh">意義</span><span class="en">Meaning</span></th></tr>
+      <tr><td class="mono">00b</td><td><span class="zh">Untranslated：TA 轉譯</span><span class="en">Untranslated: TA translates</span></td></tr>
+      <tr><td class="mono">01b</td><td><span class="zh">Translation Request（只限 MRd）</span><span class="en">Translation Request (MRd only)</span></td></tr>
+      <tr><td class="mono">10b</td><td><span class="zh">Translated：已由 ATC 轉譯</span><span class="en">Translated: done by the ATC</span></td></tr>
+      <tr><td class="mono">11b</td><td><span class="zh">保留</span><span class="en">reserved</span></td></tr>
+    </table>
+  </div>
+  <aside class="notes">
+    <p class="zh">虛擬機給裝置的是 Guest 位址。Root Complex 裡的 IOMMU，規格叫 Translation Agent，依 Requester ID 和 PASID 查轉譯表，把位址轉成實體位址並檢查權限。記憶體請求的 AT 欄位說明位址種類：00 是未轉譯，交給 IOMMU；01 是 Translation Request，只能用在 MRd；10 是已轉譯。ATS 讓裝置有自己的轉譯快取，先問好再送已轉譯的請求。</p>
+    <p class="en">A VM gives the device guest addresses. The IOMMU in the root complex, which the spec calls the Translation Agent, looks up translation tables by Requester ID and PASID, converts the address to a physical one and checks permissions. The AT field in a memory request says what kind of address it carries: 00 is untranslated, for the IOMMU; 01 is a translation request, allowed only on MRd; 10 is translated. ATS gives the device its own translation cache, so it asks first and then sends translated requests.</p>
+  </aside>
 </section>
+
+<section class="slide">
+  <h2><span class="zh">ATS 一個來回</span><span class="en">One ATS round trip</span></h2>
+  <div class="grow"><svg viewBox="0 0 1600 560">
+    <defs><marker id="a9" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-acc"/></marker></defs>
+    <rect x="40" y="40" width="300" height="470" rx="16" class="tl" stroke-width="3"/>
+    <text x="190" y="95" text-anchor="middle" class="txt" font-size="30" font-weight="700"><tspan class="zh">裝置（VF）</tspan><tspan class="en">Device (VF)</tspan></text>
+    <text x="190" y="135" text-anchor="middle" class="txt-muted" font-size="24">ATC</text>
+    <rect x="1260" y="40" width="300" height="470" rx="16" class="sw" stroke-width="3"/>
+    <text x="1410" y="95" text-anchor="middle" class="txt" font-size="30" font-weight="700">RC · TA</text>
+    <text x="1410" y="135" text-anchor="middle" class="txt-muted" font-size="24">IOMMU · ATPT</text>
+    <g class="s-acc" stroke-width="4" fill="none">
+      <path d="M340 180 L1252 180" marker-end="url(#a9)"/>
+      <path d="M1260 250 L348 250" marker-end="url(#a9)"/>
+      <path d="M340 320 L1252 320" marker-end="url(#a9)"/>
+      <path d="M1260 390 L348 390" marker-end="url(#a9)"/>
+      <path d="M340 450 L1252 450" marker-end="url(#a9)" stroke-dasharray="12 8"/>
+    </g>
+    <g font-size="25" text-anchor="middle" class="txt">
+      <text x="800" y="168">① Translation Request · MRd, AT = 01b</text>
+      <text x="800" y="238"><tspan class="zh">② Completion：位址、S、R／W、U（沒有轉譯 → R = W = 0）</tspan><tspan class="en">② Completion: address, S, R/W, U (no translation → R = W = 0)</tspan></text>
+      <text x="800" y="308"><tspan class="zh">③ DMA，AT = 10b（不必再查表）</tspan><tspan class="en">③ DMA with AT = 10b (no table walk)</tspan></text>
+      <text x="800" y="378"><tspan class="zh">④ Invalidate Request（ITag）… ATC 送完舊請求 → Invalidate Completion</tspan><tspan class="en">④ Invalidate Request (ITag) … ATC drains → Invalidate Completion</tspan></text>
+      <text x="800" y="438"><tspan class="zh">⑤ PRI：Page Request → PRG Response（頁面未載入時）</tspan><tspan class="en">⑤ PRI: Page Request → PRG Response (page not resident)</tspan></text>
+    </g>
+  </svg></div>
+  <aside class="notes">
+    <p class="zh">ATS 的一個來回。第一，裝置的 ATC 沒有這一頁，送 AT 為 01 的 MRd，也就是 Translation Request。第二，IOMMU 用 Completion 回傳轉譯後的位址、頁大小和讀寫權限；如果查不到，也是成功的 Completion，只是讀寫權限都是零，不能快取。第三，之後裝置直接送 AT 為 10 的請求。第四，頁表改變時，IOMMU 送 Invalidate Request，裝置清掉快取，等用舊位址的請求都完成才回 Completion。第五，如果頁面還沒載入，支援 PRI 的裝置可以送 Page Request。</p>
+    <p class="en">One ATS round trip. One: the device's ATC misses, so it sends an MRd with AT 01, a translation request. Two: the IOMMU returns a completion with the translated address, page size and permissions; a missing translation still completes successfully, with both permissions zero, and must not be cached. Three: from then on the device sends requests with AT 10. Four: when page tables change, the IOMMU sends an invalidate request, and the device drops the entry and waits for requests using the old address to complete before answering. Five: if a page isn't resident, a device with PRI can send a page request.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">PASID：一個 Function，多個地址空間</span><span class="en">PASID: one function, many address spaces</span></h2>
+  <div class="cols">
+    <div class="card acc">
+      <h3><span class="zh">是什麼</span><span class="en">What it is</span></h3>
+      <ul class="small zh"><li><b>20 位元</b>，和 RID 一起指定地址空間</li><li>每個 Function 的 PASID 各自獨立</li><li>旁邊有 Execute Requested、Privileged Mode Requested</li><li>典型用途：<b>SVA</b>，裝置直接用行程的虛擬位址</li></ul>
+      <ul class="small en"><li><b>20 bits</b>; with the RID it names an address space</li><li>PASID values are per function</li><li>Plus Execute Requested and Privileged Mode Requested</li><li>Typical use: <b>SVA</b>, devices using process virtual addresses</li></ul>
+    </div>
+    <div class="card tl">
+      <h3><span class="zh">怎麼攜帶</span><span class="en">How it travels</span></h3>
+      <ul class="small zh"><li>Non-Flit Mode：<b>PASID TLP Prefix</b></li><li>Flit Mode：<b>OHC-A1／OHC-A4</b></li><li>只用在記憶體請求、Translation Request、Invalidate、Page Request／PRG Response 等</li><li>要先設 <b>PASID Enable</b></li></ul>
+      <ul class="small en"><li>Non-Flit Mode: the <b>PASID TLP prefix</b></li><li>Flit Mode: <b>OHC-A1 / OHC-A4</b></li><li>Only on memory requests, translation requests, invalidates, page requests / PRG responses, etc.</li><li>Needs <b>PASID Enable</b> first</li></ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">Requester ID 只能分辨是哪個 Function，但一個 Function 可能同時替很多行程做 DMA。PASID 是 20 位元的值，和 Requester ID 一起指定是哪個地址空間，而且每個 Function 各自編號。在 Non-Flit Mode 它放在 PASID TLP Prefix，Flit Mode 則放在 OHC。典型用途是共享虛擬位址，讓裝置直接使用行程的虛擬位址，由 IOMMU 依兩者找到那個行程的頁表。</p>
+    <p class="en">A Requester ID only says which function. But one function may DMA for many processes at once. A PASID is a twenty-bit value that, together with the Requester ID, names the address space, and each function numbers its own. In Non-Flit Mode it travels in the PASID TLP prefix; in Flit Mode, in an OHC. The typical use is shared virtual addressing, where the device uses a process's virtual addresses directly.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">ACS：別讓 Switch 開後門</span><span class="en">ACS: no back doors through the switch</span></h2>
+  <div class="cols">
+    <div class="grow"><svg viewBox="0 0 700 520">
+      <defs><marker id="b9" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-acc"/></marker></defs>
+      <rect x="200" y="20" width="300" height="80" rx="12" class="sw" stroke-width="3"/><text x="350" y="70" text-anchor="middle" class="txt" font-size="26" font-weight="700">RC · IOMMU</text>
+      <rect x="150" y="200" width="400" height="90" rx="12" class="fill-panel stroke-line" stroke-width="3"/><text x="350" y="255" text-anchor="middle" class="txt" font-size="26">Switch</text>
+      <rect x="60" y="400" width="200" height="90" rx="12" class="tl" stroke-width="3"/><text x="160" y="455" text-anchor="middle" class="txt" font-size="26">VF A (VM 1)</text>
+      <rect x="440" y="400" width="200" height="90" rx="12" class="phy" stroke-width="3"/><text x="540" y="455" text-anchor="middle" class="txt" font-size="26">VF B (VM 2)</text>
+      <path d="M200 400 C 260 330, 440 330, 500 400" class="s-muted" stroke-width="4" fill="none" stroke-dasharray="10 8"/>
+      <text x="350" y="372" text-anchor="middle" class="txt-muted" font-size="22"><tspan class="zh">直接 P2P ✗</tspan><tspan class="en">direct P2P ✗</tspan></text>
+      <g class="s-acc" stroke-width="4" fill="none"><path d="M140 400 L250 108" marker-end="url(#b9)"/><path d="M450 108 L560 392" marker-end="url(#b9)"/></g>
+      <text x="40" y="170" class="txt" font-size="22"><tspan class="zh">Redirect 往上</tspan><tspan class="en">redirect up</tspan></text>
+      <text x="470" y="170" class="txt" font-size="22"><tspan class="zh">RC 核可後反射</tspan><tspan class="en">reflected if allowed</tspan></text>
+    </svg></div>
+    <table class="small">
+      <tr><th><span class="zh">控制</span><span class="en">Control</span></th><th><span class="zh">作用</span><span class="en">Effect</span></th></tr>
+      <tr><td>Source Validation</td><td><span class="zh">RID 的 Bus 須在 Port 範圍內</span><span class="en">RID bus must be in the port's range</span></td></tr>
+      <tr><td>Translation Blocking</td><td><span class="zh">AT ≠ 00b → ACS Violation</span><span class="en">AT ≠ 00b → ACS Violation</span></td></tr>
+      <tr><td>P2P Request Redirect</td><td><span class="zh">P2P 請求導回 RC</span><span class="en">P2P requests go up to the RC</span></td></tr>
+      <tr><td>P2P Completion Redirect</td><td><span class="zh">非 RO 的 Completion 也導回</span><span class="en">non-RO completions follow</span></td></tr>
+      <tr><td>Egress Control · Direct Translated P2P</td><td><span class="zh">逐 Port 遮罩；AT = 10b 可直走</span><span class="en">per-port mask; AT = 10b may go direct</span></td></tr>
+    </table>
+  </div>
+  <aside class="notes">
+    <p class="zh">兩個 VF 分給兩台虛擬機，都在同一顆 Switch 下。如果 VF A 寫的位址剛好落在 VF B 的 BAR，Switch 會直接轉過去，根本不經過 IOMMU。ACS 在 Downstream Port 加上檢查：Source Validation 擋冒用的 RID；Translation Blocking 擋掉 AT 不是 00 的請求；P2P Redirect 把 P2P 導回 Root Complex，由它決定放行或擋下。作業系統依此劃分 IOMMU Group，同一組的裝置只能一起分給同一台虛擬機。</p>
+    <p class="en">Two VFs belong to two VMs under one switch. If VF A writes an address inside VF B's BAR, the switch forwards it directly, never touching the IOMMU. ACS adds checks at downstream ports: Source Validation stops spoofed RIDs, Translation Blocking rejects requests whose AT isn't 00, and P2P Redirect sends peer traffic up to the root complex, which allows or blocks it. The OS uses this to form IOMMU groups.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">常見誤解</span><span class="en">Common misconceptions</span></h2>
+  <ul class="small zh">
+    <li>❌ VF 靠掃描 Config Space 找到 → ✅ 由 Offset／Stride 算出 RID</li>
+    <li>❌ VF BAR 讀出的是全部 VF 的總和 → ✅ 是一個 VF 的大小，映射 NumVFs 份</li>
+    <li>❌ 設完 VF Enable 就能存取 → ✅ 至少等 100 ms，RRS 可到 1.0 s</li>
+    <li>❌ 有 IOMMU 就安全 → ✅ Switch 內的 P2P 要靠 ACS</li>
+    <li>❌ AT = 10b 的請求一定可信 → ✅ 不信任時用 Translation Blocking</li>
+    <li>❌ PASID 是 RID 的一部分 → ✅ 另外攜帶，每個 Function 各自編號</li>
+  </ul>
+  <ul class="small en">
+    <li>❌ VFs are found by scanning config space → ✅ RIDs come from offset/stride</li>
+    <li>❌ A VF BAR reads back the total → ✅ one VF's size, mapped NumVFs times</li>
+    <li>❌ VFs are usable right after VF Enable → ✅ wait 100 ms; RRS up to 1.0 s</li>
+    <li>❌ An IOMMU makes it safe → ✅ P2P inside a switch needs ACS</li>
+    <li>❌ AT = 10b requests can be trusted → ✅ use Translation Blocking if not</li>
+    <li>❌ A PASID is part of the RID → ✅ carried separately, numbered per function</li>
+  </ul>
+  <aside class="notes">
+    <p class="zh">整理常見誤解。第一，VF 不是掃描找到的，RID 是用 Offset 和 Stride 算出來的。第二，VF BAR 讀出的是一個 VF 的大小。第三，設完 VF Enable 要至少等 100 毫秒。第四，有 IOMMU 不代表安全，Switch 內的 P2P 要靠 ACS。第五，已轉譯的請求不一定可信，可以用 Translation Blocking 擋掉。第六，PASID 不是 RID 的一部分，而是另外攜帶的。</p>
+    <p class="en">Let's list the common misconceptions. First, VFs aren't found by scanning; their RIDs come from the offset and stride. Second, a VF BAR reads back one VF's size. Third, after setting VF Enable, wait at least 100 milliseconds. Fourth, an IOMMU alone isn't enough: P2P inside a switch needs ACS. Fifth, translated requests aren't automatically trustworthy; Translation Blocking can reject them. Sixth, a PASID isn't part of the RID; it travels separately.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">回到規格：該讀哪裡</span><span class="en">Back to the spec: what to read</span></h2>
+  <table>
+    <tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">重點</span><span class="en">Focus</span></th></tr>
+    <tr><td>§9.1–9.2, §9.4.3</td><td><span class="zh">IOV 架構、SR-IOV Capability 每個欄位</span><span class="en">IOV architecture, every SR-IOV capability field</span></td></tr>
+    <tr><td>§9.3, §9.5</td><td><span class="zh">SIOV 與 SDI（略讀）</span><span class="en">SIOV and SDIs (skim)</span></td></tr>
+    <tr><td>§6.13</td><td>ARI</td></tr>
+    <tr><td>§10.1–10.4</td><td><span class="zh">ATS、Invalidate、PRI</span><span class="en">ATS, invalidation, PRI</span></td></tr>
+    <tr><td>§6.20 · §6.12</td><td><span class="zh">PASID · ACS</span><span class="en">PASID · ACS</span></td></tr>
+  </table>
+  <p class="small muted" style="margin-top:24px"><span class="zh">下一章：安全性 →</span><span class="en">Next: security →</span></p>
+  <aside class="notes">
+    <p class="zh">現在可以回到規格了。先讀第九章開頭的 IOV 架構，以及 9.4.3 節 SR-IOV Capability 的每個欄位。SIOV 在 9.3 和 9.5 節，可以略讀。ARI 在 6.13 節。第十章是 ATS，包括 Invalidate 和 PRI。PASID 在 6.20 節，ACS 在 6.12 節。下一章，我們要看裝置怎麼證明自己的身分，以及 Link 上的資料怎麼加密，也就是安全性。</p>
+    <p class="en">Now you're ready for the spec. Start with the IOV architecture at the beginning of chapter 9, and every SR-IOV capability field in section 9.4.3. SIOV is in sections 9.3 and 9.5; skim it. ARI is section 6.13. Chapter 10 covers ATS, including invalidation and PRI. PASID is section 6.20, and ACS section 6.12. Next chapter, we'll see how a device proves its identity and how link traffic is encrypted: security.</p>
+  </aside>
+</section>
+
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/slides.js"></script>

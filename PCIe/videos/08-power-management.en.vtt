@@ -1,82 +1,477 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:02.949
-This chapter looks at power management.
+1
+00:00:00.000 --> 00:00:02.856
+Welcome to chapter eight, power management.
 
-00:00:03.032 --> 00:00:13.390
-D-states vs L-states, ASPM (L0s/L1), L1 PM substates, L2/L3 and LTR.
+2
+00:00:02.856 --> 00:00:05.844
+PCIe has two linked families of power states.
 
-00:00:14.000 --> 00:00:18.214
-A device stays in D0 while its idle link enters L1.
+3
+00:00:05.844 --> 00:00:09.762
+Software programs each function's D-state from D0 to D3hot,
 
-00:00:18.297 --> 00:00:20.646
-Can those states coexist?
+4
+00:00:09.762 --> 00:00:16.403
+while the link's L-state follows the downstream component's D-state or the hardware-autonomous ASPM.
 
-00:00:21.200 --> 00:00:24.139
-D0 is the normal operating state.
+5
+00:00:16.403 --> 00:00:19.789
+Deeper states save more power but wake more slowly.
 
-00:00:24.222 --> 00:00:31.770
-Recovery from D3 depends on D3hot, D3cold, and the platform's power arrangement.
+6
+00:00:19.789 --> 00:00:25.036
+We'll walk through the L1 DLLP handshake, L1.1 and L1.2, system sleep and wake,
 
-00:00:32.200 --> 00:00:35.239
-L0 is the active transfer state.
+7
+00:00:25.036 --> 00:00:29.352
+and how LTR lets a device tell the platform how long it can wait.
 
-00:00:35.322 --> 00:00:42.760
-ASPM can enter states such as L0s or L1 when the capabilities, configuration, and idle conditions
+8
+00:00:30.100 --> 00:00:32.132
+Let's start with a prediction.
 
-00:00:42.844 --> 00:00:44.038
-allow.
+9
+00:00:32.132 --> 00:00:37.551
+A Wi-Fi card's function is in D0, specifically D0active, and ASPM L1 is enabled.
 
-00:00:44.121 --> 00:00:47.715
-Check capability and enable settings on both ends.
+10
+00:00:37.551 --> 00:00:40.667
+Question one: can its link be in L1 right now?
 
-00:00:48.200 --> 00:00:56.578
-L1.1 and L1.2 add finer link power control subject to device capabilities, clock request behavior,
+11
+00:00:40.667 --> 00:00:43.851
+Later, the driver puts the function into D3hot.
 
-00:00:56.661 --> 00:00:58.850
-and platform timing.
+12
+00:00:43.851 --> 00:00:47.170
+Question two: does the link go to L2 as a result?
 
-00:00:58.934 --> 00:01:03.052
-Compare exit latency with the device's latency tolerance.
+13
+00:00:47.170 --> 00:00:48.796
+Write down your answers;
 
-00:01:03.600 --> 00:01:08.439
-Latency Tolerance Reporting tells the host how long service may be delayed.
+14
+00:00:48.796 --> 00:00:51.844
+we'll check them after the system sleep flow.
 
-00:01:08.522 --> 00:01:14.090
-The host combines it with other power and performance constraints to choose how deeply to save
+15
+00:00:52.544 --> 00:00:56.931
+A D-state belongs to a function and says whether it's still working.
 
-00:01:14.174 --> 00:01:15.473
-power.
+16
+00:00:56.931 --> 00:00:57.963
+D0 is operating.
 
-00:01:16.000 --> 00:01:17.339
-Yes.
+17
+00:00:57.963 --> 00:01:04.157
+D1 and D2 are optional intermediate states that accept only configuration requests and messages.
 
-00:01:17.423 --> 00:01:21.042
-D0 describes the function's operational state.
+18
+00:01:04.157 --> 00:01:07.834
+D3hot is very low power, but main power is still present,
 
-00:01:21.125 --> 00:01:28.023
-When both ends and platform policy allow, ASPM can move an idle link into a low-power state and
+19
+00:01:07.834 --> 00:01:13.060
+so the function must answer configuration accesses so software can bring it back.
 
-00:01:28.106 --> 00:01:30.630
-wake it when traffic returns.
+20
+00:01:13.060 --> 00:01:16.221
+D3cold means the platform has removed main power;
 
-00:01:31.200 --> 00:01:34.514
-Which feature reports tolerated service delay?
+21
+00:01:16.221 --> 00:01:19.511
+coming back needs power-up and a Fundamental Reset.
 
-00:01:34.597 --> 00:01:37.706
-Match the power state to the latency budget.
+22
+00:01:19.511 --> 00:01:24.414
+Software sets the D-state through the PowerState field of the PM Capability,
 
-00:01:37.789 --> 00:01:42.148
-A deeper state can save more energy and can take longer to exit.
+23
+00:01:24.414 --> 00:01:28.543
+and by default waits at least 10 milliseconds after D3hot to D0,
 
-00:01:42.231 --> 00:01:44.471
-The answer is LTR.
+24
+00:01:28.543 --> 00:01:31.640
+unless the function reports immediate readiness.
 
-00:01:45.000 --> 00:01:48.414
-Study device and link power states separately.
+25
+00:01:32.344 --> 00:01:38.008
+An L-state belongs to a link and says how much power that wire pair is saving.
 
-00:01:48.497 --> 00:01:52.056
-Look up the purpose of Latency Tolerance Reporting.
+26
+00:01:38.008 --> 00:01:45.851
+From shallow to deep: L0 is fully active, and in Flit Mode L0p turns off some lanes while traffic continues.
 
-00:01:52.139 --> 00:01:54.483
-Continue with Chapter 9.
+27
+00:01:45.851 --> 00:01:49.554
+L0s is a fast per-direction standby, Non-Flit only.
+
+28
+00:01:49.554 --> 00:01:54.129
+L1 idles both directions and splits further into L1.1 and L1.2.
+
+29
+00:01:54.129 --> 00:01:58.050
+L2/L3 Ready is the staging point before power removal.
+
+30
+00:01:58.050 --> 00:02:02.480
+L2 has main power off with auxiliary power provided and used;
+
+31
+00:02:02.480 --> 00:02:03.860
+otherwise it is L3.
+
+32
+00:02:03.860 --> 00:02:09.088
+Note these don't map one-to-one onto the LTSSM states from chapter five.
+
+33
+00:02:09.788 --> 00:02:12.146
+How do the two families map?
+
+34
+00:02:12.146 --> 00:02:19.471
+The spec says a link's power state is determined by its downstream component's D-state.
+
+35
+00:02:19.471 --> 00:02:23.933
+In D0, the link may be in L0, L0s, L1 or L2/L3 Ready;
+
+36
+00:02:23.933 --> 00:02:26.122
+L0s and L1 there are ASPM.
+
+37
+00:02:26.122 --> 00:02:33.700
+In D1, D2 or D3hot, L1 or L2/L3 Ready are permitted, with brief returns to L0 for traffic;
+
+38
+00:02:33.700 --> 00:02:39.005
+the device's upstream port must take the link to L1 on its own,
+
+39
+00:02:39.005 --> 00:02:44.814
+and a non-ARI multi-function device waits until no function is in D0.
+
+40
+00:02:44.814 --> 00:02:46.919
+In D3cold, it's L2 or L3.
+
+41
+00:02:46.919 --> 00:02:50.708
+For SR-IOV devices, only PFs affect the link.
+
+42
+00:02:51.408 --> 00:02:58.711
+ASPM lets components still in D0 put an idle link into a low-power state automatically and start exiting to L0
+
+43
+00:02:58.711 --> 00:03:00.105
+when traffic appears;
+
+44
+00:03:00.105 --> 00:03:02.760
+software only configures and enables it.
+
+45
+00:03:02.760 --> 00:03:07.939
+L0s is the quickest: each transmitter enters on its own and recovers with FTS,
+
+46
+00:03:07.939 --> 00:03:10.993
+but neither Flit Mode nor retimers support it.
+
+47
+00:03:10.993 --> 00:03:13.515
+In Flit Mode, if both ends support it,
+
+48
+00:03:13.515 --> 00:03:19.557
+L0p can be used instead: an L0 sub-state that turns off some lanes while traffic continues,
+
+49
+00:03:19.557 --> 00:03:21.548
+controlled by separate fields.
+
+50
+00:03:21.548 --> 00:03:23.938
+ASPM L1 saves more and wakes slower;
+
+51
+00:03:23.938 --> 00:03:27.789
+the downstream side asks and the upstream side may refuse.
+
+52
+00:03:27.789 --> 00:03:33.432
+Software compares path exit latency with the endpoint's tolerance before enabling it.
+
+53
+00:03:34.132 --> 00:03:35.564
+Let's work an example.
+
+54
+00:03:35.564 --> 00:03:42.009
+The root port's L1 exit latency is 8 microseconds, both switch ports are 16, and the endpoint is 8.
+
+55
+00:03:42.009 --> 00:03:44.288
+The endpoint starts exit at time T.
+
+56
+00:03:44.288 --> 00:03:47.868
+A link wakes in the larger of its two ports' latencies,
+
+57
+00:03:47.868 --> 00:03:51.448
+so the downstream link takes 16 and is up at T plus 16.
+
+58
+00:03:51.448 --> 00:03:56.917
+If the switch waited for that before waking its upstream link, latency would add up.
+
+59
+00:03:56.917 --> 00:03:59.391
+So if its upstream link is also in L1,
+
+60
+00:03:59.391 --> 00:04:04.143
+the spec requires the switch to start upstream exit within 1 microsecond.
+
+61
+00:04:04.143 --> 00:04:10.132
+The upstream link also takes 16, so the whole path is back in L0 by T plus 17 at the latest.
+
+62
+00:04:10.832 --> 00:04:15.629
+L1 has two entrances, but in both the downstream component speaks first.
+
+63
+00:04:15.629 --> 00:04:20.359
+When software puts the function into D1 to D3hot, it sends PM_Enter_L1;
+
+64
+00:04:20.359 --> 00:04:23.358
+for ASPM it sends PM_Active_State_Request_L1.
+
+65
+00:04:23.358 --> 00:04:26.422
+The upstream side accepts with PM_Request_Ack.
+
+66
+00:04:26.422 --> 00:04:31.353
+The difference is rejection: a software-directed request can't be refused,
+
+67
+00:04:31.353 --> 00:04:37.882
+while an ASPM request can be refused with PM_Active_State_Nak, which is a TLP message, not a DLLP.
+
+68
+00:04:37.882 --> 00:04:42.546
+Things stop in order: the transaction layer stops scheduling new TLPs,
+
+69
+00:04:42.546 --> 00:04:49.208
+then the data link layer stops sending DLLPs, and finally the physical layer enters Electrical Idle.
+
+70
+00:04:49.932 --> 00:04:57.745
+With L1 PM substates enabled, conventional L1 is called L1.0, and main power and refclk are normally still on.
+
+71
+00:04:57.745 --> 00:05:01.509
+Laptops want more, so there are two deeper substates.
+
+72
+00:05:01.509 --> 00:05:06.765
+L1.1 may stop the reference clock, but both ends keep common-mode voltage.
+
+73
+00:05:06.765 --> 00:05:13.157
+L1.2 may drop common mode once idle, and the PHY may even power down, so it wakes slowest.
+
+74
+00:05:13.157 --> 00:05:19.833
+Entry and exit use only the CLKREQ# sideband signal, with no DLLPs: when both ends release it,
+
+75
+00:05:19.833 --> 00:05:21.325
+the link goes deeper.
+
+76
+00:05:21.325 --> 00:05:27.504
+ASPM L1.2 has one more condition: the latest LTR values must be at least the threshold;
+
+77
+00:05:27.504 --> 00:05:30.132
+otherwise the link goes only to L1.1.
+
+78
+00:05:30.832 --> 00:05:33.080
+D3hot only takes the link to L1.
+
+79
+00:05:33.080 --> 00:05:39.122
+To really cut power, the link returns to L0, the root complex broadcasts PME_Turn_Off,
+
+80
+00:05:39.122 --> 00:05:41.932
+every component answers with PME_TO_Ack,
+
+81
+00:05:41.932 --> 00:05:47.131
+and a switch waits for all its downstream ports before sending one ack up.
+
+82
+00:05:47.131 --> 00:05:52.682
+Then the downstream component sends PM_Enter_L23, the link reaches L2/L3 Ready,
+
+83
+00:05:52.682 --> 00:05:57.600
+and the platform waits at least 100 nanoseconds before removing power;
+
+84
+00:05:57.600 --> 00:06:01.112
+with auxiliary power provided and used, that's L2.
+
+85
+00:06:01.112 --> 00:06:07.506
+To wake, a function with PME_En set uses WAKE# or Beacon, power returns, the link retrains,
+
+86
+00:06:07.506 --> 00:06:11.440
+the device sends PM_PME, and software clears PME_Status.
+
+87
+00:06:12.140 --> 00:06:13.877
+Back to our prediction.
+
+88
+00:06:13.877 --> 00:06:15.237
+Question one: yes.
+
+89
+00:06:15.237 --> 00:06:21.809
+With the function in D0, ASPM lets the link enter L1, even L1.2, on its own while idle,
+
+90
+00:06:21.809 --> 00:06:26.416
+and wake automatically on traffic, with no software involved.
+
+91
+00:06:26.416 --> 00:06:27.701
+Question two: no.
+
+92
+00:06:27.701 --> 00:06:31.326
+D3hot only makes the device take the link to L1.
+
+93
+00:06:31.326 --> 00:06:37.520
+Reaching L2 also needs the platform to broadcast PME_Turn_Off, collect PME_TO_Ack,
+
+94
+00:06:37.520 --> 00:06:42.657
+enter L2/L3 Ready with PM_Enter_L23, and actually remove main power,
+
+95
+00:06:42.657 --> 00:06:48.020
+at which point the function is in D3cold, with auxiliary power present.
+
+96
+00:06:48.740 --> 00:06:54.245
+Saving power isn't only about links: CPUs and memory controllers want to sleep too.
+
+97
+00:06:54.245 --> 00:06:59.286
+But if they sleep too deeply, a device's DMA can wait too long and overflow.
+
+98
+00:06:59.286 --> 00:07:06.449
+LTR lets an endpoint send a message telling the root complex how much latency its reads and writes tolerate,
+
+99
+00:07:06.449 --> 00:07:10.693
+for example 100 times 1,024 nanoseconds, about 102 microseconds.
+
+100
+00:07:10.693 --> 00:07:15.336
+Switches forward the minimum downstream value minus their own latency.
+
+101
+00:07:15.336 --> 00:07:17.856
+LTR doesn't control the link directly;
+
+102
+00:07:17.856 --> 00:07:22.963
+on the link it feeds the ASPM L1.2 threshold check and refclk restore timing.
+
+103
+00:07:22.963 --> 00:07:28.004
+OBFF goes the other way: the platform hints that now is a good time for DMA.
+
+104
+00:07:28.740 --> 00:07:31.804
+Let's list the common misconceptions.
+
+105
+00:07:31.804 --> 00:07:38.430
+First, D3hot isn't power off: main power stays on, and the link only reaches L1.
+
+106
+00:07:38.430 --> 00:07:44.807
+Second, a D0 link isn't always in L0: ASPM can take it to L0s, L1, even L1.2.
+
+107
+00:07:44.807 --> 00:07:48.202
+Third, the OS doesn't switch ASPM states;
+
+108
+00:07:48.202 --> 00:07:54.331
+it only sets the enable bits, and hardware decides when to enter and exit.
+
+109
+00:07:54.331 --> 00:07:58.389
+Fourth, L1.1 and L1.2 use no DLLPs, only CLKREQ#.
+
+110
+00:07:58.389 --> 00:08:01.453
+Fifth, Flit Mode doesn't support L0s;
+
+111
+00:08:01.453 --> 00:08:04.683
+it can use L0p if both ends support it.
+
+112
+00:08:04.683 --> 00:08:08.079
+Sixth, an ASPM L1 request can be refused;
+
+113
+00:08:08.079 --> 00:08:10.812
+only software-directed L1 cannot.
+
+114
+00:08:11.540 --> 00:08:14.013
+Now you're ready for the spec.
+
+115
+00:08:14.013 --> 00:08:22.916
+Start with sections 5.1 to 5.3 for the L-state definitions, D-state rules, Table 5-2, and L1 entry and exit.
+
+116
+00:08:22.916 --> 00:08:26.544
+Section 5.3.3 covers PME and sleep and wake.
+
+117
+00:08:26.544 --> 00:08:33.139
+ASPM is in section 5.4.1, with the exit-latency example and the encoding tables.
+
+118
+00:08:33.139 --> 00:08:41.300
+L1 PM substates are in section 5.5, and LTR and OBFF in sections 6.18 and 6.19, which you can skim.
+
+119
+00:08:41.300 --> 00:08:48.884
+Next chapter, we'll see how devices are safely assigned to virtual machines: virtualization.

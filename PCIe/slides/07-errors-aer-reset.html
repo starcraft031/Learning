@@ -3,62 +3,335 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>錯誤處理、AER 與 Reset</title>
+<title>07 Slides</title>
 <link rel="stylesheet" href="../assets/slides.css">
 </head>
 <body data-ch="07">
-
 <div class="deck">
+
 <section class="slide title-slide">
-  <div class="kicker">PCIe · Base 6.4 · 07</div>
-  <h1><span class="zh">錯誤處理、AER 與 Reset</span><span class="en">Errors, AER &amp; reset</span></h1>
-  <div class="sub"><span class="zh">Correctable / Non-Fatal / Fatal、錯誤訊息如何上報、AER 暫存器、各種 Reset 與 DPC。</span><span class="en">Correctable / non-fatal / fatal errors, error messages, AER registers, resets and DPC.</span></div>
-  <aside class="notes"><p class="zh">這一章來看錯誤處理、AER 與 Reset。Correctable / Non-Fatal / Fatal、錯誤訊息如何上報、AER 暫存器、各種 Reset 與 DPC。</p><p class="en">This chapter looks at errors, AER &amp; reset. Correctable / non-fatal / fatal errors, error messages, AER registers, resets and DPC.</p></aside>
+  <div class="kicker">PCIe · CHAPTER 07</div>
+  <h1><span class="zh">錯誤處理、AER、DPC 與 Reset</span><span class="en">Errors, AER, DPC &amp; reset</span></h1>
+  <div class="sub"><span class="zh">出錯時誰該喊痛、證據記在哪、怎麼把損害關起來</span><span class="en">Who cries out, where the evidence is kept, and how the damage is contained</span></div>
+  <div class="meta">PCI Express Base Specification 6.4 · §6.2, §6.6, §7.8.4, §7.9.14</div>
+  <aside class="notes">
+    <p class="zh">歡迎來到第七章。前面我們看過 LCRC 重送、Completion Status 這些零散的錯誤機制，這一章把它們串起來。我們要回答三個問題：錯誤發生時，由誰回報、用什麼方式回報；證據記在哪些暫存器；以及怎麼用 DPC 和各種 Reset，把損害關在最小的範圍內。最後你要能讀懂一組 AER 暫存器的值。</p>
+    <p class="en">Welcome to chapter seven. We've already met scattered error mechanisms such as LCRC replay and completion status; this chapter ties them together. We'll answer three questions: when an error happens, who reports it and how; which registers hold the evidence; and how DPC and the different resets keep the damage as small as possible. By the end you should be able to read a set of AER register values.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">先做一個預測</span><span class="en">Make a prediction</span></h2>
-  <div class="card tl"><p class="zh">驅動程式看到 Correctable Receiver Error 持續增加。是否需要立即重置整段匯流排？</p><p class="en">A driver sees a rising count of correctable receiver errors. Should it reset the entire bus immediately?</p></div>
-  <aside class="notes"><p class="zh">驅動程式看到 Correctable Receiver Error 持續增加。是否需要立即重置整段匯流排？</p><p class="en">A driver sees a rising count of correctable receiver errors. Should it reset the entire bus immediately?</p></aside>
+  <h2><span class="zh">先預測</span><span class="en">Make a prediction</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 500">
+    <defs><marker id="a2" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-acc"/></marker></defs>
+    <g font-size="32" text-anchor="middle">
+      <rect x="60" y="150" width="300" height="130" rx="16" class="acc" stroke-width="3"/><text x="210" y="205" class="txt" font-weight="700">BIOS</text><text x="210" y="248" class="txt-muted" font-size="26">probe every B/D/F</text>
+      <rect x="1180" y="150" width="360" height="130" rx="16" class="fill-soft stroke-line" stroke-width="3"/><text x="1360" y="205" class="txt" font-weight="700">03:00.5</text><text x="1360" y="248" class="txt-muted" font-size="26">Function 5 missing</text>
+    </g>
+    <g fill="none" stroke-width="5" class="s-acc"><path d="M360 190 L1170 190" marker-end="url(#a2)"/><path d="M1170 250 L370 250" marker-end="url(#a2)"/></g>
+    <rect x="620" y="150" width="300" height="56" rx="28" class="c-tl"/><text x="770" y="188" text-anchor="middle" fill="#fff" font-size="30" font-weight="700">CfgRd0</text>
+    <rect x="560" y="226" width="420" height="56" rx="28" class="c-sw"/><text x="770" y="264" text-anchor="middle" fill="#fff" font-size="30" font-weight="700">Cpl, Status = UR</text>
+    <text x="800" y="380" text-anchor="middle" class="txt" font-size="38" font-weight="700"><tspan class="zh">UR 預設是 Non-Fatal。每次探測都送 ERR_NONFATAL？</tspan><tspan class="en">UR is non-fatal by default. Send ERR_NONFATAL on every probe?</tspan></text>
+    <text x="800" y="440" text-anchor="middle" class="txt-muted" font-size="30"><tspan class="zh">在很多平台上，ERR_NONFATAL 會變成 System Error</tspan><tspan class="en">On many platforms ERR_NONFATAL becomes a System Error</tspan></text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">先做個預測。開機時，BIOS 會對每一個可能的 Bus、Device、Function 發 Configuration Read，看看誰在家。多功能裝置上不存在的 Function，會讓 Completer 回一個狀態為 UR 的 Completion。UR 的預設嚴重度是 Non-Fatal。如果每次探測都讓裝置送出 ERR_NONFATAL，而平台又把它變成 System Error，會發生什麼事？PCIe 是怎麼避免的？先想一想。</p>
+    <p class="en">Let's start with a prediction. At boot, the BIOS sends a configuration read to every possible bus, device and function to see who is home. On a multi-function device, a missing function makes the completer return a completion with status UR. UR is non-fatal by default. If every probe made the device send ERR_NONFATAL, and the platform turned that into a System Error, what would happen? How does PCIe avoid it? Think about it first.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">先分辨錯誤等級</span><span class="en">Classify severity first</span></h2>
-  <div class="card tl"><p class="zh">Correctable 錯誤由硬體處理。Uncorrectable 錯誤再依影響分類為 Non-Fatal 或 Fatal。實際上報也受平台配置及使能位元影響。</p><p class="en">Hardware handles correctable errors. Uncorrectable errors are classified as non-fatal or fatal according to their impact. Reporting also depends on platform configuration and enable bits.</p></div>
-  <aside class="notes"><p class="zh">Correctable 錯誤由硬體處理。Uncorrectable 錯誤再依影響分類為 Non-Fatal 或 Fatal。實際上報也受平台配置及使能位元影響。</p><p class="en">Hardware handles correctable errors. Uncorrectable errors are classified as non-fatal or fatal according to their impact. Reporting also depends on platform configuration and enable bits.</p></aside>
+  <h2><span class="zh">三種等級：功能有沒有受損？</span><span class="en">Three classes: was functionality lost?</span></h2>
+  <div class="cols c3">
+    <div class="card ok">
+      <h3>Correctable</h3>
+      <ul class="small">
+        <li><span class="zh">硬體已修好，資訊沒遺失</span><span class="en">hardware fixed it, nothing lost</span></li>
+        <li><span class="zh">Receiver Error、Bad TLP、Replay Timeout</span><span class="en">Receiver Error, Bad TLP, Replay Timeout</span></li>
+        <li><span class="zh">→ ERR_COR，用來評估 Link 品質</span><span class="en">→ ERR_COR, a link-quality signal</span></li>
+      </ul>
+    </div>
+    <div class="card warn">
+      <h3>Non-Fatal</h3>
+      <ul class="small">
+        <li><span class="zh">某一筆交易不可靠，Link 仍正常</span><span class="en">one transaction is unreliable; link OK</span></li>
+        <li><span class="zh">UR、CA、Completion Timeout、Poisoned TLP</span><span class="en">UR, CA, Completion Timeout, Poisoned TLP</span></li>
+        <li><span class="zh">→ ERR_NONFATAL</span><span class="en">→ ERR_NONFATAL</span></li>
+      </ul>
+    </div>
+    <div class="card phy">
+      <h3>Fatal</h3>
+      <ul class="small">
+        <li><span class="zh">Link 與相關硬體不可靠</span><span class="en">link and related hardware unreliable</span></li>
+        <li><span class="zh">Malformed TLP、DL Protocol、Receiver Overflow</span><span class="en">Malformed TLP, DL Protocol, Receiver Overflow</span></li>
+        <li><span class="zh">→ ERR_FATAL，可能要 Reset</span><span class="en">→ ERR_FATAL; may need a reset</span></li>
+      </ul>
+    </div>
+  </div>
+  <p class="small muted" style="margin-top:28px"><span class="zh">Baseline：人人都有，只知道「哪一級」。AER（ID 0001h）：每種錯誤各自的 Status、Mask、Severity，加上 Header Log。</span><span class="en">Baseline: every device; tells you only the class. AER (ID 0001h): per-error status, mask and severity, plus a header log.</span></p>
+  <aside class="notes">
+    <p class="zh">規格 6.2.2 節只問一件事：功能有沒有受損。Correctable 是硬體已經修好、沒有遺失資訊，例如 LCRC 錯誤靠重送修復，它代表 Link 品質變差。Non-Fatal 是某一筆交易不可靠，但 Link 仍然正常，例如 UR 和 Completion Timeout。Fatal 則是 Link 和相關硬體都不可靠了，例如 Malformed TLP，可能需要重置。所有裝置都有 Baseline 回報，只知道是哪一級；選配的 AER 則記下每一種錯誤，還能改嚴重度、遮罩，並保存出錯 TLP 的 Header。</p>
+    <p class="en">Section 6.2.2 asks one question: was functionality lost? Correctable means hardware already fixed it with no loss, like an LCRC error repaired by replay; it signals degraded link quality. Non-fatal means one transaction is unreliable but the link still works, like UR or a completion timeout. Fatal means the link and related hardware are unreliable, like a malformed TLP, and a reset may be needed. Every device has baseline reporting, which tells you only the class. Optional AER records each individual error, lets software change severity and masks, and keeps the offending TLP header.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">用 AER 找線索</span><span class="en">Read AER for evidence</span></h2>
-  <div class="card dll"><p class="zh">AER Status 記錄錯誤，Mask 影響上報，Severity 幫助分類不可修正錯誤。結合裝置與上游 Port 日誌，利用可用的 Header Log 辨識關聯封包。</p><p class="en">AER status records errors, masks affect reporting, and severity classifies uncorrectable errors. Combine function and upstream port logs and use a header log where available to identify the associated packet.</p></div>
-  <aside class="notes"><p class="zh">AER Status 記錄錯誤，Mask 影響上報，Severity 幫助分類不可修正錯誤。結合裝置與上游 Port 日誌，利用可用的 Header Log 辨識關聯封包。</p><p class="en">AER status records errors, masks affect reporting, and severity classifies uncorrectable errors. Combine function and upstream port logs and use a header log where available to identify the associated packet.</p></aside>
+  <h2><span class="zh">三種回報方式</span><span class="en">Three ways to signal</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 560">
+    <defs><marker id="a4" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-sw"/></marker><marker id="a4b" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-tl"/></marker></defs>
+    <g font-size="32" text-anchor="middle">
+      <rect x="600" y="20" width="400" height="90" rx="14" class="acc" stroke-width="3"/><text x="800" y="76" class="txt" font-weight="700">Root Complex</text>
+      <rect x="640" y="210" width="320" height="80" rx="14" class="sw" stroke-width="3"/><text x="800" y="262" class="txt" font-weight="700">Switch</text>
+      <rect x="60" y="420" width="380" height="90" rx="14" class="fill-soft stroke-line" stroke-width="3"/><text x="250" y="476" class="txt" font-weight="700">Requester</text>
+      <rect x="1160" y="420" width="380" height="90" rx="14" class="fill-soft stroke-line" stroke-width="3"/><text x="1350" y="476" class="txt" font-weight="700">Completer</text>
+    </g>
+    <g class="s-muted" stroke-width="5" fill="none"><path d="M800 110 L800 210"/><path d="M440 450 L680 290"/><path d="M1160 450 L920 290"/></g>
+    <path d="M1160 490 L460 490" class="s-tl" stroke-width="5" stroke-dasharray="14 10" fill="none" marker-end="url(#a4b)"/>
+    <rect x="600" y="455" width="400" height="56" rx="28" class="c-tl"/><text x="800" y="493" text-anchor="middle" fill="#fff" font-size="28" font-weight="700">① Cpl Status = UR / CA</text>
+    <path d="M1440 420 L1440 65 L1010 65" class="s-sw" stroke-width="5" fill="none" marker-end="url(#a4)"/>
+    <rect x="1080" y="150" width="340" height="56" rx="28" class="c-sw"/><text x="1250" y="188" text-anchor="middle" fill="#fff" font-size="28" font-weight="700">② ERR_* Message</text>
+    <rect x="80" y="300" width="320" height="56" rx="28" class="c-dll"/><text x="240" y="338" text-anchor="middle" fill="#fff" font-size="28" font-weight="700">③ TLP, EP = 1</text>
+    <text x="240" y="396" text-anchor="middle" class="txt-muted" font-size="24"><tspan class="zh">壞資料帶著標記送達</tspan><tspan class="en">bad data, marked, delivered</tspan></text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">6.2.3 節定義三種互補的回報方式，而且偵測到錯誤的一方負責回報。第一是 Completion Status：Completer 回 UR 或 CA，只有 Non-Posted Request 有 Completion，所以這是 Requester 能把錯誤對應到某一筆 Request 的方式。第二是 Error Message：ERR_COR、ERR_NONFATAL、ERR_FATAL，路由到 Root Complex，Root Complex 用 Requester ID 認出發送者。第三是 Poisoning：資料已知是壞的，仍然送出，但把 EP bit 設成 1。</p>
+    <p class="en">Section 6.2.3 defines three complementary mechanisms, and the agent that detects the error is responsible for signalling it. First, completion status: the completer returns UR or CA. Only non-posted requests get completions, so this is how a requester ties an error to a specific request. Second, error messages: ERR_COR, ERR_NONFATAL and ERR_FATAL, routed to the Root Complex, which identifies the sender by its Requester ID. Third, poisoning: data known to be bad is still sent, but with the EP bit set to one.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">圍堵保護上游</span><span class="en">Containment protects the upstream system</span></h2>
-  <div class="card phy"><p class="zh">支援 DPC 的 Port 可在符合條件時隔離下游流量。系統仍需依平台流程完成診斷、恢復 Link 與重新初始化受影響的功能。</p><p class="en">A DPC-capable port can contain downstream traffic when a qualifying event occurs. The platform still must diagnose the issue, recover the link, and initialize affected functions where required.</p></div>
-  <aside class="notes"><p class="zh">支援 DPC 的 Port 可在符合條件時隔離下游流量。系統仍需依平台流程完成診斷、恢復 Link 與重新初始化受影響的功能。</p><p class="en">A DPC-capable port can contain downstream traffic when a qualifying event occurs. The platform still must diagnose the issue, recover the link, and initialize affected functions where required.</p></aside>
+  <h2><span class="zh">誰該喊痛？Advisory Non-Fatal</span><span class="en">Who should cry out? Advisory Non-Fatal</span></h2>
+  <table class="small">
+    <tr><th><span class="zh">偵測者的角色</span><span class="en">Detector's role</span></th><th><span class="zh">為什麼不該送 ERR_NONFATAL</span><span class="en">Why not ERR_NONFATAL</span></th></tr>
+    <tr><td><span class="zh">Completer 回 UR／CA</span><span class="en">Completer returns UR / CA</span></td><td><span class="zh">Requester 收到 Completion，由它決定</span><span class="en">the requester gets the completion and decides</span></td></tr>
+    <tr><td><span class="zh">中途 Receiver 看到 Poison／ECRC 錯</span><span class="en">Intermediate receiver sees poison / ECRC</span></td><td><span class="zh">讓最終目的地依自己的設定處理</span><span class="en">let the destination apply its own settings</span></td></tr>
+    <tr><td><span class="zh">最終 Receiver 能安全處理 Poison</span><span class="en">Ultimate receiver handles poison safely</span></td><td><span class="zh">繼續運作不會造成無聲損毀</span><span class="en">continuing causes no silent corruption</span></td></tr>
+    <tr><td><span class="zh">Completion Timeout，打算重試</span><span class="en">Completion Timeout, will retry</span></td><td><span class="zh">還可能修好；放棄時才送</span><span class="en">may still recover; report when giving up</span></td></tr>
+    <tr><td>Unexpected Completion</td><td><span class="zh">若是誤送，真正的 Requester 會 Timeout</span><span class="en">if misrouted, the real requester times out</span></td></tr>
+  </table>
+  <p class="small" style="margin-top:24px"><span class="zh">有 AER → 送 <b>ERR_COR</b>（若已啟用），設 CE Status bit 13；沒有 AER → <b>什麼都不送</b>。Severity 改成 Fatal → 一律 ERR_FATAL。</span><span class="en">With AER → send <b>ERR_COR</b> (if enabled) and set CE Status bit 13; without AER → send <b>nothing</b>. Severity set to fatal → always ERR_FATAL.</span></p>
+  <aside class="notes">
+    <p class="zh">偵測到錯誤的人，不一定是該決定怎麼處理的人。所以規格加入了 Role-Based Error Reporting：在五種情境下，Non-Fatal 錯誤改成 Advisory Non-Fatal。例如 Completer 回 UR，真正該決定的是收到 Completion 的 Requester；又例如 Switch 在轉送時看到 Poison，應該讓最終目的地依自己的設定處理。這時有 AER 的偵測者只送 ERR_COR 當作提醒，沒有 AER 的什麼都不送。若軟體把嚴重度改成 Fatal，就一律送 ERR_FATAL。</p>
+    <p class="en">The agent that detects an error isn't always the one that should decide what to do. So the spec added role-based error reporting: in five cases, a non-fatal error becomes an Advisory Non-Fatal Error. For example, when a completer returns UR, the requester that receives the completion should decide. When a switch sees poison while forwarding, the final destination should apply its own settings. In these cases a detector with AER sends only ERR_COR as an advisory, and one without AER sends nothing. If software sets the severity to fatal, ERR_FATAL is always sent.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">依範圍選重置</span><span class="en">Choose reset by scope</span></h2>
-  <div class="card sw"><p class="zh">Function Level Reset 用於支援該機制的單一 Function。Link 或下游匯流排層級的重置影響範圍更大，重置前要考慮連帶裝置及軟體狀態。</p><p class="en">Function Level Reset targets one supporting function. Link or downstream bus resets affect a wider scope. Account for other devices and software state before resetting.</p></div>
-  <aside class="notes"><p class="zh">Function Level Reset 用於支援該機制的單一 Function。Link 或下游匯流排層級的重置影響範圍更大，重置前要考慮連帶裝置及軟體狀態。</p><p class="en">Function Level Reset targets one supporting function. Link or downstream bus resets affect a wider scope. Account for other devices and software state before resetting.</p></aside>
+  <h2><span class="zh">對照預測：探測不會讓系統當機</span><span class="en">Check: probing does not crash the system</span></h2>
+  <div class="cols">
+    <div class="card ok">
+      <h3><span class="zh">Configuration Read 回 UR</span><span class="en">Configuration read gets UR</span></h3>
+      <ul class="small">
+        <li><span class="zh">Completer 是 Advisory 角色</span><span class="en">the completer is in an advisory role</span></li>
+        <li><span class="zh">最多送 ERR_COR；ANF Mask 預設 = 1，連它也不送</span><span class="en">at most ERR_COR; ANF Mask defaults to 1, so not even that</span></li>
+        <li><span class="zh">平台常把 UR 讀取變成全 1：FFFFFFFFh</span><span class="en">platforms often return all 1s: FFFFFFFFh</span></li>
+      </ul>
+    </div>
+    <div class="card warn">
+      <h3><span class="zh">Memory Write 遇到 UR</span><span class="en">Memory write hits UR</span></h3>
+      <ul class="small">
+        <li><span class="zh">Posted：沒有 Completion 可送</span><span class="en">posted: no completion to send</span></li>
+        <li><span class="zh">不是 Advisory 情境</span><span class="en">not an advisory case</span></li>
+        <li><span class="zh">→ ERR_NONFATAL（若已啟用）</span><span class="en">→ ERR_NONFATAL (if enabled)</span></li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">回到開頭的預測。Configuration Read 遇到 UR 時，Completer 是 Advisory 角色，有 AER 也最多只送 ERR_COR。而且 Correctable Error Mask 的第 13 位元，也就是 Advisory Non-Fatal Mask，重置後預設是 1，所以預設連 ERR_COR 都不送。Root Complex 收到 UR Completion，很多平台會回給軟體全 1，軟體就知道那裡沒有裝置。但要小心：Memory Write 是 Posted，沒有 Completion 可送，所以不是 Advisory 情境，會照常送 ERR_NONFATAL。</p>
+    <p class="en">Back to our prediction. When a configuration read hits UR, the completer is in an advisory role, so even with AER it sends at most ERR_COR. And bit thirteen of the correctable error mask, the Advisory Non-Fatal mask, defaults to one after reset, so by default not even ERR_COR is sent. When the Root Complex gets the UR completion, many platforms return all ones to software, which then knows nothing is there. But be careful: a memory write is posted and has no completion, so it's not an advisory case, and ERR_NONFATAL is sent as usual.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">核對案例結果</span><span class="en">Check the worked answer</span></h2>
-  <div class="card ok"><p class="zh">先確認嚴重度、計數趨勢、出錯的 Port 及 Link 是否仍在運作。可修正錯誤通常由硬體復原，若需進一步處置，選擇符合錯誤範圍及平台支援的復原流程。</p><p class="en">First identify severity, trend, the reporting port, and whether the link still works. Hardware normally recovers from correctable errors. Choose an appropriate, supported recovery scope if further action is needed.</p></div>
-  <div class="worked-flow" style="margin-top:30px" aria-hidden="true"><svg viewBox="0 0 1440 178" width="100%" height="200"><rect x="8" y="58" width="336" height="92" rx="15" class="tl" stroke-width="3"/><text class="txt zh" x="176" y="113" text-anchor="middle" font-size="29">Port 偵測錯誤</text><text class="txt en" x="176" y="113" text-anchor="middle" font-size="29">Port detects error</text><path d="M355 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="447" y="87" text-anchor="middle" font-size="20">分類並記錄</text><text class="txt en" x="447" y="87" text-anchor="middle" font-size="20">Classify and log</text><rect x="552" y="58" width="336" height="92" rx="15" class="dll" stroke-width="3"/><text class="txt zh" x="720" y="113" text-anchor="middle" font-size="29">AER 錯誤狀態</text><text class="txt en" x="720" y="113" text-anchor="middle" font-size="29">AER status</text><path d="M899 106h184m-14-10 14 10-14 10" class="s-muted" fill="none" stroke-width="4"/><text class="txt zh" x="991" y="87" text-anchor="middle" font-size="20">判斷嚴重度</text><text class="txt en" x="991" y="87" text-anchor="middle" font-size="20">Check severity</text><rect x="1096" y="58" width="336" height="92" rx="15" class="phy" stroke-width="3"/><text class="txt zh" x="1264" y="113" text-anchor="middle" font-size="29">平台處置</text><text class="txt en" x="1264" y="113" text-anchor="middle" font-size="29">Platform response</text></svg></div>
-  <aside class="notes"><p class="zh">先確認嚴重度、計數趨勢、出錯的 Port 及 Link 是否仍在運作。可修正錯誤通常由硬體復原，若需進一步處置，選擇符合錯誤範圍及平台支援的復原流程。</p><p class="en">First identify severity, trend, the reporting port, and whether the link still works. Hardware normally recovers from correctable errors. Choose an appropriate, supported recovery scope if further action is needed.</p></aside>
+  <h2><span class="zh">Figure 6-2：從偵測到 Message</span><span class="en">Figure 6-2: from detection to message</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 620">
+    <defs><marker id="a7" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-acc"/></marker></defs>
+    <g font-size="27" text-anchor="middle">
+      <rect x="40" y="250" width="250" height="110" rx="14" class="tl" stroke-width="3"/><text x="165" y="300" class="txt" font-weight="700"><tspan class="zh">偵測到</tspan><tspan class="en">Detected</tspan></text><text x="165" y="336" class="txt-muted" font-size="22">Severity reg</text>
+      <rect x="350" y="250" width="270" height="110" rx="14" class="fill-panel stroke-line" stroke-width="3"/><text x="485" y="298" class="txt" font-weight="700"><tspan class="zh">設 Status</tspan><tspan class="en">Set status</tspan></text><text x="485" y="334" class="txt-muted" font-size="22">Device Status + AER</text>
+      <rect x="680" y="250" width="230" height="110" rx="14" class="sw" stroke-width="3"/><text x="795" y="298" class="txt" font-weight="700">Mask?</text><text x="795" y="334" class="txt-muted" font-size="22">AER only</text>
+      <rect x="970" y="250" width="250" height="110" rx="14" class="fill-panel stroke-line" stroke-width="3"/><text x="1095" y="298" class="txt" font-weight="700">Header Log</text><text x="1095" y="334" class="txt-muted" font-size="22">FEP</text>
+      <rect x="1280" y="250" width="280" height="110" rx="14" class="acc" stroke-width="3"/><text x="1420" y="298" class="txt" font-weight="700">Enable?</text><text x="1420" y="334" class="txt-muted" font-size="22">DevCtl / SERR#</text>
+      <rect x="1280" y="470" width="280" height="90" rx="14" class="c-sw"/><text x="1420" y="526" fill="#fff" font-weight="700">ERR_*</text>
+      <rect x="680" y="470" width="230" height="90" rx="14" class="fill-soft stroke-line" stroke-width="2"/><text x="795" y="526" class="txt-muted"><tspan class="zh">結束（靜默）</tspan><tspan class="en">End (silent)</tspan></text>
+      <rect x="350" y="60" width="270" height="100" rx="14" class="dll" stroke-width="3"/><text x="485" y="104" class="txt" font-weight="700">Advisory?</text><text x="485" y="140" class="txt-muted" font-size="22">→ ERR_COR path</text>
+    </g>
+    <g class="s-acc" stroke-width="5" fill="none">
+      <path d="M290 305 L340 305" marker-end="url(#a7)"/><path d="M620 305 L670 305" marker-end="url(#a7)"/><path d="M910 305 L960 305" marker-end="url(#a7)"/><path d="M1220 305 L1270 305" marker-end="url(#a7)"/>
+      <path d="M1420 360 L1420 460" marker-end="url(#a7)"/><path d="M795 360 L795 460" marker-end="url(#a7)"/><path d="M165 250 L165 110 L340 110" marker-end="url(#a7)"/>
+    </g>
+    <text x="815" y="420" class="txt" font-size="24"><tspan class="zh">已 Mask</tspan><tspan class="en">masked</tspan></text>
+    <text x="1440" y="420" class="txt" font-size="24"><tspan class="zh">已啟用</tspan><tspan class="en">enabled</tspan></text>
+    <text x="800" y="605" text-anchor="middle" class="txt-muted" font-size="24"><tspan class="zh">被 Mask：Status 仍設，但不記 Header、不送 Message ・ Enable 預設全部是 0</tspan><tspan class="en">Masked: status still set, but no header and no message ・ enables all default to 0</tspan></text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">Figure 6-2 是整章最重要的流程圖。錯誤被偵測到後，先由 Severity 暫存器決定等級，並判斷是不是 Advisory 情境。在一般的不可修正錯誤路徑上，接著設 Device Status，有 AER 的話也設對應的 Status bit。然後檢查 Mask：被 Mask 的錯誤到此結束，不記 Header，也不送 Message。沒被 Mask 就記錄 Header 和 First Error Pointer。最後看 Device Control 的 Reporting Enable 或 SERR# Enable，有打開才送 Message。注意這些 Enable 重置後全部是 0。</p>
+    <p class="en">Figure 6-2 is the most important flowchart in this chapter. Once an error is detected, the severity register sets its class, and the agent checks whether it's an advisory case. On the ordinary uncorrectable path, Device Status is set next, and with AER the matching status bit too. Then the mask is checked: a masked error stops here, with no header logged and no message. An unmasked one gets its header and First Error Pointer recorded. Finally, a message is sent only if a Device Control reporting enable or SERR# Enable is on. Note that these enables are all zero after reset.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">自我檢查</span><span class="en">Check your understanding</span></h2>
-  <div class="card warn"><p class="zh">要限制重置到單一支援的功能，選哪種機制？</p><p class="en">Which mechanism can limit reset to one supporting function?</p></div>
-  <p class="zh">錯誤上報、下游隔離及重置是各自獨立的機制。排查時先定位目前發生在哪個階段。</p><p class="en">Reporting, downstream containment, and reset are separate mechanisms. Identify the stage your system has reached before diagnosing it.</p>
-  <aside class="notes"><p class="zh">要限制重置到單一支援的功能，選哪種機制？錯誤上報、下游隔離及重置是各自獨立的機制。排查時先定位目前發生在哪個階段。這一題的答案是Function Level Reset。</p><p class="en">Which mechanism can limit reset to one supporting function? Reporting, downstream containment, and reset are separate mechanisms. Identify the stage your system has reached before diagnosing it. The answer is Function Level Reset.</p></aside>
+  <h2><span class="zh">AER：證據在哪裡</span><span class="en">AER: where the evidence is</span></h2>
+  <div class="cols c37">
+    <div>
+      <table class="small">
+        <tr><td class="mono">+04h</td><td>UE Status</td></tr>
+        <tr><td class="mono">+08h</td><td>UE Mask</td></tr>
+        <tr><td class="mono">+0Ch</td><td>UE Severity</td></tr>
+        <tr><td class="mono">+10h</td><td>CE Status</td></tr>
+        <tr><td class="mono">+14h</td><td>CE Mask</td></tr>
+        <tr><td class="mono">+18h</td><td>AECC · FEP [4:0]</td></tr>
+        <tr><td class="mono">+1Ch</td><td>Header Log</td></tr>
+        <tr><td class="mono">+30h</td><td>Root Error Status</td></tr>
+        <tr><td class="mono">+34h</td><td>Error Source ID</td></tr>
+      </table>
+    </div>
+    <div>
+      <ol class="small">
+        <li><span class="zh">Root Port 中斷 → 讀 <b>Root Error Status</b>：收到哪一級？</span><span class="en">Root port interrupt → read <b>Root Error Status</b>: which class?</span></li>
+        <li><span class="zh">讀 <b>Error Source ID</b>：第一個來源的 BDF</span><span class="en">Read <b>Error Source ID</b>: BDF of the first source</span></li>
+        <li><span class="zh">到那個 Function 讀 <b>UE／CE Status</b></span><span class="en">At that Function read <b>UE / CE Status</b></span></li>
+        <li><span class="zh"><b>FEP</b> 指向最早的錯誤，<b>Header Log</b> 是它的 TLP</span><span class="en"><b>FEP</b> points to the oldest error; the <b>Header Log</b> is its TLP</span></li>
+        <li><span class="zh">處理完：對 FEP 那一位寫 1 清除</span><span class="en">Done: write 1 to the FEP's bit</span></li>
+      </ol>
+      <p class="small muted"><span class="zh">Status 是 RW1CS：Hot Reset 與 FLR 都清不掉</span><span class="en">Status bits are RW1CS: hot reset and FLR don't clear them</span></p>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">AER 的排版很規律：先是不可修正錯誤的 Status、Mask、Severity，接著是可修正錯誤的 Status 和 Mask，然後是含 First Error Pointer 的控制暫存器和 Header Log。Root Port 另外有 Root Error Status 和 Error Source Identification。排查時，先讀 Root Error Status 看收到哪一級，再從 Error Source ID 拿到第一個來源的 BDF，到那個 Function 讀 Status。FEP 指向最早的錯誤，Header Log 就是那個 TLP 的 Header。這些 Status 位元是 Sticky，重置後仍然讀得到。</p>
+    <p class="en">The AER layout is regular: first the uncorrectable status, mask and severity, then the correctable status and mask, then the control register with the First Error Pointer, and the header log. A root port adds Root Error Status and Error Source Identification. To triage, read Root Error Status to see which class arrived, take the first source's BDF from Error Source ID, and read that function's status registers. The FEP points to the oldest error, and the header log holds that TLP's header. These status bits are sticky, so they survive a reset.</p>
+  </aside>
 </section>
+
 <section class="slide">
-  <h2><span class="zh">帶著問題讀規格</span><span class="en">Read the specification with a question</span></h2>
-  <p><a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a></p>
-  <ul><li><span class="mono">§6.2、§7.8.4</span> <span class="zh">對照錯誤分類及 AER Status、Mask、Severity。</span><span class="en">Compare error categories with AER status, mask, and severity.</span></li><li><span class="mono">§6.6</span> <span class="zh">查需要使用的重置範圍及軟體復原條件。</span><span class="en">Look up reset scope and software recovery requirements.</span></li></ul>
-  <p class="zh">接著閱讀第 08 章。</p><p class="en">Continue with Chapter 8.</p>
-  <aside class="notes"><p class="zh">對照錯誤分類及 AER Status、Mask、Severity。查需要使用的重置範圍及軟體復原條件。接著閱讀第 08 章。</p><p class="en">Compare error categories with AER status, mask, and severity. Look up reset scope and software recovery requirements. Continue with Chapter 8.</p></aside>
+  <h2><span class="zh">實例：解讀一組暫存器</span><span class="en">Worked example: decode the registers</span></h2>
+  <table class="small">
+    <tr><th><span class="zh">暫存器</span><span class="en">Register</span></th><th><span class="zh">值</span><span class="en">Value</span></th><th><span class="zh">解讀</span><span class="en">Meaning</span></th></tr>
+    <tr><td>RP Root Error Status</td><td class="mono">0000_0054h</td><td><span class="zh">bit 2、4、6：收到 Fatal，且第一個就是 Fatal</span><span class="en">bits 2, 4, 6: a fatal arrived, and the first was fatal</span></td></tr>
+    <tr><td>RP Error Source ID</td><td class="mono">0300_0000h</td><td><span class="zh">[31:16] = 0300h → 03:00.0</span><span class="en">[31:16] = 0300h → 03:00.0</span></td></tr>
+    <tr><td>03:00.0 UE Status</td><td class="mono">0004_0000h</td><td><span class="zh">bit 18 = Malformed TLP</span><span class="en">bit 18 = Malformed TLP</span></td></tr>
+    <tr><td>03:00.0 UE Severity</td><td class="mono">0046_2030h</td><td><span class="zh">典型值：bit 18 = 1 → Fatal</span><span class="en">typical value: bit 18 = 1 → fatal</span></td></tr>
+    <tr><td>03:00.0 AECC</td><td class="mono">0000_0012h</td><td><span class="zh">FEP = 12h = 18 → 有效</span><span class="en">FEP = 12h = 18 → valid</span></td></tr>
+    <tr><td>Header Log DW1</td><td class="mono">4000_0001h</td><td><span class="zh">Fmt 010、Type 00000 → MWr，Length 1</span><span class="en">Fmt 010, Type 00000 → MWr, Length 1</span></td></tr>
+  </table>
+  <aside class="notes">
+    <p class="zh">來解讀一組實際的值。Root Port 的 Root Error Status 是 54h，也就是第 2、4、6 位元：收到了 Fatal 或 Non-Fatal、第一個不可修正錯誤是 Fatal，而且收過 Fatal Message。Error Source ID 的高 16 位元是 0300h，代表 Bus 3、Device 0、Function 0。到 03:00.0 讀 UE Status，第 18 位元是 Malformed TLP，Severity 是 Fatal，這也是它的預設值。First Error Pointer 是 18，所以有效。Header Log 第一個 DW 是 4000_0001h，解出來是一筆長度一個 DW 的 Memory Write。</p>
+    <p class="en">Let's decode a real set of values. The root port's Root Error Status is 54h, bits two, four and six: a fatal or non-fatal message arrived, the first uncorrectable one was fatal, and fatal messages were received. The upper sixteen bits of Error Source ID are 0300h, meaning bus three, device zero, function zero. At 03:00.0, UE Status bit eighteen is Malformed TLP, with the default fatal severity. The First Error Pointer is eighteen, so it's valid. The first header log DW is 4000_0001h, which decodes to a one-DW memory write.</p>
+  </aside>
 </section>
+
+<section class="slide">
+  <h2><span class="zh">DPC：當下就把子樹關起來</span><span class="en">DPC: lock the subtree away at once</span></h2>
+  <div class="cols">
+    <div>
+      <table class="small">
+        <tr><th>Trigger Enable</th><th><span class="zh">觸發條件</span><span class="en">Triggers on</span></th></tr>
+        <tr><td class="mono">00b</td><td><span class="zh">關閉（預設）</span><span class="en">disabled (default)</span></td></tr>
+        <tr><td class="mono">01b</td><td><span class="zh">本 Port 未 Mask 的 UE、收到 ERR_FATAL</span><span class="en">own unmasked UE, received ERR_FATAL</span></td></tr>
+        <tr><td class="mono">10b</td><td><span class="zh">同上 ＋ 收到 ERR_NONFATAL</span><span class="en">same + received ERR_NONFATAL</span></td></tr>
+      </table>
+    </div>
+    <div>
+      <ul class="small">
+        <li><span class="zh">設 Trigger Status 與 Reason，LTSSM → <b>Disabled</b></span><span class="en">sets Trigger Status and Reason; LTSSM → <b>Disabled</b></span></li>
+        <li><span class="zh">觸發用的 ERR_* 被<b>丟掉</b>，來源記在 Error Source ID</span><span class="en">the triggering ERR_* is <b>discarded</b>; its source is recorded</span></li>
+        <li><span class="zh">往下的 Non-Posted → Port 回 UR 或 CA</span><span class="en">downstream non-posted → the port returns UR or CA</span></li>
+        <li><span class="zh">DPC 本身不算錯誤；可發中斷或 ERR_COR</span><span class="en">DPC itself is not an error; it may interrupt or send ERR_COR</span></li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="zh">Error Message 只負責通知，等軟體反應過來，壞資料可能已經流到別處。Downstream Port Containment 讓 Downstream Port 在錯誤發生的當下就把 Link 關掉。Trigger Enable 設 01b 時，本 Port 偵測到未遮罩的不可修正錯誤或收到 ERR_FATAL 就觸發；設 10b 則連 ERR_NONFATAL 也算。觸發後 LTSSM 進入 Disabled，觸發用的錯誤訊息被丟掉、不再往上送，往下的 Non-Posted Request 由 Port 直接回 UR 或 CA。</p>
+    <p class="en">Error messages only notify; by the time software reacts, bad data may have spread. Downstream Port Containment lets a downstream port shut its link the moment the error happens. With Trigger Enable at 01b, it triggers when the port itself detects an unmasked uncorrectable error or receives ERR_FATAL; at 10b, a received ERR_NONFATAL also counts. On trigger the LTSSM goes to Disabled, the triggering error message is discarded instead of forwarded, and the port itself completes downstream non-posted requests with UR or CA.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">DPC 復原的五個步驟</span><span class="en">DPC recovery in five steps</span></h2>
+  <div class="grow">
+  <svg viewBox="0 0 1600 520">
+    <defs><marker id="a11" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="c-acc"/></marker></defs>
+    <g font-size="28" text-anchor="middle">
+      <rect x="20" y="60" width="280" height="170" rx="16" class="tl" stroke-width="3"/><text x="160" y="115" class="txt" font-weight="700">① Detect</text><text x="160" y="160" class="txt-muted" font-size="22">SSD: Malformed</text><text x="160" y="195" class="txt-muted" font-size="22">→ ERR_FATAL</text>
+      <rect x="335" y="60" width="280" height="170" rx="16" class="sw" stroke-width="3"/><text x="475" y="115" class="txt" font-weight="700">② Trigger</text><text x="475" y="160" class="txt-muted" font-size="22">Status = 1</text><text x="475" y="195" class="txt-muted" font-size="22">Reason = 10b</text>
+      <rect x="650" y="60" width="280" height="170" rx="16" class="phy" stroke-width="3"/><text x="790" y="115" class="txt" font-weight="700">③ Contain</text><text x="790" y="160" class="txt-muted" font-size="22">LTSSM Disabled</text><text x="790" y="195" class="txt-muted" font-size="22">reads → UR / CA</text>
+      <rect x="965" y="60" width="280" height="170" rx="16" class="acc" stroke-width="3"/><text x="1105" y="115" class="txt" font-weight="700">④ Wait</text><text x="1105" y="160" class="txt-muted" font-size="22">DL Link Active = 0</text><text x="1105" y="195" class="txt-muted" font-size="22">stop I/O, log</text>
+      <rect x="1280" y="60" width="300" height="170" rx="16" class="dll" stroke-width="3"/><text x="1430" y="115" class="txt" font-weight="700">⑤ Release</text><text x="1430" y="160" class="txt-muted" font-size="22">clear Status → Detect</text><text x="1430" y="195" class="txt-muted" font-size="22">+100 ms → config</text>
+    </g>
+    <g class="s-acc" stroke-width="5" fill="none"><path d="M300 145 L327 145" marker-end="url(#a11)"/><path d="M615 145 L642 145" marker-end="url(#a11)"/><path d="M930 145 L957 145" marker-end="url(#a11)"/><path d="M1245 145 L1272 145" marker-end="url(#a11)"/></g>
+    <text x="800" y="320" text-anchor="middle" class="txt" font-size="32"><tspan class="zh">Root Port 從沒看到 ERR_FATAL，其他裝置照常運作</tspan><tspan class="en">The root port never sees the ERR_FATAL; other devices keep running</tspan></text>
+    <text x="800" y="380" text-anchor="middle" class="txt-muted" font-size="28"><tspan class="zh">SSD 的 AER 是 Sticky：重新列舉後仍可讀到 Malformed TLP 紀錄</tspan><tspan class="en">The SSD's AER is sticky: the Malformed TLP record survives re-enumeration</tspan></text>
+  </svg>
+  </div>
+  <aside class="notes">
+    <p class="zh">用一個 Switch 下的 NVMe SSD 走一次。第一步，SSD 收到 Malformed TLP，送出 ERR_FATAL。第二步，Switch Downstream Port 收到後觸發 DPC，Trigger Reason 是 10b，Message 被丟掉。第三步，Link 進入 Disabled，CPU 讀 SSD 會由 Port 回 UR 或 CA，很多平台會讓軟體看到全 1。第四步，軟體記錄狀態，必須等 Data Link Layer Link Active 讀到 0 才能解除。第五步，清掉 Trigger Status，LTSSM 回到 Detect，Link 訓練完成後再等 100 毫秒，就能重新設定 SSD。</p>
+    <p class="en">Let's walk through an NVMe SSD below a switch. Step one: the SSD receives a malformed TLP and sends ERR_FATAL. Step two: the switch downstream port receives it and triggers DPC, with trigger reason 10b, and the message is discarded. Step three: the link goes to Disabled, and the port answers CPU reads of the SSD with UR or CA, which many platforms show to software as all ones. Step four: software logs the state and must wait until Data Link Layer Link Active reads zero before releasing. Step five: clear Trigger Status, the LTSSM returns to Detect, and a hundred milliseconds after training completes, the SSD can be configured again.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">Reset：範圍由小到大</span><span class="en">Reset: from narrowest to widest</span></h2>
+  <table class="small">
+    <tr><th>Reset</th><th><span class="zh">觸發</span><span class="en">Trigger</span></th><th><span class="zh">範圍</span><span class="en">Scope</span></th><th>Link</th></tr>
+    <tr><td><b>FLR</b></td><td><span class="zh">Device Control bit 15</span><span class="en">Device Control bit 15</span></td><td><span class="zh">單一 Function</span><span class="en">one Function</span></td><td><span class="zh">不受影響</span><span class="en">untouched</span></td></tr>
+    <tr><td><b>Hot Reset</b></td><td><span class="zh">Secondary Bus Reset</span><span class="en">Secondary Bus Reset</span></td><td><span class="zh">下方整個子樹</span><span class="en">whole subtree</span></td><td><span class="zh">重新訓練</span><span class="en">retrains</span></td></tr>
+    <tr><td><b>Link Disable / DPC</b></td><td><span class="zh">Link Disable 位元、DPC</span><span class="en">Link Disable bit, DPC</span></td><td><span class="zh">下游被 Hot Reset</span><span class="en">downstream hot-reset</span></td><td>Disabled</td></tr>
+    <tr><td><b>Warm / Cold</b></td><td><span class="zh">PERST#、上電</span><span class="en">PERST#, power-up</span></td><td><span class="zh">整個元件</span><span class="en">whole component</span></td><td><span class="zh">從 Detect 開始</span><span class="en">from Detect</span></td></tr>
+  </table>
+  <p class="small" style="margin-top:20px"><span class="zh">等多久：Port 支援 &gt;5 GT/s 時，Link 訓練完成後 100 ms ・ 裝置 1.0 s 內必須就緒 ・ FLR 100 ms 內完成</span><span class="en">Waits: port supports &gt;5 GT/s → 100 ms after training ・ device ready within 1.0 s ・ FLR done within 100 ms</span></p>
+  <aside class="notes">
+    <p class="zh">復原時要選範圍剛好的 Reset。FLR 只重置一個 Function，Link 不受影響，適合把網卡的一個 Function 從當掉的虛擬機收回來。Hot Reset 由 Secondary Bus Reset 觸發，影響下方整個子樹。Link Disable 和 DPC 也會讓下游元件經歷 Hot Reset。Warm 和 Cold Reset 屬於 Fundamental Reset，整個元件從頭來過。時間規則：Port 支援高於 5 GT/s 的速度時，Link 訓練完成後等 100 毫秒再發 Configuration Request；裝置必須在 1 秒內就緒；FLR 必須在 100 毫秒內完成。</p>
+    <p class="en">To recover, choose a reset of just the right scope. FLR resets one function and leaves the link alone, which suits reclaiming one NIC function from a crashed virtual machine. Hot reset, triggered by Secondary Bus Reset, affects the whole subtree below. Link Disable and DPC also hot-reset the downstream components. Warm and cold resets are fundamental resets, and the whole component starts over. Timing rules: if the port supports more than 5 GT/s, wait 100 milliseconds after link training before configuration requests; a device must be ready within one second; and FLR must finish within 100 milliseconds.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">常見誤解</span><span class="en">Common misconceptions</span></h2>
+  <ul class="small zh">
+    <li>❌ 被 Mask 就不設 Status → ✅ Status 照設，只是不送、不記 Header</li>
+    <li>❌ ERR_COR 一定是 Link 雜訊 → ✅ 也可能是 Advisory Non-Fatal（CE bit 13）</li>
+    <li>❌ Error Source ID 列出所有來源 → ✅ 只記第一個，要掃整條路徑</li>
+    <li>❌ Reset 後 AER 紀錄就沒了 → ✅ Sticky，Hot Reset 與 FLR 都不清</li>
+    <li>❌ DPC 是一種錯誤 → ✅ 它的 ERR_COR 不設 Correctable Error Detected</li>
+    <li>❌ FLR 會讓 Link 重新訓練 → ✅ FLR 不得影響 Link</li>
+  </ul>
+  <ul class="small en">
+    <li>❌ Masked means no status → ✅ status is set; no message, no header</li>
+    <li>❌ ERR_COR is always link noise → ✅ may be Advisory Non-Fatal (CE bit 13)</li>
+    <li>❌ Error Source ID lists every source → ✅ only the first; scan the path</li>
+    <li>❌ A reset wipes the AER record → ✅ sticky; hot reset and FLR keep it</li>
+    <li>❌ DPC is an error → ✅ its ERR_COR doesn't set Correctable Error Detected</li>
+    <li>❌ FLR retrains the link → ✅ FLR must not affect the link</li>
+  </ul>
+  <aside class="notes">
+    <p class="zh">整理常見誤解。第一，被 Mask 的錯誤仍然會設 Status，只是不送 Message、不記 Header。第二，ERR_COR 不一定是 Link 雜訊，也可能是 Advisory Non-Fatal，要看第 13 位元。第三，Error Source ID 只記第一個來源，要掃過整條路徑。第四，AER 是 Sticky，Hot Reset 和 FLR 都不會清掉。第五，DPC 觸發不算錯誤。第六，FLR 不會影響 Link，Physical 和 Data Link Layer 都不重置。</p>
+    <p class="en">Let's list the common misconceptions. First, a masked error still sets its status bit; it just sends no message and logs no header. Second, an ERR_COR isn't always link noise; it may be an Advisory Non-Fatal Error, so check bit thirteen. Third, Error Source ID records only the first source, so scan the whole path. Fourth, AER bits are sticky; neither hot reset nor FLR clears them. Fifth, a DPC trigger is not an error. Sixth, FLR doesn't affect the link; the physical and data link layers are not reset.</p>
+  </aside>
+</section>
+
+<section class="slide">
+  <h2><span class="zh">回到規格：該讀哪裡</span><span class="en">Back to the spec: what to read</span></h2>
+  <table>
+    <tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">重點</span><span class="en">Focus</span></th></tr>
+    <tr><td>§6.2.1–6.2.3</td><td><span class="zh">等級、三種回報、Advisory Non-Fatal</span><span class="en">classes, three mechanisms, Advisory Non-Fatal</span></td></tr>
+    <tr><td>§6.2.4–6.2.7</td><td><span class="zh">記錄、Figure 6-2、Table 6-2～6-5</span><span class="en">logging, Figure 6-2, Tables 6-2 to 6-5</span></td></tr>
+    <tr><td>§6.2.11, §2.9.3</td><td><span class="zh">DPC 觸發、圍堵與解除</span><span class="en">DPC trigger, containment, release</span></td></tr>
+    <tr><td>§6.6</td><td><span class="zh">Conventional Reset、等待時間、FLR</span><span class="en">conventional reset, wait times, FLR</span></td></tr>
+    <tr><td>§7.8.4, §7.9.14</td><td><span class="zh">AER 與 DPC 暫存器</span><span class="en">AER and DPC registers</span></td></tr>
+  </table>
+  <p class="small muted" style="margin-top:24px"><span class="zh">下一章：電源管理 →</span><span class="en">Next: power management →</span></p>
+  <aside class="notes">
+    <p class="zh">現在可以回到規格了。先讀 6.2.1 到 6.2.3 節，掌握三種等級、三種回報方式和 Advisory Non-Fatal。接著讀 6.2.4 到 6.2.7 節的記錄規則和 Figure 6-2，錯誤清單 Table 6-2 到 6-5 需要時再查。DPC 在 6.2.11 和 2.9.3 節，Reset 在 6.6 節，暫存器細節在 7.8.4 和 7.9.14 節。下一章，我們要看 PCIe 怎麼省電，也就是電源管理。</p>
+    <p class="en">Now you're ready for the spec. Start with sections 6.2.1 to 6.2.3 for the three classes, the three mechanisms and Advisory Non-Fatal Errors. Then read the logging rules and Figure 6-2 in sections 6.2.4 to 6.2.7, and look up the error lists in Tables 6-2 to 6-5 as needed. DPC is in sections 6.2.11 and 2.9.3, resets in section 6.6, and the register details in sections 7.8.4 and 7.9.14. Next chapter, we'll see how PCIe saves power: power management.</p>
+  </aside>
+</section>
+
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/slides.js"></script>

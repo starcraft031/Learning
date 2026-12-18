@@ -1,79 +1,413 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:07.324
-This chapter looks at virtualization: SR-IOV, ATS, PASID, ACS.
+1
+00:00:00.000 --> 00:00:02.597
+Welcome to chapter nine, virtualization.
 
-00:00:07.407 --> 00:00:16.170
-PF/VF, ARI, address translation, PASID and ACS: safely assigning devices to VMs.
+2
+00:00:02.597 --> 00:00:07.726
+On a cloud server, one network card often serves many virtual machines at once,
 
-00:00:16.600 --> 00:00:21.668
-Two VMs need distinct queues on one NIC and isolated DMA addressing.
+3
+00:00:07.726 --> 00:00:12.270
+and each VM wants to drive the hardware directly for good performance.
 
-00:00:21.752 --> 00:00:24.471
-What roles must the hardware provide?
+4
+00:00:12.270 --> 00:00:18.373
+In this chapter we'll see how SR-IOV splits one physical function into many virtual functions,
 
-00:00:25.000 --> 00:00:29.674
-The physical function manages device resources and VF activation.
+5
+00:00:18.373 --> 00:00:23.696
+how the IOMMU and ATS translate DMA addresses, how PASIDs separate address spaces,
 
-00:00:29.757 --> 00:00:35.445
-A virtual function exposes an interface that can be assigned independently while sharing the
+6
+00:00:23.696 --> 00:00:27.072
+and how ACS stops devices from bypassing the checks.
 
-00:00:35.528 --> 00:00:37.378
-physical device.
+7
+00:00:27.800 --> 00:00:30.152
+Let's start with a prediction.
 
-00:00:37.800 --> 00:00:43.628
-The platform selects a DMA mapping according to the identity and context of the request.
+8
+00:00:30.152 --> 00:00:32.270
+A NIC's PF 0 is at 03:00.0.
 
-00:00:43.712 --> 00:00:50.445
-Driver setup must account for IOMMU groups, interrupt remapping, and reset scope.
+9
+00:00:32.270 --> 00:00:39.641
+Its SR-IOV capability says First VF Offset is 128 and VF Stride is 2, software enables 64 VFs,
 
-00:00:51.000 --> 00:00:55.609
-ATS lets a capable device obtain translations it can cache.
+10
+00:00:39.641 --> 00:00:41.836
+and ARI is enabled upstream.
 
-00:00:55.692 --> 00:00:59.131
-PASID identifies a process address space.
+11
+00:00:41.836 --> 00:00:48.580
+Work out the Routing IDs of VF 1 and VF 64, and how many bus numbers the device needs.
 
-00:00:59.214 --> 00:01:03.148
-PRI can submit page requests in supported flows.
+12
+00:00:48.580 --> 00:00:50.462
+Write your answers down;
 
-00:01:03.231 --> 00:01:06.930
-Each has its own enable and invalidation requirements.
+13
+00:00:50.462 --> 00:00:53.912
+we'll check them after the Routing ID rules.
 
-00:01:07.400 --> 00:01:12.593
-ACS controls peer forwarding according to capabilities and configuration.
+14
+00:00:54.612 --> 00:01:01.456
+The spec calls an OS or VM a System Image, and the hypervisor a Virtualization Intermediary.
 
-00:01:12.677 --> 00:01:15.296
-ARI extends function numbering.
+15
+00:01:01.456 --> 00:01:05.621
+Handing a device straight to a VM raises three problems.
 
-00:01:15.379 --> 00:01:19.458
-Check each port on the path for support for the features in use.
+16
+00:01:05.621 --> 00:01:09.415
+First, sharing: how do many VMs share one function?
 
-00:01:20.000 --> 00:01:24.979
-An SR-IOV physical function can enable separately assignable VFs.
+17
+00:01:09.415 --> 00:01:10.531
+SR-IOV or SIOV.
 
-00:01:25.062 --> 00:01:32.040
-The platform uses the IOMMU for address translation and permission checks for each workload, then
+18
+00:01:10.531 --> 00:01:15.738
+Second, DMA isolation: the IOMMU translates addresses by Requester ID,
 
-00:01:32.123 --> 00:01:35.667
-configures interrupts and reset handling as needed.
+19
+00:01:15.738 --> 00:01:18.863
+and ATS lets the device cache the results.
 
-00:01:36.200 --> 00:01:40.269
-What enforces DMA address translation and permissions?
+20
+00:01:18.863 --> 00:01:24.516
+Third, bypass: a switch might let devices talk directly, which ACS prevents.
 
-00:01:40.352 --> 00:01:43.726
-SR-IOV provides assignable functions.
+21
+00:01:25.216 --> 00:01:28.624
+An SR-IOV device has Physical Functions, or PFs.
 
-00:01:43.809 --> 00:01:50.287
-Isolation also depends on the IOMMU, topology, and system software configuration.
+22
+00:01:28.624 --> 00:01:35.368
+A PF is a full function containing the SR-IOV extended capability, controlled by the PF driver.
 
-00:01:50.371 --> 00:01:53.475
-The answer is The configured IOMMU.
+23
+00:01:35.368 --> 00:01:38.918
+Each PF can enable many Virtual Functions, or VFs.
 
-00:01:54.000 --> 00:01:57.989
-Begin with the SR-IOV and ATS architectures.
+24
+00:01:38.918 --> 00:01:43.248
+VFs are lightweight: their Vendor and Device IDs read all Fs;
 
-00:01:58.072 --> 00:02:03.330
-Use the section headings to locate ACS, ARI, and related extensions.
+25
+00:01:43.248 --> 00:01:49.425
+they have no BARs or memory space enable of their own, which the PF describes for them;
 
-00:02:03.414 --> 00:02:05.728
-Continue with Chapter 10.
+26
+00:01:49.425 --> 00:01:52.477
+they don't support INTx, only MSI or MSI-X;
+
+27
+00:01:52.477 --> 00:01:55.672
+and each VF can be reset on its own with FLR.
+
+28
+00:01:56.416 --> 00:02:02.296
+The key fields of the SR-IOV capability: the control register holds VF Enable,
+
+29
+00:02:02.296 --> 00:02:04.784
+VF MSE and ARI Capable Hierarchy;
+
+30
+00:02:04.784 --> 00:02:08.855
+TotalVFs is the maximum and NumVFs how many to enable;
+
+31
+00:02:08.855 --> 00:02:12.700
+First VF Offset and VF Stride give the Routing IDs;
+
+32
+00:02:12.700 --> 00:02:16.470
+then the VF Device ID, page sizes and six VF BARs.
+
+33
+00:02:16.470 --> 00:02:23.933
+To enable, set NumVFs, read the offset and stride, program the BARs, then set VF Enable and VF MSE,
+
+34
+00:02:23.933 --> 00:02:29.512
+and wait at least 100 milliseconds before sending the VFs config requests.
+
+35
+00:02:30.216 --> 00:02:32.176
+VFs aren't found by probing;
+
+36
+00:02:32.176 --> 00:02:38.686
+their IDs are computed: the PF's RID, plus First VF Offset, plus n minus one times VF Stride.
+
+37
+00:02:38.686 --> 00:02:45.686
+It's 16-bit addition that carries into the bus number, so VFs may sit on buses higher than the PF's.
+
+38
+00:02:45.686 --> 00:02:52.686
+A traditional RID has only three function bits, and only device zero exists below a downstream port.
+
+39
+00:02:52.686 --> 00:02:58.636
+ARI merges device and function into eight bits, so one device can have 256 functions,
+
+40
+00:02:58.636 --> 00:03:02.136
+provided the upstream port enables ARI forwarding.
+
+41
+00:03:02.836 --> 00:03:04.036
+Let's check.
+
+42
+00:03:04.036 --> 00:03:06.535
+The PF's RID is 0300 hex.
+
+43
+00:03:06.535 --> 00:03:13.132
+VF 1 is 0300 hex plus 128, which is 0380 hex: bus 3, function 128.
+
+44
+00:03:13.132 --> 00:03:19.330
+VF 64 adds 63 times two more, giving 03FE hex, still on bus 3.
+
+45
+00:03:19.330 --> 00:03:22.129
+So 64 VFs need just one bus.
+
+46
+00:03:22.129 --> 00:03:24.029
+But this needs ARI;
+
+47
+00:03:24.029 --> 00:03:33.226
+otherwise function 128 would read as device 16, which doesn't exist below a downstream port.
+
+48
+00:03:33.226 --> 00:03:37.924
+With 128 VFs, the last one would land on bus 4.
+
+49
+00:03:38.636 --> 00:03:43.417
+A VF BAR is sized like a normal BAR, but the result is one VF's size.
+
+50
+00:03:43.417 --> 00:03:49.238
+The address written is where VF 1 starts, and the NumVFs blocks follow back to back,
+
+51
+00:03:49.238 --> 00:03:51.872
+so the total is the size times NumVFs.
+
+52
+00:03:51.872 --> 00:03:55.475
+The size must be a multiple of the System Page Size,
+
+53
+00:03:55.475 --> 00:03:59.633
+so the hypervisor can map each VF's pages to a different VM.
+
+54
+00:03:59.633 --> 00:04:03.583
+Version 6.4 adds SIOV: SDIs have no config space or BARs;
+
+55
+00:04:03.583 --> 00:04:08.780
+the hypervisor maps them with page tables, but each still has a unique RID.
+
+56
+00:04:09.480 --> 00:04:12.026
+A VM gives the device guest addresses.
+
+57
+00:04:12.026 --> 00:04:16.984
+The IOMMU in the root complex, which the spec calls the Translation Agent,
+
+58
+00:04:16.984 --> 00:04:20.602
+looks up translation tables by Requester ID and PASID,
+
+59
+00:04:20.602 --> 00:04:24.756
+converts the address to a physical one and checks permissions.
+
+60
+00:04:24.756 --> 00:04:31.790
+The AT field in a memory request says what kind of address it carries: 00 is untranslated, for the IOMMU;
+
+61
+00:04:31.790 --> 00:04:35.073
+01 is a translation request, allowed only on MRd;
+
+62
+00:04:35.073 --> 00:04:36.212
+10 is translated.
+
+63
+00:04:36.212 --> 00:04:42.912
+ATS gives the device its own translation cache, so it asks first and then sends translated requests.
+
+64
+00:04:43.612 --> 00:04:44.837
+One ATS round trip.
+
+65
+00:04:44.837 --> 00:04:50.190
+One: the device's ATC misses, so it sends an MRd with AT 01, a translation request.
+
+66
+00:04:50.190 --> 00:04:56.059
+Two: the IOMMU returns a completion with the translated address, page size and permissions;
+
+67
+00:04:56.059 --> 00:05:02.702
+a missing translation still completes successfully, with both permissions zero, and must not be cached.
+
+68
+00:05:02.702 --> 00:05:06.378
+Three: from then on the device sends requests with AT 10.
+
+69
+00:05:06.378 --> 00:05:10.828
+Four: when page tables change, the IOMMU sends an invalidate request,
+
+70
+00:05:10.828 --> 00:05:17.600
+and the device drops the entry and waits for requests using the old address to complete before answering.
+
+71
+00:05:17.600 --> 00:05:22.372
+Five: if a page isn't resident, a device with PRI can send a page request.
+
+72
+00:05:23.112 --> 00:05:25.750
+A Requester ID only says which function.
+
+73
+00:05:25.750 --> 00:05:29.180
+But one function may DMA for many processes at once.
+
+74
+00:05:29.180 --> 00:05:35.248
+A PASID is a twenty-bit value that, together with the Requester ID, names the address space,
+
+75
+00:05:35.248 --> 00:05:37.490
+and each function numbers its own.
+
+76
+00:05:37.490 --> 00:05:40.920
+In Non-Flit Mode it travels in the PASID TLP prefix;
+
+77
+00:05:40.920 --> 00:05:42.503
+in Flit Mode, in an OHC.
+
+78
+00:05:42.503 --> 00:05:49.560
+The typical use is shared virtual addressing, where the device uses a process's virtual addresses directly.
+
+79
+00:05:50.260 --> 00:05:53.116
+Two VFs belong to two VMs under one switch.
+
+80
+00:05:53.116 --> 00:05:59.957
+If VF A writes an address inside VF B's BAR, the switch forwards it directly, never touching the IOMMU.
+
+81
+00:05:59.957 --> 00:06:04.872
+ACS adds checks at downstream ports: Source Validation stops spoofed RIDs,
+
+82
+00:06:04.872 --> 00:06:08.592
+Translation Blocking rejects requests whose AT isn't 00,
+
+83
+00:06:08.592 --> 00:06:14.304
+and P2P Redirect sends peer traffic up to the root complex, which allows or blocks it.
+
+84
+00:06:14.304 --> 00:06:16.828
+The OS uses this to form IOMMU groups.
+
+85
+00:06:17.560 --> 00:06:20.130
+Let's list the common misconceptions.
+
+86
+00:06:20.130 --> 00:06:22.631
+First, VFs aren't found by scanning;
+
+87
+00:06:22.631 --> 00:06:25.617
+their RIDs come from the offset and stride.
+
+88
+00:06:25.617 --> 00:06:28.535
+Second, a VF BAR reads back one VF's size.
+
+89
+00:06:28.535 --> 00:06:32.911
+Third, after setting VF Enable, wait at least 100 milliseconds.
+
+90
+00:06:32.911 --> 00:06:37.564
+Fourth, an IOMMU alone isn't enough: P2P inside a switch needs ACS.
+
+91
+00:06:37.564 --> 00:06:41.732
+Fifth, translated requests aren't automatically trustworthy;
+
+92
+00:06:41.732 --> 00:06:44.302
+Translation Blocking can reject them.
+
+93
+00:06:44.302 --> 00:06:46.872
+Sixth, a PASID isn't part of the RID;
+
+94
+00:06:46.872 --> 00:06:48.400
+it travels separately.
+
+95
+00:06:49.100 --> 00:06:51.577
+Now you're ready for the spec.
+
+96
+00:06:51.577 --> 00:06:56.696
+Start with the IOV architecture at the beginning of chapter 9,
+
+97
+00:06:56.696 --> 00:07:00.907
+and every SR-IOV capability field in section 9.4.3.
+
+98
+00:07:00.907 --> 00:07:03.549
+SIOV is in sections 9.3 and 9.5;
+
+99
+00:07:03.549 --> 00:07:04.210
+skim it.
+
+100
+00:07:04.210 --> 00:07:05.861
+ARI is section 6.13.
+
+101
+00:07:05.861 --> 00:07:10.320
+Chapter 10 covers ATS, including invalidation and PRI.
+
+102
+00:07:10.320 --> 00:07:13.953
+PASID is section 6.20, and ACS section 6.12.
+
+103
+00:07:13.953 --> 00:07:22.292
+Next chapter, we'll see how a device proves its identity and how link traffic is encrypted: security.

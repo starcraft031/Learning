@@ -3,114 +3,516 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Switch、Pooling 與 Fabric</title>
+<title>07 Switch、Pooling 與 Fabric</title>
 <link rel="stylesheet" href="../assets/site.css">
 </head>
 <body data-root="../" data-page="chapter" data-ch="07">
-
 <div class="layout">
 <aside class="sidebar"></aside>
 <main class="content">
+
 <header class="ch-head">
-  <div class="kicker">CXL · CHAPTER 07</div>
+  <span class="kicker">CHAPTER 07</span>
   <h1><span class="zh">Switch、Pooling 與 Fabric</span><span class="en">Switching, pooling &amp; fabric</span></h1>
-  <div class="ch-meta"><span class="pill">Rev 3.2</span><span class="pill spec">§2.4–2.8, Ch 7</span></div>
+  <div class="ch-meta">
+    <span class="pill spec">CXL Spec Rev 3.2 · §2.4–2.7, §7.1–7.3, §7.6.7.2, §7.7</span>
+    <span class="pill">⏱ 55 min</span>
+    <span class="pill"><span class="zh">先備：CXL 第 04 章（CXL.mem）、第 05 章（HDM Decoder）、PCIe 第 01 章（Switch 與列舉）</span><span class="en">Prereq: CXL Ch 04 (CXL.mem), Ch 05 (HDM decoders), PCIe Ch 01 (switches and enumeration)</span></span>
+  </div>
 </header>
+
 <div class="box goals">
-  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
-  <ul>
-    <li><span class="zh">解釋「Switch 負責連接與轉送」與「Pool 讓容量可配置」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
-    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
-    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  <div class="box-title">🎯 <span class="zh">學完本章，你能夠…</span><span class="en">After this chapter you can…</span></div>
+  <ul class="zh">
+    <li>畫出一顆有兩個 <span class="g">VCS</span> 的 CXL Switch：每個 VCS 的 USP、<span class="g">vPPB</span>，以及它們綁定到哪個實體 Port。</li>
+    <li>說明 <span class="g">MLD</span> 怎麼把一個 Type 3 裝置切成最多 16 個 <span class="g">LD</span>，LD-ID 在 CXL.io 與 CXL.mem 各用幾個位元、放在哪裡。</li>
+    <li>用 Fabric Manager 的 Bind vPPB／Unbind vPPB 命令，把一個 SLD Port 或一個 LD 從主機 A 移到主機 B，並說出 SLD 與 MLD 的差別。</li>
+    <li>分辨 Pooled FAM 與 Shared FAM，以及 Shared FAM 的兩種一致性模型：多主機硬體一致性與軟體管理一致性。</li>
+    <li>說明 <span class="g">PBR</span> Fabric 為什麼用 12-bit PID，以及 HBR／PBR Switch 與 <span class="g">G-FAM</span> 裝置可以怎麼連接。</li>
+  </ul>
+  <ul class="en">
+    <li>Draw a CXL switch with two <span class="g">VCS</span>es: each VCS's USP and <span class="g">vPPB</span>s, and which physical port each is bound to.</li>
+    <li>Explain how an <span class="g">MLD</span> splits one Type 3 device into up to 16 <span class="g">LD</span>s, and how many LD-ID bits CXL.io and CXL.mem carry, and where.</li>
+    <li>Use the Fabric Manager's Bind vPPB / Unbind vPPB commands to move an SLD port or an LD from host A to host B, and state how SLDs and MLDs differ.</li>
+    <li>Tell pooled FAM from Shared FAM, and the two coherency models of Shared FAM: multi-host hardware coherency and software-managed coherency.</li>
+    <li>Explain why a <span class="g">PBR</span> fabric uses 12-bit PIDs, and how HBR/PBR switches and <span class="g">G-FAM</span> devices may be connected.</li>
   </ul>
 </div>
-<div class="box tldr"><p class="zh">VCS/vPPB、MLD 與 LD、Fabric Manager、Multi-Headed Device、G-FAM 與 Port Based Routing。</p><p class="en">VCS/vPPB, MLDs and LDs, the Fabric Manager, multi-headed devices, G-FAM and port-based routing.</p></div>
+
+<div class="box tldr">
+  <div class="box-title">💡 <span class="zh">一句話總結</span><span class="en">In one sentence</span></div>
+  <p class="zh">一顆實體 CXL Switch 可以切成好幾個<b>虛擬 Switch（VCS）</b>，每個主機只看到屬於自己的那一棵樹；<b>Fabric Manager</b> 在背後把實體 Port 或 MLD 裡的 <b>Logical Device</b> 綁到各主機的 vPPB，於是記憶體可以像資源池一樣分給不同主機；CXL 3.x 的 <b>Port Based Routing</b> 再用 12-bit PID 把多顆 Switch 串成 Fabric。</p>
+  <p class="en">One physical CXL switch can be carved into several <b>virtual switches (VCSes)</b>, and each host sees only its own tree; behind the scenes the <b>Fabric Manager</b> binds physical ports, or <b>logical devices</b> inside an MLD, to each host's vPPBs, so memory can be handed out from a pool; CXL 3.x <b>Port Based Routing</b> then uses 12-bit PIDs to join many switches into a fabric.</p>
+</div>
+
 <div class="box predict">
-  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
-  <p class="zh">兩個主機要從同一台 CXL Switch 後方的資源池分配記憶體。看到同一個池是否代表共享同一條 Cache Line？</p><p class="en">Two hosts allocate memory from a pool behind the same CXL switch. Does seeing one pool mean both automatically share the same cache line?</p>
+  <div class="box-title">🤔 <span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">主機 A 與主機 B 接在同一顆 CXL Switch 上，Switch 下方有一個 256 GB 的 MLD 記憶體裝置。管理員把 LD 0 給 A、LD 1 給 B。<b>A 寫進自己記憶體的資料，B 讀得到嗎？如果想讓兩個主機真的共用同一塊記憶體，需要什麼額外條件？</b>寫下答案，到第 6 節對照。</p>
+  <p class="en">Host A and host B attach to one CXL switch with a 256 GB MLD memory device below it. The administrator gives LD 0 to A and LD 1 to B. <b>Can B read data that A writes into its memory? If the two hosts really should share one region, what else is needed?</b> Write down your answer and check it in section 6.</p>
 </div>
-<h2 id="concept-1"><span class="zh">1. Switch 負責連接與轉送</span><span class="en">1. Switches connect and forward</span></h2>
-<p class="zh">先畫 Upstream 與 Downstream Port，再依協定區分 CXL.io 和 cachemem 流量的轉送。注意一段 Link 與整個路徑的能力可能不同。</p><p class="en">Draw upstream and downstream ports, then distinguish CXL.io forwarding from cachemem traffic. A link&#x27;s capabilities and those of the full path can differ.</p>
-<h2 id="concept-2"><span class="zh">2. Pool 讓容量可配置</span><span class="en">2. A pool makes capacity assignable</span></h2>
-<p class="zh">Fabric Manager 可在支援的架構中管理資源分配和綁定。分配後還要在主機端建立相符的 decode region。</p><p class="en">In a supporting architecture, a fabric manager can manage allocation and binding. The host still has to establish a matching decode region after allocation.</p>
-<h2 id="concept-3"><span class="zh">3. Logical Device 切分實體資源</span><span class="en">3. Logical devices partition resources</span></h2>
-<p class="zh">MLD 可暴露多個 Logical Device，讓同一個實體裝置的容量可依配置提供給不同主機。多個主機連線的裝置則還要釐清各 head 的拓樸。</p><p class="en">An MLD can expose several logical devices and allocate capacity from one physical device to different hosts. A multi-headed device also requires mapping the topology for each head.</p>
-<h2 id="concept-4"><span class="zh">4. Fabric 規則定義可達性</span><span class="en">4. Fabric rules define reachability</span></h2>
-<p class="zh">支援 fabric 的系統有特定路由、管理及隔離規則。討論 PBR、HBR 或共享記憶體前，先檢查 CXL 版本、每個埠角色與支援功能。</p><p class="en">Fabric systems have routing, management, and isolation rules. Before discussing PBR, HBR, or shared memory, check the CXL revision, port roles, and supported features.</p>
-<h3><span class="zh">從 VCS、vPPB 讀到 Fabric</span><span class="en">From virtual switches to a fabric</span></h3>
-<p class="zh">在 Virtual CXL Switch（VCS）配置中，先畫出可見的 virtual PCI-to-PCI bridges（vPPBs），再檢查實體端口或邏輯裝置的綁定。若題目加入多層切換，依第 7 章確認 HBR、PBR 的路由方式，以及 G-FAM 的連接條件。</p><p class="en">For a virtual CXL switch, first draw the visible virtual PCI-to-PCI bridges, then inspect the binding to a physical port or logical device. For a multiswitch case, use Chapter 7 to check HBR and PBR routing and the conditions for G-FAM.</p>
-<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
-<div class="widget lesson-trace" data-lesson-trace>
-  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
-  <div class="w-body">
-    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
-    <div class="w-controls">
-      <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
-      <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
-      <span class="hint" data-trace-progress aria-live="polite"></span>
-    </div>
-    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">Switch 負責連接與轉送</span><span class="en">Switches connect and forward</span></span></h3><p class="zh">先畫 Upstream 與 Downstream Port，再依協定區分 CXL.io 和 cachemem 流量的轉送。注意一段 Link 與整個路徑的能力可能不同。</p><p class="en">Draw upstream and downstream ports, then distinguish CXL.io forwarding from cachemem traffic. A link&#x27;s capabilities and those of the full path can differ.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">Pool 讓容量可配置</span><span class="en">A pool makes capacity assignable</span></span></h3><p class="zh">Fabric Manager 可在支援的架構中管理資源分配和綁定。分配後還要在主機端建立相符的 decode region。</p><p class="en">In a supporting architecture, a fabric manager can manage allocation and binding. The host still has to establish a matching decode region after allocation.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">Logical Device 切分實體資源</span><span class="en">Logical devices partition resources</span></span></h3><p class="zh">MLD 可暴露多個 Logical Device，讓同一個實體裝置的容量可依配置提供給不同主機。多個主機連線的裝置則還要釐清各 head 的拓樸。</p><p class="en">An MLD can expose several logical devices and allocate capacity from one physical device to different hosts. A multi-headed device also requires mapping the topology for each head.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">Fabric 規則定義可達性</span><span class="en">Fabric rules define reachability</span></span></h3><p class="zh">支援 fabric 的系統有特定路由、管理及隔離規則。討論 PBR、HBR 或共享記憶體前，先檢查 CXL 版本、每個埠角色與支援功能。</p><p class="en">Fabric systems have routing, management, and isolation rules. Before discussing PBR, HBR, or shared memory, check the CXL revision, port roles, and supported features.</p></div>
-    <div data-trace-step class="lesson-step" hidden><p class="zh">在簡化的池化案例，管理者可把不同容量分給不同主機。若要共享同一範圍，必須使用適用的裝置、拓樸及一致性機制，並依配置追蹤所有權。</p><p class="en">In a basic pool, the manager can allocate distinct capacity to different hosts. Sharing one range requires the appropriate devices, topology, and coherence mechanisms, with ownership tracked according to configuration.</p></div>
-  </div>
-</div>
-<div class="box ok">
-  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
-  <p class="zh">在簡化的池化案例，管理者可把不同容量分給不同主機。若要共享同一範圍，必須使用適用的裝置、拓樸及一致性機制，並依配置追蹤所有權。</p><p class="en">In a basic pool, the manager can allocate distinct capacity to different hosts. Sharing one range requires the appropriate devices, topology, and coherence mechanisms, with ownership tracked according to configuration.</p>
-</div>
-<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
-<div class="box warn"><p class="zh">Pooling 說明如何分配容量，Sharing 說明主機如何共同存取範圍。Switch 能轉送封包只是其中一個條件。</p><p class="en">Pooling describes allocation of capacity. Sharing describes joint access to a range. Switch forwarding is one prerequisite.</p></div>
-<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
-<p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
-<div class="table-wrap"><table class="specmap">
-  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
-  <tbody>
-<tr><th scope="row">§2.4–2.8</th><td><span class="zh">區分 MLD、Multi-Headed Device、Fabric 與 G-FAM。</span><span class="en">Separate MLD, multi-headed devices, fabrics, and G-FAM.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
-<tr><th scope="row">第 7 章 / Ch 7</th><td><span class="zh">查 switch 轉送、Fabric Manager 和 Fabric 路由。</span><span class="en">Inspect switch forwarding, fabric management, and fabric routing.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
-  </tbody>
+
+<h2 id="why"><span class="zh">1. 為什麼需要 CXL Switch</span><span class="en">1. Why CXL needs switches</span></h2>
+<p class="zh">CXL 1.1 只有「主機 Root Port 直接接一個裝置」。這有兩個問題：Root Port 數量有限，接不了很多記憶體擴充卡；而且每台伺服器的記憶體是固定的，有的機器記憶體閒置（<b>stranded memory</b>），有的不夠用。CXL 2.0 加入 Switch，解決第一個問題（擴充）；再加上 <span class="g">MLD</span> 與 Fabric Manager，讓同一批記憶體可以<b>分配給不同主機、而且可以重新分配</b>，解決第二個問題（pooling）。CXL 3.0 起的 Fabric 則把規模從一顆 Switch 擴大到很多顆。</p>
+<p class="en">CXL 1.1 had only "a host root port connects directly to one device". That causes two problems: root ports are few, so you cannot attach many memory expanders; and each server's memory is fixed, so some machines have idle memory (<b>stranded memory</b>) while others run short. CXL 2.0 added switches to fix the first problem (fan-out), and with <span class="g">MLD</span>s and the Fabric Manager the same memory can be <b>assigned to different hosts and reassigned later</b>, fixing the second (pooling). From CXL 3.0, fabrics scale this from one switch to many.</p>
+
+<h2 id="vcs"><span class="zh">2. 單一 VCS：看起來就是一顆 PCIe Switch</span><span class="en">2. A single VCS: it looks like a PCIe switch</span></h2>
+<p class="zh"><b>Virtual CXL Switch（VCS）</b> 由一個 Upstream Switch Port（USP）和一個以上的 Downstream Switch Port（DSP）組成。每個 Port 對軟體都呈現為一個 <span class="g">vPPB</span>（virtual PCI-to-PCI Bridge），所以主機列舉時看到的就是一顆普通的 PCIe Switch：USP 的 Type 1 Header 在上、內部匯流排上每個 DSP 一個 Type 1 Header（PCIe 第 01 章）。§7.1.1 的規則：</p>
+<p class="en">A <b>Virtual CXL Switch (VCS)</b> consists of one Upstream Switch Port (USP) and one or more Downstream Switch Ports (DSPs). Every port appears to software as a <span class="g">vPPB</span> (virtual PCI-to-PCI bridge), so host enumeration sees an ordinary PCIe switch: the USP's Type 1 header on top and one Type 1 header per DSP on the internal bus (PCIe Chapter 01). §7.1.1's rules:</p>
+<ul class="zh">
+  <li>恰好一個 USP，一個以上 DSP；DSP 必須能以 CXL 或 PCIe 模式運作，也必須能支援 RCD 模式（接 CXL 1.1 裝置）。</li>
+  <li>非 MLD 的 DSP 下方只有一個 Virtual Hierarchy（VH）。</li>
+  <li>必須實作 CXL Extensions DVSEC for Ports（§8.1.5），以及讓 Switch 依位址轉送 CXL.mem 的 HDM Decoder。</li>
+  <li>單一 VCS 的 Fabric Manager 是選配的。</li>
+</ul>
+<ul class="en">
+  <li>Exactly one USP and one or more DSPs; DSPs must run in CXL or PCIe mode and must support RCD mode (for CXL 1.1 devices).</li>
+  <li>A non-MLD DSP has a single Virtual Hierarchy (VH) below it.</li>
+  <li>It must implement the CXL Extensions DVSEC for Ports (§8.1.5) and HDM decoders so the switch can route CXL.mem by address.</li>
+  <li>A Fabric Manager is optional for a single VCS.</li>
+</ul>
+<p class="zh">三個協定在 Switch 裡怎麼轉送（§7.3）：</p>
+<p class="en">How the three protocols are forwarded inside a switch (§7.3):</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">協定</span><span class="en">Protocol</span></th><th><span class="zh">轉送方式</span><span class="en">Forwarding</span></th></tr>
+<tr><td><span class="lt tl">CXL.io</span></td><td><span class="zh">除非另有規定，照 PCIe Switch 規則：位址、ID、隱含路由。TLP 只能在<b>同一個 VCS</b> 裡轉送，Switch 內的 P2P 也限於同一 VCS。進出 FM 擁有的 PPB 另有規則（§7.2.3）；RCD 不能接在 FM 擁有的 PPB 後面，接在 Switch 下時要以額外機制呈現為 RCiEP（§7.3.1.2）。</span><span class="en">PCIe switch rules unless stated otherwise: address, ID and implicit routing. TLPs are routed only <b>within one VCS</b>, and P2P inside the switch is limited to one VCS. Traffic to and from FM-owned PPBs follows extra rules (§7.2.3); RCDs are not supported behind FM-owned PPBs, and behind a switch they need an extra mechanism to appear as RCiEPs (§7.3.1.2).</span></td></tr>
+<tr><td><span class="lt phy">CXL.mem</span></td><td><span class="zh">USP 收到的 Request 由 VCS 的 <b>HDM Decoder</b> 依 HPA 決定送往哪個 DSP（第 05 章的 Switch 那一層交錯）。DSP 收到的 Response 只會送往一個 USP；在共用的 MLD Port 上，由 LD-ID 決定是哪個 VCS 的 USP。</span><span class="en">Requests arriving at the USP go to the DSP chosen by the VCS's <b>HDM decoders</b> from the HPA (the switch-level interleave of Chapter 05). Responses arriving at a DSP go to exactly one USP; on a shared MLD port, the LD-ID selects which VCS (and so which USP).</span></td></tr>
+<tr><td><span class="lt dll">CXL.cache</span></td><td><span class="zh">不支援多裝置擴展的 Switch，一個 VCS 只能有一個 SLD Port 啟用 Type 1／Type 2 裝置，Request 與 Response 直接在 USP 和那個 DSP 之間轉送，不需要額外的 Decoder。支援擴展的 Switch 用 Cache ID 路由（§9.15）。</span><span class="en">In a switch without the multi-device scaling enhancements, only one SLD port per VCS may be enabled for Type 1/Type 2 devices; requests and responses go straight between the USP and that DSP, with no extra decoders. Switches with the enhancements route by Cache ID (§9.15).</span></td></tr>
 </table></div>
-<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
-<div class="quiz">
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">1. 把 Pool 切出不同容量給兩台 Host，直接完成了什麼？</span><span class="en">1. What does allocating separate slices to two hosts directly accomplish?</span></div>
-    <label><input type="radio" value="a"><span class="zh">容量分配</span><span class="en">Capacity allocation</span></label>
-    <label><input type="radio" value="b"><span class="zh">同一個位址範圍的跨主機共享</span><span class="en">Sharing one address range across hosts</span></label>
-    <div class="explain"><span class="zh">答案為「容量分配」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Capacity allocation.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">2. Host 要使用已分配的容量，還需建立什麼？</span><span class="en">2. What does a host still need to use allocated capacity?</span></div>
-    <label><input type="radio" value="a"><span class="zh">新的 PCIe TLP Header 類型</span><span class="en">A new PCIe TLP header type</span></label>
-    <label><input type="radio" value="b"><span class="zh">對應的 HDM decode region</span><span class="en">A matching HDM decode region</span></label>
-    <div class="explain"><span class="zh">答案為「對應的 HDM decode region」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “A matching HDM decode region.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
-  </div>
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？先畫 Upstream 與 Downstream Port，再依協定區分 CXL.io 和 cachemem 流量的轉送。注意一段 Link 與整個路徑的能力可能不同。</span><span class="en">3. Which concept explains the following? Draw upstream and downstream ports, then distinguish CXL.io forwarding from cachemem traffic. A link&#x27;s capabilities and those of the full path can differ.</span></div>
-    <label><input type="radio" value="a"><span class="zh">Switch 負責連接與轉送</span><span class="en">Switches connect and forward</span></label>
-    <label><input type="radio" value="b"><span class="zh">Logical Device 切分實體資源</span><span class="en">Logical devices partition resources</span></label>
-    <div class="explain"><span class="zh">先畫 Upstream 與 Downstream Port，再依協定區分 CXL.io 和 cachemem 流量的轉送。注意一段 Link 與整個路徑的能力可能不同。</span><span class="en">Draw upstream and downstream ports, then distinguish CXL.io forwarding from cachemem traffic. A link&#x27;s capabilities and those of the full path can differ.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？MLD 可暴露多個 Logical Device，讓同一個實體裝置的容量可依配置提供給不同主機。多個主機連線的裝置則還要釐清各 head 的拓樸。</span><span class="en">4. Which concept explains the following? An MLD can expose several logical devices and allocate capacity from one physical device to different hosts. A multi-headed device also requires mapping the topology for each head.</span></div>
-    <label><input type="radio" value="a"><span class="zh">Pool 讓容量可配置</span><span class="en">A pool makes capacity assignable</span></label>
-    <label><input type="radio" value="b"><span class="zh">Logical Device 切分實體資源</span><span class="en">Logical devices partition resources</span></label>
-    <div class="explain"><span class="zh">MLD 可暴露多個 Logical Device，讓同一個實體裝置的容量可依配置提供給不同主機。多個主機連線的裝置則還要釐清各 head 的拓樸。</span><span class="en">An MLD can expose several logical devices and allocate capacity from one physical device to different hosts. A multi-headed device also requires mapping the topology for each head.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. 查 CXL 3.2 §7.6 哪一節可以直接找到 MLD Component Management？</span><span class="en">5. Where under CXL 3.2 §7.6 can you find MLD component management?</span></div>
-    <label><input type="radio" value="a">§7.6.6</label>
-    <label><input type="radio" value="b">§7.6.5</label>
-    <div class="explain"><span class="zh">答案是 §7.6.5。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §7.6.5. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+
+<h2 id="multivcs"><span class="zh">3. 多個 VCS：一顆實體 Switch，多個主機</span><span class="en">3. Multiple VCSes: one physical switch, several hosts</span></h2>
+<p class="zh">把 Switch 的多個實體 Port 設成 USP，每個 USP 接一個主機，就形成多個 VCS（§7.1.2）。每個主機只看到自己的 VCS，看不到其他主機的 vPPB。關鍵觀念是<b>綁定（binding）</b>：vPPB 是虛擬的，DSP 的 vPPB 要「綁」到某一個實體 Port（或 MLD 裡的某個 LD），流量才有地方去。沒綁定的 vPPB 對主機看起來就是 <b>Link Down、沒有 Presence Detect</b> 的空插槽。</p>
+<p class="en">Configure several physical ports of a switch as USPs, each to one host, and you get multiple VCSes (§7.1.2). Each host sees only its own VCS, never the other hosts' vPPBs. The key idea is <b>binding</b>: vPPBs are virtual, and a DSP vPPB must be bound to a physical port (or an LD inside an MLD) before traffic has anywhere to go. An unbound vPPB looks to the host like an empty slot: <b>Link Down, no Presence Detect</b>.</p>
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 330" role="img" aria-label="Switch with two VCSes and an MLD">
+  <rect x="60" y="10" width="150" height="34" rx="8" class="acc" stroke-width="2"/><text x="135" y="32" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">Host A · Root Port</text>
+  <rect x="330" y="10" width="150" height="34" rx="8" class="acc" stroke-width="2"/><text x="405" y="32" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">Host B · Root Port</text>
+  <rect x="600" y="10" width="150" height="34" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/><text x="675" y="32" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">Fabric Manager</text>
+  <rect x="20" y="62" width="740" height="170" rx="12" class="sw" stroke-width="2"/>
+  <text x="32" y="80" class="txt" font-size="12" font-weight="700">CXL Switch</text>
+  <!-- VCS0 -->
+  <rect x="40" y="88" width="230" height="130" rx="8" class="fill-panel stroke-line" stroke-width="1.2" stroke-dasharray="5 3"/><text x="50" y="104" class="txt-muted" font-size="11">VCS 0</text>
+  <rect x="100" y="96" width="70" height="26" rx="5" class="tl" stroke-width="1.5"/><text x="135" y="114" text-anchor="middle" class="txt" font-size="11">vPPB 0</text>
+  <rect x="55" y="160" width="70" height="26" rx="5" class="tl" stroke-width="1.5"/><text x="90" y="178" text-anchor="middle" class="txt" font-size="11">vPPB 1</text>
+  <rect x="170" y="160" width="70" height="26" rx="5" class="tl" stroke-width="1.5"/><text x="205" y="178" text-anchor="middle" class="txt" font-size="11">vPPB 2</text>
+  <path d="M135 122 V140 H90 V160 M135 140 H205 V160" class="s-muted" stroke-width="2" fill="none"/>
+  <!-- VCS1 -->
+  <rect x="300" y="88" width="230" height="130" rx="8" class="fill-panel stroke-line" stroke-width="1.2" stroke-dasharray="5 3"/><text x="310" y="104" class="txt-muted" font-size="11">VCS 1</text>
+  <rect x="370" y="96" width="70" height="26" rx="5" class="tl" stroke-width="1.5"/><text x="405" y="114" text-anchor="middle" class="txt" font-size="11">vPPB 0</text>
+  <rect x="320" y="160" width="70" height="26" rx="5" class="tl" stroke-width="1.5"/><text x="355" y="178" text-anchor="middle" class="txt" font-size="11">vPPB 1</text>
+  <rect x="440" y="160" width="70" height="26" rx="5" class="fill-soft stroke-line" stroke-width="1.5" stroke-dasharray="4 3"/><text x="475" y="178" text-anchor="middle" class="txt-muted" font-size="11">unbound</text>
+  <path d="M405 122 V140 H355 V160 M405 140 H475 V160" class="s-muted" stroke-width="2" fill="none"/>
+  <!-- FM-owned PPB -->
+  <rect x="580" y="160" width="80" height="26" rx="5" class="fill-soft stroke-line" stroke-width="1.5"/><text x="620" y="178" text-anchor="middle" class="txt" font-size="11">PPB (FM)</text>
+  <line x1="135" y1="44" x2="135" y2="96" class="s-acc" stroke-width="3"/><line x1="405" y1="44" x2="405" y2="96" class="s-acc" stroke-width="3"/>
+  <path d="M675 44 V150 H620 V160" class="s-muted" stroke-width="2" stroke-dasharray="5 3" fill="none"/>
+  <!-- physical ports -->
+  <g font-size="11" text-anchor="middle">
+    <rect x="50" y="250" width="110" height="56" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/><text x="105" y="272" class="txt" font-weight="700">Port 1: SLD</text><text x="105" y="290" class="txt-muted">Type 3, 128 GB</text>
+    <rect x="260" y="250" width="260" height="70" rx="8" class="phy" stroke-width="2"/><text x="390" y="268" class="txt" font-weight="700">Port 2: MLD (Type 3 pooled)</text>
+    <rect x="270" y="278" width="58" height="32" rx="5" class="fill-panel stroke-line"/><text x="299" y="298" class="txt">LD FFFF</text>
+    <rect x="334" y="278" width="58" height="32" rx="5" class="c-tl"/><text x="363" y="298" fill="#fff" font-weight="700">LD 0</text>
+    <rect x="398" y="278" width="58" height="32" rx="5" class="c-sw"/><text x="427" y="298" fill="#fff" font-weight="700">LD 1</text>
+    <rect x="462" y="278" width="50" height="32" rx="5" class="fill-panel stroke-line"/><text x="487" y="298" class="txt">LD 2</text>
+    <rect x="600" y="250" width="130" height="56" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/><text x="665" y="272" class="txt" font-weight="700">Port 3</text><text x="665" y="290" class="txt-muted">PCIe NIC (unbound)</text>
+  </g>
+  <path d="M90 186 V250" class="s-tl" stroke-width="3" fill="none"/>
+  <path d="M205 186 V236 H363 V278" class="s-tl" stroke-width="3" fill="none"/>
+  <path d="M355 186 V228 H427 V278" class="s-sw" stroke-width="3" fill="none"/>
+  <path d="M620 186 V200 H500 V250" class="s-muted" stroke-width="2" stroke-dasharray="5 3" fill="none"/>
+  <text x="520" y="214" class="txt-muted" font-size="10">FM owns the MLD's physical PPB</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 7-1　一顆實體 Switch 切成兩個 VCS。VCS 0 的 vPPB 1 綁到 SLD Port 1、vPPB 2 綁到 MLD 的 LD 0；VCS 1 的 vPPB 1 綁到同一個 MLD 的 LD 1，vPPB 2 未綁定。MLD 的實體 PPB 永遠由 FM 擁有；LD FFFFh 是 FM 專用的 FMLD。</span><span class="en">Figure 7-1. One physical switch carved into two VCSes. VCS 0's vPPB 1 is bound to SLD port 1 and its vPPB 2 to LD 0 of the MLD; VCS 1's vPPB 1 is bound to LD 1 of the same MLD and its vPPB 2 is unbound. The MLD's physical PPB is always owned by the FM; LD FFFFh is the FM's own FMLD.</span></figcaption>
+</figure>
+<p class="zh">一顆多 VCS 的 Switch 怎麼開機？§7.2.1 給了三種方式：</p>
+<p class="en">How does a multi-VCS switch boot? §7.2.1 gives three options:</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">方式</span><span class="en">Option</span></th><th><span class="zh">做法</span><span class="en">How</span></th><th><span class="zh">限制</span><span class="en">Limits</span></th></tr>
+<tr><td><b>Static</b></td><td><span class="zh">所有 VCS 與 DSP 綁定由廠商方式（例如 SPI Flash 設定檔）固定，主機開機時就能列舉。</span><span class="en">All VCSes and DSP bindings are fixed by vendor means (for example a config file in SPI flash) and ready when hosts boot.</span></td><td><span class="zh">不需要 FM；不支援 MLD、不能重新綁定。</span><span class="en">No FM needed; no MLD ports and no rebinding.</span></td></tr>
+<tr><td><b>FM boots first</b></td><td><span class="zh">主機保持 Reset，FM 先開機；DSP 連線後先綁到 FM 擁有的 PPB，FM 再用 Bind 命令綁到各 VCS。主機開機時已經接好。</span><span class="en">Hosts are held in reset while the FM boots; DSPs link up bound to FM-owned PPBs, then the FM binds them to VCSes. Everything is in place when hosts boot.</span></td><td><span class="zh">需要 FM。</span><span class="en">Needs an FM.</span></td></tr>
+<tr><td><b>Simultaneous</b></td><td><span class="zh">VCS 靜態定義，下游（DSP）vPPB 一開始未綁定（主機看到 Link Down）。FM 綁定後，Switch 對主機發 <b>Hot-Add</b>。</span><span class="en">VCSes are static and the downstream (DSP) vPPBs start unbound (hosts see link down). After the FM binds them, the switch sends the host a <b>hot-add</b>.</span></td><td><span class="zh">需要 FM；主機要支援 Hot-Plug。</span><span class="en">Needs an FM; hosts must handle hot-plug.</span></td></tr>
+</table></div>
+<p class="zh">FM 對單一 VCS 是選配；但只要需要 bind／unbind，或有 MLD Port，就一定需要 FM（§7.1.2）。執行期間的綁定，對主機來說就是熱插拔：對已有裝置連線的 Port 或 LD 綁定成功，主機收到 Hot-Add；Unbind 依選項不同，可能是等 Link Down、模擬受管理的熱移除，或模擬意外移除。開機前就完成的綁定，主機則在初始列舉時直接看到。主機軟體不需要知道 vPPB 背後接的是 SLD 還是 MLD 的某個 LD。</p>
+<p class="en">An FM is optional for a single VCS, but required whenever bind/unbind is needed or MLD ports exist (§7.1.2). At run time, binding looks to a host like hot-plug: a successful bind of a populated port or LD produces a hot-add, and an unbind, depending on its option, waits for link down, simulates a managed hot-remove or simulates a surprise removal. Bindings made before the host boots are simply found by initial enumeration. Host software does not need to know whether a vPPB leads to an SLD or to one LD of an MLD.</p>
+<details class="reveal"><summary><span class="zh">練習：vPPB 怎麼排序？一個 USP 在 Bus 3、有 65 個 DSP vPPB 的 VCS，第 33 號 vPPB 是哪個 BDF？</span><span class="en">Exercise: how are vPPBs ordered? In a VCS whose USP is on bus 3 with 65 DSP vPPBs, which BDF is vPPB #33?</span></summary>
+<p class="zh">§7.1.4：先 USP vPPB（#0 = 3:0.0），再依 Device Number 排完所有 Function 0（#1–#32 = 4:0.0～4:31.0），接著 Function 1（#33 = <b>4:0.1</b>）、…、#64 = 4:31.1、#65 = 4:0.2。FM API 用的「vPPB ID」就是這個索引。</p>
+<p class="en">§7.1.4: the USP vPPB first (#0 = 3:0.0), then every Function 0 in Device Number order (#1–#32 = 4:0.0 to 4:31.0), then Function 1 (#33 = <b>4:0.1</b>), …, #64 = 4:31.1, #65 = 4:0.2. The "vPPB ID" in the FM API is this index.</p>
+</details>
+
+<h2 id="mld"><span class="zh">4. MLD：一個裝置切成多個 Logical Device</span><span class="en">4. MLDs: one device split into logical devices</span></h2>
+<p class="zh"><span class="g">SLD</span>（Single Logical Device）的 Port 只能綁到一個 VCS。要讓一張記憶體卡透過<b>一條 Link</b> 同時服務多個 VH（主機），就要用 <b>Multi-Logical Device（MLD）</b>（§2.4）：</p>
+<p class="en">An <span class="g">SLD</span> (single logical device) port can be bound to only one VCS. To let one memory card serve several VHs (hosts) at once over <b>one link</b>, use a <b>Multi-Logical Device (MLD)</b> (§2.4):</p>
+<ul class="zh">
+  <li>一個 Type 3 MLD 可以把資源切成<b>最多 16 個互相隔離的 LD</b>，外加一個 FM 專用的 <b>FMLD</b>。每個 LD 對它所在的 VH 就是一個普通的 Type 3 裝置，軟體看不到 LD-ID。</li>
+  <li>LD-ID 只存在 CXL.io 與 CXL.mem，CXL.cache 沒有，所以 <b>MLD 只能是 Type 3</b>。</li>
+  <li><b>CXL.io</b>：用 VendPrefixL0 Local TLP Prefix 攜帶 <b>16-bit LD-ID</b>；<b>FFFFh 保留給 FM</b>，Switch 必須保證只有 FM 能用它。</li>
+  <li><b>CXL.mem</b>：只帶 LD-ID 的<b>低 4 bits</b>，所以一條 Link 上最多 16 個 LD。</li>
+  <li>所有 LD 共用同一組 Transaction 與 Link Layer。在裝置端，每個 LD 的 Function 都實作完整的組態暫存器，但影響共用 Link 的控制欄位被虛擬化、不會真的作用到 Link；Table 2-2 列出行為不同的欄位，很多是「鏡像 LD-ID FFFFh」。Switch 端的 vPPB 也一樣：Link Disable、AER、DPC 等都是虛擬的（§7.2.4–7.2.8）。</li>
+  <li>MLD 的實體 PPB <b>永遠由 FM 擁有</b>：Link 控制、AER、DPC 都由 FM 透過 FM API 管理。一個支援 MLD 的 DSP 最多可以連到 16 個 USP。</li>
+</ul>
+<ul class="en">
+  <li>A Type 3 MLD can split its resources into <b>up to 16 isolated LDs</b>, plus one <b>FMLD</b> reserved for the FM. Each LD is an ordinary Type 3 device to its VH; software never sees the LD-ID.</li>
+  <li>LD-IDs exist only in CXL.io and CXL.mem, not CXL.cache, so <b>MLDs can only be Type 3</b>.</li>
+  <li><b>CXL.io</b> carries a <b>16-bit LD-ID</b> in a VendPrefixL0 local TLP prefix; <b>FFFFh is reserved for the FM</b>, and the switch must guarantee that only the FM uses it.</li>
+  <li><b>CXL.mem</b> carries only the <b>low 4 bits</b> of the LD-ID, so a link supports at most 16 LDs.</li>
+  <li>All LDs share one Transaction and Link Layer. On the device side, each LD function implements the full config registers, but control fields that affect the shared link are virtualized and have no direct effect on it; Table 2-2 lists the fields that differ, many of which "mirror LD-ID FFFFh". On the switch side, vPPBs likewise get virtual Link Disable, AER and DPC (§7.2.4–7.2.8).</li>
+  <li>The MLD's physical PPB is <b>always owned by the FM</b>, which manages link control, AER and DPC through the FM API. An MLD-capable DSP can connect to up to 16 USPs.</li>
+</ul>
+<p class="zh">綁定 MLD 與綁定 SLD 最大的差別（§7.2.3.2）：<b>綁定或解除某個 LD 不能影響實體 Link</b>，不能對 Link 發 PERST#、Hot Reset 或 Link Disable，其他 VCS 的流量也不能受影響，因為同一條 Link 上還有別的主機的 LD。（要單獨重置某些 LD，Switch 是透過 FMLD 的 <b>LD-ID Hot Reset Vector</b>（§8.1.10.2），而不是重置 Link。）解除綁定一個 SLD Port 時，Switch 則會對該 Port 發 Link Disable，Port 變成 FM 擁有。</p>
+<p class="en">The biggest difference between binding an MLD and an SLD (§7.2.3.2): <b>binding or unbinding one LD must not affect the physical link</b>. No PERST#, link hot reset or Link Disable, and no impact on other VCSes' traffic, because other hosts' LDs share the link. (To reset selected LDs, the switch uses the FMLD's <b>LD-ID Hot Reset Vector</b> (§8.1.10.2) rather than resetting the link.) Unbinding an SLD port, by contrast, makes the switch assert Link Disable on that port, which then becomes FM-owned.</p>
+<p class="zh"><b>Multi-Headed Device（MHD）</b>（§2.5）是另一種多主機的做法：一個 Type 3 裝置有多條 Link（head），每個 head 可以直接接主機，也可以經過支援的 Switch。MH-SLD 每個 head 對應一個 LD；MH-MLD 的 head 若只對應一個 LD 就呈現為 SLD，對應 2～16 個 LD 時呈現為 MLD。兩者都要求 LD 之間的資源、狀態與管理互相隔離，並提供一個管理所有 LD 的 LD Pool CCI。</p>
+<p class="en">A <b>Multi-Headed Device (MHD)</b> (§2.5) is another multi-host approach: one Type 3 device with several links (heads), each attached directly to a host or through a supported switch. An MH-SLD maps one LD to each head; an MH-MLD head presents as an SLD when one LD is mapped to it and as an MLD when two to sixteen are. Both must isolate resources, state and management per LD, and expose an LD Pool CCI that manages every LD.</p>
+
+<h2 id="bind"><span class="zh">5. 動手綁定：Fabric Manager 主控台</span><span class="en">5. Hands-on binding: a Fabric Manager console</span></h2>
+<p class="zh">FM 用 FM API 的 Virtual Switch Command Set 管理綁定（§7.6.7.2）：<b>Bind vPPB（Opcode 5201h）</b>的參數是 VCS ID、vPPB ID、Physical Port ID，以及 LD ID（目標是 MLD Port 時填 LD-ID，其他裝置填 FFFFh）；<b>Unbind vPPB（Opcode 5202h）</b>的參數是 VCS ID、vPPB ID 與 Unbind Option（等 Link Down、模擬受管理的熱移除、模擬意外熱移除）。兩個命令都在背景執行：Switch 先回 Background Command Started，完成後送出 Event Notification，FM 再用 Get Event Records 讀取 Virtual CXL Switch Event Record（§7.6.6.4、§7.6.8.2）。</p>
+<p class="en">The FM manages bindings with the FM API's Virtual Switch Command Set (§7.6.7.2): <b>Bind vPPB (opcode 5201h)</b> takes a VCS ID, vPPB ID, physical port ID and LD ID (the LD-ID for an MLD port, FFFFh for other devices); <b>Unbind vPPB (opcode 5202h)</b> takes a VCS ID, vPPB ID and an unbind option (wait for link down, simulate managed hot-remove, or simulate surprise hot-remove). Both run as background commands: the switch first answers Background Command Started; on completion it sends an event notification, and the FM then reads the Virtual CXL Switch Event Record with Get Event Records (§7.6.6.4, §7.6.8.2).</p>
+
+<div class="widget" id="fm">
+  <div class="w-head">🎛️ <span class="zh">Fabric Manager 主控台</span><span class="en">Fabric Manager console</span><span class="hint" id="fm-hint"></span></div>
+  <div class="w-body">
+    <svg viewBox="0 0 760 300" id="fm-svg" role="img" aria-label="Switch binding state"></svg>
+    <div class="w-controls" style="flex-wrap:wrap">
+      <label>vPPB <select id="fm-vppb"></select></label>
+      <label><span class="zh">目標</span><span class="en">Target</span> <select id="fm-tgt"></select></label>
+      <button class="btn primary" id="fm-bind">Bind vPPB (5201h)</button>
+      <button class="btn" id="fm-unbind">Unbind vPPB (5202h)</button>
+      <button class="btn" id="fm-reset">↺</button>
+    </div>
+    <div class="w-controls"><span class="zh">任務：把 Port 1 的 SLD 從主機 A 移到主機 B，並把 LD 2 也給主機 B（主機 B 原本的 LD 1 要保留）。</span><span class="en">Task: move the SLD on port 1 from host A to host B, and also give LD 2 to host B (keep host B's existing LD 1).</span></div>
+    <div id="fm-view"></div>
+    <div class="w-log" id="fm-log" style="max-height:180px;overflow:auto"></div>
   </div>
 </div>
-<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+
+<h2 id="fam"><span class="zh">6. Pooled 與 Shared：分給你，還是大家一起用</span><span class="en">6. Pooled vs shared: yours alone, or everyone's</span></h2>
+<p class="zh">能被多個主機使用的裝置所提供的 HDM 稱為 <b>Fabric-Attached Memory（FAM）</b>。透過 LD 提供的叫 <b>LD-FAM</b>；透過 PBR Fabric 以更大規模提供的叫 <b>G-FAM</b>。依「一塊 HDM 區域同時給幾個主機用」分成兩種（§2.4.3）：</p>
+<p class="en">HDM exposed by a device that supports multiple hosts is called <b>Fabric-Attached Memory (FAM)</b>. FAM exposed through LDs is <b>LD-FAM</b>; FAM exposed at larger scale over a PBR fabric is <b>G-FAM</b>. By how many hosts use one HDM region at once, there are two kinds (§2.4.3):</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Pooled FAM</th><th>Shared FAM</th></tr>
+<tr><td><span class="zh">一塊 HDM 區域</span><span class="en">One HDM region</span></td><td><span class="zh">只給<b>一個</b>主機介面</span><span class="en">dedicated to <b>one</b> host interface</span></td><td><span class="zh"><b>多個</b>主機介面同時存取</span><span class="en">accessed by <b>several</b> host interfaces at once</span></td></tr>
+<tr><td><span class="zh">用途</span><span class="en">Use</span></td><td><span class="zh">解決 stranded memory：容量可以重新分配</span><span class="en">fixes stranded memory: capacity can be reassigned</span></td><td><span class="zh">主機之間共享資料、免除複製</span><span class="en">sharing data between hosts without copying</span></td></tr>
+<tr><td><span class="zh">一致性</span><span class="en">Coherency</span></td><td><span class="zh">只有一個主機，沒有跨主機一致性問題</span><span class="en">one host, so no cross-host coherency question</span></td><td><span class="zh">HDM-DB 區域由 FM 指定：多主機硬體一致性，或軟體管理一致性；HDM-H 只支援軟體一致性</span><span class="en">for HDM-DB regions the FM designates multi-host hardware coherency or software-managed coherency; HDM-H supports software coherency only</span></td></tr>
+</table></div>
+<ul class="zh">
+  <li><b>多主機硬體一致性</b>：用 <span class="g">HDM-DB</span>，裝置追蹤各主機持有的 Cache Line（snoop filter、目錄等，精確度由實作決定），並用 Back-Invalidate 收回。對這種區域，MemWr 的 SnpType 必須是 No-Op，主機要先用 M2S Request 取得所有權再寫入，也就是<b>兩階段</b>寫入，以避免 deadlock。</li>
+  <li><b>軟體管理一致性</b>：裝置不追蹤，靠各主機的軟體協調誰擁有哪些 Cache Line（flush、invalidate、鎖）。陷阱是<b>clean writeback</b>：某些處理器會把只讀過、沒改過的 Cache Line 寫回，蓋掉別的主機剛寫的資料。所以軟體一致性要求所有存取該區域的快取代理<b>都不做 clean writeback</b>，並由軟體做好必要的 cache 維護。CXL 用 <b>No Clean Writebacks</b> 能力位元（主機在 CSDS、裝置在 DVSEC CXL Capability2）<b>宣告</b>這個保證：設 1 表示保證不做；為 0 時行為未定義，不能假設。</li>
+  <li>Shared FAM 也可以用 <span class="g">HDM-H</span> 呈現，但那樣只支援軟體一致性。</li>
+</ul>
+<ul class="en">
+  <li><b>Multi-host hardware coherency</b>: uses <span class="g">HDM-DB</span>; the device tracks which hosts may hold each line (snoop filter, directory or similar; precision is implementation-specific) and recalls lines with Back-Invalidate. For such regions MemWr must use SnpType No-Op, so a host first gains ownership with an M2S request and then writes, a <b>two-phase</b> write that avoids deadlock.</li>
+  <li><b>Software-managed coherency</b>: the device tracks nothing; software on each host coordinates who owns which lines (flushes, invalidates, locks). The trap is <b>clean writebacks</b>: some processors write back lines they only read, overwriting another host's fresh data. Software coherency therefore needs every caching agent that touches the range <b>not to issue clean writebacks</b>, with software doing the required cache maintenance. CXL <b>advertises</b> that guarantee with the <b>No Clean Writebacks</b> capability bit (in CSDS for hosts, in DVSEC CXL Capability2 for devices): 1 means the agent guarantees it; 0 leaves the behaviour unspecified, so you cannot assume it.</li>
+  <li>Shared FAM may also be exposed as <span class="g">HDM-H</span>, but then only software coherency is supported.</li>
+</ul>
+<div class="box ok">
+  <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
+  <p class="zh">LD 0 與 LD 1 是兩個<b>互相隔離</b>的 Logical Device，這是 Pooled FAM：同一張卡，但每個 LD 有自己的 DPA 空間（編號可以重疊），而這個例子裡兩個 LD 對應到<b>不重疊的實體容量</b>，B 讀不到 A 的資料，也就沒有跨主機的 Cache Line 可以「共享」。要真的共享，必須由 FM 把同一個 HDM 區域設成 <b>Shared FAM</b>（例如透過 Dynamic Capacity 的 shared extent，把同一塊實體容量對應進多個請求者的位址空間；需要支援共享的裝置，例如 MHD 或 GFD），並指定一致性模型：硬體一致性需要 HDM-DB 與裝置端的追蹤，軟體一致性則要靠主機軟體協調，並確保沒有 clean writeback。</p>
+  <p class="en">LD 0 and LD 1 are two <b>isolated</b> logical devices; this is pooled FAM. Same card, but each LD has its own DPA space (the numbers may even coincide), and here the two LDs map to <b>disjoint backing capacity</b>, so B cannot read A's data, and there is no cross-host cache line to "share". Real sharing needs the FM to configure one HDM region as <b>Shared FAM</b> (for example a shared Dynamic Capacity extent that maps the same backing capacity into several requesters' views, on a sharing-capable device such as an MHD or GFD) and to designate a coherency model: hardware coherency needs HDM-DB and device-side tracking, while software coherency relies on host software coordination and on ruling out clean writebacks.</p>
+</div>
+<p class="zh">固定切 LD 的方式比較僵硬：常見做法是解除整個 LD 的綁定、再綁給別人；FM API 另有選配的 <code>Set LD Allocations</code> 可以調整各 LD 的配置（§7.6.7.4.3）。CXL 3.0 起的 <span class="g">DCD</span>（Dynamic Capacity Device，§9.13.3）讓容量可以「不重置裝置」動態增減：主機事先用 HDM Decoder 涵蓋整個可能的容量，裝置再以固定大小的 DC block 為單位，透過 Extent List 告訴主機目前可以用哪些範圍。增加容量由 FM 發起；釋放則可以由 FM 要求、由主機主動釋放，或在必要時由裝置強制收回。主機與裝置之間都用 mailbox 命令與事件溝通。這是第 08 章的主題。</p>
+<p class="en">Fixed LD partitioning is rigid: the usual move is to unbind a whole LD and bind it elsewhere; the FM API also has an optional <code>Set LD Allocations</code> command to adjust per-LD allocations (§7.6.7.4.3). From CXL 3.0, the <span class="g">DCD</span> (Dynamic Capacity Device, §9.13.3) lets capacity grow and shrink without resetting the device: the host programs HDM decoders to cover the whole potential capacity up front, and the device reports, in fixed-size DC blocks via an Extent List, which ranges the host may use now. Adds are FM-initiated; releases can be FM-requested, host-initiated, or forced by the device when necessary. Host and device talk through mailbox commands and events. That is a topic of Chapter 08.</p>
+
+<h2 id="fabric"><span class="zh">7. Fabric：Port Based Routing</span><span class="en">7. Fabrics: Port Based Routing</span></h2>
+<p class="zh">CXL 2.0 的 Switch 依「樹狀階層」轉送，現在稱為 <b>HBR（Hierarchy Based Routing）</b>。樹狀結構限制了規模與拓樸：每個 Virtual Hierarchy 是一棵樹，資源無法同時屬於大量主機。CXL 3.0 加入 <b>PBR（Port Based Routing）</b>（§2.7、§7.7）：</p>
+<p class="en">CXL 2.0 switches route by tree hierarchy, now called <b>HBR (Hierarchy Based Routing)</b>. Trees limit scale and topology: each virtual hierarchy is a tree, and resources cannot belong to many hosts at once. CXL 3.0 added <b>PBR (Port Based Routing)</b> (§2.7, §7.7):</p>
+<ul class="zh">
+  <li>Fabric 由一顆以上、用 PBR Link 互連的 PBR Switch 組成。路由用 <b>12-bit PID</b>，共 4096 個編碼（FFFh 保留給「本地處理」）。PID 由 FM 或靜態設定指派：主機側 USP 通常一個、也可以多個；DSP 可以有多個、一個或沒有；FPort、Switch 本身（管理用）、GFD 都可能用掉 PID。</li>
+  <li>PBR 訊息帶 <b>DPID</b>（目的 PID）與 <b>SPID</b>（來源 PID，代表請求者，可能是主機或對等裝置）。主機與一般裝置照舊送 HBR 格式；<b>Edge Switch</b> 在邊緣把訊息轉成 PBR 格式、出 Fabric 時再轉回來。</li>
+  <li>拓樸不受限：只要能找到不會 deadlock 的路由，樹、fat tree、mesh、ring、HyperX 都可以。某些訊息類別為了排序必須走固定路徑（static），帶資料的訊息則偏好 dynamic 路由分散流量（Table 7-84）。</li>
+  <li><b>G-FAM 裝置（GFD）</b> 是直接用 PBR Link 接上 Fabric 的 Type 3 裝置，用 SPID 分辨請求者（主機或對等裝置），容量管理完全靠 Dynamic Capacity。</li>
+</ul>
+<ul class="en">
+  <li>A fabric is one or more PBR switches connected by PBR links. Routing uses <b>12-bit PIDs</b>: 4096 encodings, with FFFh reserved for "process locally". The FM or static config assigns them: a host-side USP usually has one but may have several; a DSP may have several, one or none; FPorts, the switches themselves (for management) and GFDs can also consume PIDs.</li>
+  <li>PBR messages carry a <b>DPID</b> (destination PID) and an <b>SPID</b> (source PID, identifying the requester, which may be a host or a peer device). Hosts and ordinary devices keep sending HBR formats; <b>Edge Switches</b> convert to PBR format at the edge and back on the way out.</li>
+  <li>Topology is open: any topology with deadlock-free routing works, such as trees, fat trees, meshes, rings or HyperX. Some message classes must take a fixed (static) path for ordering, while payload-carrying ones prefer dynamic routing to spread load (Table 7-84).</li>
+  <li><b>G-FAM devices (GFDs)</b> are Type 3 devices attached to the fabric by a PBR link. They identify the requester (host or peer device) by SPID and manage capacity solely with Dynamic Capacity.</li>
+</ul>
+<figure>
+<div class="fig">
+<svg viewBox="0 0 780 296" role="img" aria-label="PBR fabric with edge ports">
+  <g font-size="11.5" text-anchor="middle">
+    <rect x="40" y="10" width="110" height="34" rx="7" class="acc" stroke-width="1.5"/><text x="95" y="32" class="txt" font-weight="700">Host 1</text>
+    <rect x="180" y="10" width="110" height="34" rx="7" class="acc" stroke-width="1.5"/><text x="235" y="32" class="txt" font-weight="700">Host 2</text>
+    <rect x="490" y="10" width="110" height="34" rx="7" class="acc" stroke-width="1.5"/><text x="545" y="32" class="txt" font-weight="700">Host 3</text>
+    <rect x="630" y="10" width="110" height="34" rx="7" class="dll" stroke-width="1.5"/><text x="685" y="32" class="txt" font-weight="700">Accelerator</text>
+    <rect x="60" y="90" width="260" height="60" rx="10" class="sw" stroke-width="2"/><text x="190" y="116" class="txt" font-weight="700">PBR Switch A (edge)</text><text x="190" y="134" class="txt-muted">HBR ⇄ PBR at edge ports</text>
+    <rect x="460" y="90" width="260" height="60" rx="10" class="sw" stroke-width="2"/><text x="590" y="116" class="txt" font-weight="700">PBR Switch B (edge)</text><text x="590" y="134" class="txt-muted">HBR ⇄ PBR at edge ports</text>
+    <rect x="40" y="220" width="120" height="50" rx="8" class="phy" stroke-width="1.5"/><text x="100" y="242" class="txt" font-weight="700">GFD</text><text x="100" y="259" class="txt-muted">PID 0x010 · PBR link</text>
+    <rect x="200" y="220" width="120" height="50" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/><text x="260" y="242" class="txt" font-weight="700">MLD</text><text x="260" y="259" class="txt-muted">via DSP</text>
+    <rect x="460" y="220" width="120" height="50" rx="8" class="phy" stroke-width="1.5"/><text x="520" y="242" class="txt" font-weight="700">GFD</text><text x="520" y="259" class="txt-muted">PID 0x022 · PBR link</text>
+    <rect x="620" y="220" width="120" height="50" rx="8" class="fill-soft stroke-line" stroke-width="1.5"/><text x="680" y="242" class="txt" font-weight="700">SLD</text><text x="680" y="259" class="txt-muted">via DSP</text>
+  </g>
+  <g class="s-muted" stroke-width="3"><line x1="95" y1="44" x2="120" y2="90"/><line x1="235" y1="44" x2="240" y2="90"/><line x1="545" y1="44" x2="540" y2="90"/><line x1="685" y1="44" x2="660" y2="90"/>
+  <line x1="100" y1="150" x2="100" y2="220"/><line x1="260" y1="150" x2="260" y2="220"/><line x1="520" y1="150" x2="520" y2="220"/><line x1="680" y1="150" x2="680" y2="220"/></g>
+  <line x1="320" y1="112" x2="460" y2="112" class="s-sw" stroke-width="5"/><line x1="320" y1="130" x2="460" y2="130" class="s-sw" stroke-width="5"/>
+  <text x="390" y="104" text-anchor="middle" class="txt" font-size="11" font-weight="700">PBR links (FPorts)</text>
+  <text x="390" y="88" text-anchor="middle" class="txt-muted" font-size="10.5">messages carry DPID / SPID (12-bit)</text>
+  <path d="M300 140 C360 190 470 180 505 220" class="s-acc" stroke-width="2.5" stroke-dasharray="6 4" fill="none"/>
+  <text x="390" y="286" class="txt" font-size="10.5" text-anchor="middle">dashed: Host 2 → GFD (PID 0x022) · SPID = Host 2's PID, DPID = 0x022</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 7-2　兩顆 PBR Switch 組成的 Fabric。主機與 MLD、SLD 仍用 HBR 格式，Edge Port 負責轉換；GFD 只能接在 PBR DSP 上，以 SPID 分辨請求者。</span><span class="en">Figure 7-2. A fabric of two PBR switches. Hosts, MLDs and SLDs still use HBR formats, and edge ports convert; GFDs attach only to PBR DSPs and identify the requester by SPID.</span></figcaption>
+</figure>
+<p class="zh">HBR 與 PBR Switch 可以混用，但連接規則有限制（§7.7.5）：</p>
+<p class="en">HBR and PBR switches can be mixed, within connection rules (§7.7.5):</p>
+<ul class="zh">
+  <li>主機 Root Port 接 HBR USP、PBR USP 或非 GFD 的裝置。</li>
+  <li>PBR USP <b>只能</b>接主機 Root Port，不能接在 HBR DSP 下面；HBR USP 則可以接 Root Port、PBR DSP 或 HBR DSP。</li>
+  <li><b>GFD 只能接 PBR DSP</b>。</li>
+  <li>PBR FPort 只能接另一顆 PBR Switch 的 FPort。</li>
+</ul>
+<ul class="en">
+  <li>A host root port connects to an HBR USP, a PBR USP, or a non-GFD device.</li>
+  <li>A PBR USP may connect <b>only</b> to a host root port, never below an HBR DSP; an HBR USP may connect to a root port, a PBR DSP or an HBR DSP.</li>
+  <li><b>A GFD may connect only to a PBR DSP</b>.</li>
+  <li>A PBR FPort may connect only to an FPort of a different PBR switch.</li>
+</ul>
+<p class="zh">跨 Domain（不同主機的 HPA 空間）的流量只限 CXL.mem 與 UIO。不同 Domain 的 Root Port 之間不要求硬體一致性，但支援共享的裝置（MLD、MHD、GFD）可以提供跨 Domain 的硬體一致性（§7.7.1）。</p>
+<p class="en">Cross-domain traffic (between different hosts' HPA spaces) is limited to CXL.mem and UIO. Root ports in different domains need not be hardware-coherent with each other, but devices that support sharing (MLDs, MHDs, GFDs) may provide cross-domain hardware coherency (§7.7.1).</p>
+
+<h2 id="pitfalls"><span class="zh">8. 常見誤解</span><span class="en">8. Common misconceptions</span></h2>
+<div class="box warn">
+<ul class="zh">
+  <li><b>「接在同一顆 Switch、同一個 Pool 的主機就共享記憶體」</b>：Pooled FAM 是把不同範圍分給不同主機；共享要 Shared FAM 加一致性模型。</li>
+  <li><b>「主機要有 MLD 驅動才能用 LD」</b>：LD 對 VH 就是普通的 Type 3 裝置，LD-ID 由 Switch 加上與移除，主機軟體看不到。</li>
+  <li><b>「MLD 可以是 Type 2 加速器」</b>：不行。LD-ID 只存在 CXL.io 與 CXL.mem，MLD 只能是 Type 3。</li>
+  <li><b>「解除綁定一個 LD 會讓 Link 重新訓練」</b>：不會也不可以。同一條 Link 上還有別的 VCS 的 LD；只有 SLD Port 解除綁定時才 Link Disable。</li>
+  <li><b>「FM 可以替主機讀寫記憶體」</b>：FM 不能產生 CXL.cache 或 CXL.mem 交易；Switch 也會擋掉 FM 對已綁定給主機的 SLD 或 LD 的 CXL.io 存取。FM 仍然可以管理有 LD 已綁定的 MLD，靠的是 FMLD（LD-ID FFFFh），經由 Tunnel 命令或直接的管理連線。</li>
+  <li><b>「PBR Fabric 只能是樹」</b>：PBR 的拓樸不受限，只要路由不會 deadlock，mesh、ring、HyperX 都可以。</li>
+</ul>
+<ul class="en">
+  <li><b>"Hosts on the same switch and pool share memory."</b> Pooled FAM gives different ranges to different hosts; sharing needs Shared FAM plus a coherency model.</li>
+  <li><b>"Hosts need an MLD driver to use an LD."</b> To its VH an LD is an ordinary Type 3 device; the switch adds and strips the LD-ID, invisible to host software.</li>
+  <li><b>"An MLD can be a Type 2 accelerator."</b> No. LD-IDs exist only in CXL.io and CXL.mem, so MLDs are Type 3 only.</li>
+  <li><b>"Unbinding an LD retrains the link."</b> It must not; other VCSes' LDs share the link. Only unbinding an SLD port asserts Link Disable.</li>
+  <li><b>"The FM can read and write memory for a host."</b> The FM cannot generate CXL.cache or CXL.mem transactions, and the switch blocks FM CXL.io access to a host-bound SLD or LD. The FM can still manage an MLD whose LDs are bound, through the FMLD (LD-ID FFFFh), via tunnelled commands or a direct management connection.</li>
+  <li><b>"A PBR fabric must be a tree."</b> PBR topology is open; meshes, rings and HyperX all work as long as routing is deadlock-free.</li>
+</ul>
+</div>
+
+<h2 id="spec"><span class="zh">9. 規格導讀</span><span class="en">9. Reading the spec</span></h2>
+<p class="zh">對應 <i>Compute Express Link Specification Rev 3.2</i>。<span class="read-1">必讀</span>＝第一次就讀；<span class="read-2">略讀/查閱</span>＝知道有這回事；<span class="read-3">先跳過</span>＝之後需要再查。</p>
+<p class="en">Refers to <i>Compute Express Link Specification Rev 3.2</i>. <span class="read-1">Read</span> = first pass; <span class="read-2">Skim / Look up</span> = know it exists; <span class="read-3">Skip</span> = later.</p>
+<div class="table-wrap"><table class="specmap">
+<tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr>
+<tr><td>§2.4.1–2.4.4</td><td><span class="zh">MLD、LD-ID（Table 2-1）、MLD 暫存器差異（Table 2-2）、Pooled／Shared FAM、一致性模型。</span><span class="en">MLD, LD-ID (Table 2-1), MLD register differences (Table 2-2), pooled/shared FAM, coherency models.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§2.5–2.8</td><td><span class="zh">Multi-Headed Device、裝置擴展、CXL Fabric 與 G-FAM 概觀。</span><span class="en">Multi-headed devices, device scaling, CXL fabric and G-FAM overview.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§7.1</td><td><span class="zh">單一 VCS、多 VCS、含 MLD 的多 VCS 規則，vPPB 排序。</span><span class="en">Single VCS, multiple VCS, multiple VCS with MLD rules; vPPB ordering.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§7.2.1–7.2.3</td><td><span class="zh">三種開機方式、Sideband 訊號、SLD 與 MLD 的綁定／解除綁定（Figure 7-9～7-14）。</span><span class="en">Three boot options, sideband signals, SLD and MLD bind/unbind (Figures 7-9 to 7-14).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§7.2.4–7.2.8</td><td><span class="zh">MLD Port 上 PPB／vPPB 各暫存器的行為（含虛擬 AER、DPC）。</span><span class="en">PPB/vPPB register behaviour on MLD ports (including virtual AER and DPC).</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§7.2.9</td><td><span class="zh">Switch Mailbox CCI。</span><span class="en">Switch Mailbox CCI.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+<tr><td>§7.3</td><td><span class="zh">CXL.io、CXL.cache、CXL.mem 在 Switch 中的解碼與轉送。</span><span class="en">CXL.io, CXL.cache and CXL.mem decode and forwarding in a switch.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§7.6.1–7.6.6, §7.6.7.2</td><td><span class="zh">FM API 架構、管理需求、Virtual Switch Command Set（Bind／Unbind vPPB）。</span><span class="en">FM API architecture, management requirements, Virtual Switch Command Set (Bind/Unbind vPPB).</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§7.7.1–7.7.2, §7.7.5</td><td><span class="zh">Fabric 用例、G-FAM、HBR／PBR 連接規則與拓樸。</span><span class="en">Fabric use cases, G-FAM, HBR/PBR connection rules and topologies.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§7.7.6–7.7.15</td><td><span class="zh">PBR 路由細節、Fabric 管理命令。</span><span class="en">PBR routing details, fabric management commands.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
+</table></div>
+
+<h2 id="quiz"><span class="zh">10. 自我檢測</span><span class="en">10. Self-check</span></h2>
+<div class="quiz">
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">1. 一個 Type 3 MLD 最多有幾個可以綁定給主機的 LD？FM 自己用哪個 LD-ID？</span><span class="en">1. How many host-bindable LDs can a Type 3 MLD have, and which LD-ID does the FM use?</span></div>
+    <label><input type="radio" value="a"><span class="zh">8 個；LD-ID 0</span><span class="en">8; LD-ID 0</span></label>
+    <label><input type="radio" value="b"><span class="zh">256 個；LD-ID FFh</span><span class="en">256; LD-ID FFh</span></label>
+    <label><input type="radio" value="c"><span class="zh">16 個；LD-ID FFFFh</span><span class="en">16; LD-ID FFFFh</span></label>
+    <label><input type="radio" value="d"><span class="zh">4096 個；沒有保留值</span><span class="en">4096; none reserved</span></label>
+    <div class="explain"><span class="zh">§2.4：最多 16 個 LD 給主機綁定，另有一個 FM 專用的 FMLD，以 LD-ID FFFFh 存取。CXL.mem 只帶 4 位元 LD-ID，也正好是 16 個。</span><span class="en">§2.4: up to 16 LDs for host binding, plus an FM-owned FMLD accessed with LD-ID FFFFh. CXL.mem carries only a 4-bit LD-ID, which is also 16.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">2. CXL.io 的 TLP 怎麼攜帶 LD-ID？</span><span class="en">2. How does a CXL.io TLP carry the LD-ID?</span></div>
+    <label><input type="radio" value="a"><span class="zh">放在 Requester ID 的 Function Number</span><span class="en">In the Function Number of the Requester ID</span></label>
+    <label><input type="radio" value="b"><span class="zh">放在 VendPrefixL0 Local TLP Prefix，16 位元</span><span class="en">In a VendPrefixL0 local TLP prefix, 16 bits</span></label>
+    <label><input type="radio" value="c"><span class="zh">放在 Address 的最高 4 位元</span><span class="en">In the top 4 address bits</span></label>
+    <label><input type="radio" value="d"><span class="zh">CXL.io 不帶 LD-ID</span><span class="en">CXL.io carries no LD-ID</span></label>
+    <div class="explain"><span class="zh">§2.4.1.2、Table 2-1：CXL.io 用 Vendor Defined Local TLP Prefix（VendPrefixL0）攜帶 16-bit LD-ID。CXL.mem 則把 LD-ID 的低 4 位元放在訊息欄位裡。</span><span class="en">§2.4.1.2, Table 2-1: CXL.io uses a vendor-defined local TLP prefix (VendPrefixL0) carrying a 16-bit LD-ID. CXL.mem puts the low 4 LD-ID bits in a message field.</span></div>
+  </div>
+  <div class="q" data-answer="d">
+    <div class="stem"><span class="zh">3. FM 把 MLD 的 LD 1 從 VCS 0 解除綁定。哪一項正確？</span><span class="en">3. The FM unbinds LD 1 of an MLD from VCS 0. Which statement is correct?</span></div>
+    <label><input type="radio" value="a"><span class="zh">Switch 對 MLD 的 Port 發 Link Disable</span><span class="en">The switch asserts Link Disable on the MLD's port</span></label>
+    <label><input type="radio" value="b"><span class="zh">Switch 對 MLD 發 PERST#，重置所有 LD</span><span class="en">The switch asserts PERST# to the MLD, resetting all LDs</span></label>
+    <label><input type="radio" value="c"><span class="zh">VCS 1 的流量要暫停，直到 Link 重新訓練</span><span class="en">VCS 1's traffic pauses until the link retrains</span></label>
+    <label><input type="radio" value="d"><span class="zh">實體 Link 不受影響；VCS 0 的主機看到一次熱移除</span><span class="en">The physical link is unaffected; VCS 0's host sees a hot-remove</span></label>
+    <div class="explain"><span class="zh">§7.2.3.2：綁定與解除綁定 MLD 裡的 LD 不能影響實體 Link，不能發 PERST#、Hot Reset 或 Link Disable，也不能影響其他 VCS 的流量。</span><span class="en">§7.2.3.2: binding and unbinding an LD within an MLD must not affect the physical link: no PERST#, hot reset or Link Disable, and no impact on other VCSes' traffic.</span></div>
+  </div>
+  <div class="q" data-answer="a">
+    <div class="stem"><span class="zh">4. 兩個主機共用一塊 Shared FAM，採用軟體管理一致性。哪個情況最可能破壞它？</span><span class="en">4. Two hosts share a Shared FAM region with software-managed coherency. What is most likely to break it?</span></div>
+    <label><input type="radio" value="a"><span class="zh">某主機的快取把只讀過的 Cache Line 寫回（clean writeback）</span><span class="en">One host's cache writes back a line it only read (a clean writeback)</span></label>
+    <label><input type="radio" value="b"><span class="zh">兩個主機用了不同的 HDM Decoder 交錯粒度</span><span class="en">The hosts use different HDM decoder interleave granularities</span></label>
+    <label><input type="radio" value="c"><span class="zh">裝置使用 HDM-H</span><span class="en">The device uses HDM-H</span></label>
+    <label><input type="radio" value="d"><span class="zh">FM 使用 LD-ID FFFFh</span><span class="en">The FM uses LD-ID FFFFh</span></label>
+    <div class="explain"><span class="zh">§2.4.4 Implementation Note：clean writeback 會蓋掉別的主機剛寫入的資料，破壞軟體一致性。所有存取該範圍的快取代理都不做 clean writeback（No Clean Writebacks 位元就是用來宣告這個保證），軟體一致性才可靠。HDM-H 本身正是 Shared FAM 搭配軟體一致性的用法。</span><span class="en">§2.4.4 implementation note: a clean writeback can overwrite another host's fresh data and break software coherency. It is reliable only when no caching agent touching the range issues clean writebacks (the No Clean Writebacks bit advertises that guarantee). HDM-H is in fact how Shared FAM is used with software coherency.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">5. 一個 G-FAM 裝置（GFD）可以接在哪裡？</span><span class="en">5. Where may a G-FAM device (GFD) be attached?</span></div>
+    <label><input type="radio" value="a"><span class="zh">直接接主機 Root Port</span><span class="en">Directly to a host root port</span></label>
+    <label><input type="radio" value="b"><span class="zh">HBR Switch 的 DSP</span><span class="en">An HBR switch DSP</span></label>
+    <label><input type="radio" value="c"><span class="zh">只能接 PBR Switch 的 DSP</span><span class="en">Only a PBR switch DSP</span></label>
+    <label><input type="radio" value="d"><span class="zh">任何 CXL 3.x Port</span><span class="en">Any CXL 3.x port</span></label>
+    <div class="explain"><span class="zh">§7.7.5：GFD may be connected only to a PBR DSP。GFD 靠 PBR 訊息的 SPID 分辨請求來源，所以必須在 PBR Fabric 裡。</span><span class="en">§7.7.5: a GFD may be connected only to a PBR DSP. It identifies requesters by the SPID in PBR messages, so it must sit in a PBR fabric.</span></div>
+  </div>
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span><span class="zh">6. 依 §7.1.4，一個 USP vPPB 在 Bus 3、有 8 個 DSP vPPB 的 Switch（例子二），vPPB #5 的 PCIe ID 是？</span><span class="en">6. Per §7.1.4, in the switch with 8 DSP vPPBs whose USP vPPB is on bus 3 (the second example), what is vPPB #5's PCIe ID?</span></div>
+    <label><input type="radio" value="a">4:5.0</label>
+    <label><input type="radio" value="b">4:1.1</label>
+    <label><input type="radio" value="c">4:2.1</label>
+    <label><input type="radio" value="d">3:0.5</label>
+    <div class="explain"><span class="zh">例子二只用 Device 0～2：#1 4:0.0、#2 4:1.0、#3 4:2.0、#4 4:0.1、#5 <b>4:1.1</b>。順序是先排完所有 Device 的 Function 0，再排 Function 1。</span><span class="en">The second example uses only devices 0–2: #1 4:0.0, #2 4:1.0, #3 4:2.0, #4 4:0.1, #5 <b>4:1.1</b>. All devices' Function 0 come first, then Function 1.</span></div>
+  </div>
+</div>
+
+<h2 id="media"><span class="zh">11. 投影片與教學影片</span><span class="en">11. Slides &amp; video</span></h2>
 <div class="media" data-slug="07-switching-pooling-fabric"></div>
+
 </main>
 <nav class="toc"></nav>
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/glossary.js"></script>
 <script src="../assets/site.js"></script>
+<script>
+/* ---------- Fabric Manager binding console ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const T = (o) => Site.t(o);
+  const NS = 'http://www.w3.org/2000/svg';
+  // physical targets
+  const TG = [
+    { id: 'p1', port: 1, ld: null, kind: 'SLD', zh: 'Port 1 · SLD Type 3（128 GB）', en: 'Port 1 · SLD Type 3 (128 GB)', gb: 128 },
+    { id: 'p2l0', port: 2, ld: 0, kind: 'LD', zh: 'Port 2 · MLD 的 LD 0（64 GB）', en: 'Port 2 · MLD LD 0 (64 GB)', gb: 64 },
+    { id: 'p2l1', port: 2, ld: 1, kind: 'LD', zh: 'Port 2 · MLD 的 LD 1（64 GB）', en: 'Port 2 · MLD LD 1 (64 GB)', gb: 64 },
+    { id: 'p2l2', port: 2, ld: 2, kind: 'LD', zh: 'Port 2 · MLD 的 LD 2（128 GB）', en: 'Port 2 · MLD LD 2 (128 GB)', gb: 128 },
+    { id: 'p2', port: 2, ld: null, kind: 'MLDPORT', zh: 'Port 2 · MLD（不指定 LD-ID）', en: 'Port 2 · MLD (no LD-ID)', gb: 0 },
+    { id: 'p3', port: 3, ld: null, kind: 'PCIE', zh: 'Port 3 · PCIe 網卡', en: 'Port 3 · PCIe NIC', gb: 0 }
+  ];
+  const VP = [
+    { id: 'a1', vcs: 0, v: 1 }, { id: 'a2', vcs: 0, v: 2 },
+    { id: 'b1', vcs: 1, v: 1 }, { id: 'b2', vcs: 1, v: 2 }, { id: 'b3', vcs: 1, v: 3 }
+  ];
+  const lbl = (t) => Site.lang === 'zh' ? t.zh : t.en;
+  let bind, log, busy, timer, lastHost;
+  function reset() {
+    clearTimeout(timer);
+    bind = { a1: 'p1', a2: 'p2l0', b1: 'p2l1', b2: null, b3: null };
+    lastHost = { p1: 0, p2l0: 0, p2l1: 1, p2l2: null, p3: null };
+    log = []; busy = null; draw();
+  }
+  const host = (vcs) => vcs === 0 ? 'A' : 'B';
+  const L = (zh, en, cls) => { log.unshift({ zh, en, cls }); };
+  function fill() {
+    const sv = $('fm-vppb'), st = $('fm-tgt'); const a = sv.value, b = st.value;
+    sv.innerHTML = VP.map(p => `<option value="${p.id}">VCS ${p.vcs} (${T({ zh: '主機', en: 'host' })} ${host(p.vcs)}) · vPPB ${p.v}</option>`).join('');
+    st.innerHTML = TG.map(t => `<option value="${t.id}">${lbl(t)}</option>`).join('');
+    if (a) sv.value = a; if (b) st.value = b;
+    $('fm-bind').disabled = $('fm-unbind').disabled = !!busy;
+  }
+  function finish(fn) { busy = true; draw(); timer = setTimeout(() => { busy = null; fn(); draw(); }, 900); }
+  function doBind() {
+    const p = VP.find(x => x.id === $('fm-vppb').value), t = TG.find(x => x.id === $('fm-tgt').value);
+    const payload = `VCS ID=${p.vcs}, vPPB ID=${p.v}, Port ID=${t.port}, LD ID=${t.ld === null ? 'FFFFh' : t.ld.toString(16).toUpperCase().padStart(4, '0') + 'h'}`;
+    const owner = Object.keys(bind).find(k => bind[k] === t.id);
+    const ok = !bind[p.id] && t.kind !== 'MLDPORT' && !owner;
+    if (ok && t.gb && lastHost[t.id] !== null && lastHost[t.id] !== p.vcs) {
+      L(`FM → 裝置：Secure Erase。${t.zh} 上次屬於主機 ${host(lastHost[t.id])}，交給另一個主機前 FM 必須清除或隨機化揮發性 HDM（Secure Erase，或支援並啟用 Mem Clr 的 CXL Reset；只做 FLR 不會清記憶體）。`,
+        `FM → device: Secure Erase. ${t.en} last belonged to host ${host(lastHost[t.id])}; before giving it to another host the FM must clear or randomize its volatile HDM (Secure Erase, or CXL Reset with Mem Clr supported and enabled; FLR alone does not clear memory).`);
+    }
+    L(`FM → Switch：Bind vPPB (5201h) { ${payload} }`, `FM → switch: Bind vPPB (5201h) { ${payload} }`);
+    if (bind[p.id]) { L(`✗ Invalid Input：VCS ${p.vcs} vPPB ${p.v} 已經綁定，請先 Unbind。`, `✗ Invalid Input: VCS ${p.vcs} vPPB ${p.v} is already bound; unbind it first.`, 'bad'); return draw(); }
+    if (t.kind === 'MLDPORT') { L('✗ Invalid Input：目標是 MLD Port，必須指定 LD-ID（§7.6.7.2.2）。', '✗ Invalid Input: the target is an MLD port, so an LD-ID must be given (§7.6.7.2.2).', 'bad'); return draw(); }
+    if (owner) { const o = VP.find(x => x.id === owner); L(`✗ 拒絕：${t.zh} 已綁定到 VCS ${o.vcs} vPPB ${o.v}。${t.kind === 'LD' ? '一個 LD 只能屬於一個 VCS。' : 'SLD Port 只能綁到一個 VCS。'}`, `✗ Rejected: ${t.en} is already bound to VCS ${o.vcs} vPPB ${o.v}. ${t.kind === 'LD' ? 'An LD belongs to one VCS only.' : 'An SLD port binds to one VCS only.'}`, 'bad'); return draw(); }
+    L('Switch → FM：Background Command Started（vPPB 進入 pending）', 'Switch → FM: Background Command Started (vPPB pending)');
+    finish(() => {
+      bind[p.id] = t.id; lastHost[t.id] = p.vcs;
+      if (t.kind === 'LD') L(`Switch：VCS ${p.vcs} vPPB ${p.v} 的 CXL.io／CXL.mem 一律送往 Port 2 並加上 LD-ID ${t.ld}；LD ${t.ld} 的回應依 LD-ID 送回 VCS ${p.vcs}。實體 Link 不受影響。`, `Switch: CXL.io / CXL.mem for VCS ${p.vcs} vPPB ${p.v} now go to port 2 tagged LD-ID ${t.ld}; LD ${t.ld}'s responses return to VCS ${p.vcs} by LD-ID. The physical link is untouched.`);
+      else L(`Switch：把 vPPB 的連接器訊號（PERST#、PRSNT#）對應到 Port ${t.port}，FM 擁有的 PPB 消失，vPPB 設定套用到實體 Port。`, `Switch: maps the vPPB's connector signals (PERST#, PRSNT#) to port ${t.port}; the FM-owned PPB disappears and the vPPB settings apply to the physical port.`);
+      L(`Switch → 主機 ${host(p.vcs)}：Hot-Add，主機列舉 vPPB ${p.v} 下方。`, `Switch → host ${host(p.vcs)}: hot-add; the host enumerates below vPPB ${p.v}.`);
+      L('Switch → FM：Event Notification；FM → Switch：Get Event Records → Virtual CXL Switch Event Record（綁定完成）', 'Switch → FM: event notification; FM → switch: Get Event Records → Virtual CXL Switch Event Record (bind complete)', 'ok');
+    });
+  }
+  function doUnbind() {
+    const p = VP.find(x => x.id === $('fm-vppb').value);
+    L(`FM → Switch：Unbind vPPB (5202h) { VCS ID=${p.vcs}, vPPB ID=${p.v}, Option=1h Simulate Managed Hot-Remove }`, `FM → switch: Unbind vPPB (5202h) { VCS ID=${p.vcs}, vPPB ID=${p.v}, Option=1h simulate managed hot-remove }`);
+    const tid = bind[p.id];
+    if (!tid) { L('✗ Invalid Input：這個 vPPB 本來就沒有綁定。', '✗ Invalid Input: this vPPB is not bound.', 'bad'); return draw(); }
+    const t = TG.find(x => x.id === tid);
+    L('Switch → FM：Background Command Started（vPPB 進入 pending）', 'Switch → FM: Background Command Started (vPPB pending)');
+    L(`Switch → 主機 ${host(p.vcs)}：受管理的熱移除請求。主機先把這段記憶體下線（若有 pinned page 無法下線，移除會失敗，命令以錯誤完成）。`, `Switch → host ${host(p.vcs)}: managed hot-remove request. The host offlines that memory first (if pinned pages prevent it, the removal fails and the command completes with an error).`);
+    finish(() => {
+      bind[p.id] = null;
+      L(`主機 ${host(p.vcs)} 完成移除；vPPB ${p.v} 之後看起來是 Link Down、沒有 Presence。`, `Host ${host(p.vcs)} completes the removal; vPPB ${p.v} then looks like link down with no presence.`);
+      if (t.kind === 'LD') L(`Switch：LD ${t.ld} 回到 FM 擁有。<b>不對 Link 發 PERST#、Hot Reset、Link Disable</b>；其他 VCS 在 Port 2 上的流量照常（§7.2.3.2）。`, `Switch: LD ${t.ld} returns to the FM. <b>No PERST#, link hot reset or Link Disable</b>; other VCSes' traffic on port 2 continues (§7.2.3.2).`);
+      else L(`Switch：對 Port ${t.port} 發 <b>Link Disable</b>，Port 變成 FM 擁有，受實體 PPB 設定控制（§7.2.3.1）。`, `Switch: asserts <b>Link Disable</b> on port ${t.port}; the port becomes FM-owned under its physical PPB settings (§7.2.3.1).`);
+      L('Switch → FM：Event Notification；FM → Switch：Get Event Records → Virtual CXL Switch Event Record（解除綁定完成）', 'Switch → FM: event notification; FM → switch: Get Event Records → Virtual CXL Switch Event Record (unbind complete)', 'ok');
+    });
+  }
+  function draw() {
+    const svg = $('fm-svg'); svg.innerHTML = '';
+    const el = (tag, at, txt) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (txt !== undefined) e.textContent = txt; svg.appendChild(e); return e; };
+    el('rect', { x: 10, y: 50, width: 740, height: 130, rx: 10, class: 'sw', 'stroke-width': 2 });
+    const hx = [150, 470];
+    [0, 1].forEach(v => {
+      el('rect', { x: hx[v] - 80, y: 6, width: 160, height: 30, rx: 7, class: 'acc', 'stroke-width': 1.5 });
+      el('text', { x: hx[v], y: 26, 'text-anchor': 'middle', class: 'txt', 'font-size': 12, 'font-weight': 700 }, `${T({ zh: '主機', en: 'Host' })} ${host(v)}`);
+      el('line', { x1: hx[v], y1: 36, x2: hx[v], y2: 66, class: 's-acc', 'stroke-width': 3 });
+      el('rect', { x: hx[v] - 130, y: 60, width: 260, height: 110, rx: 8, class: 'fill-panel stroke-line', 'stroke-width': 1, 'stroke-dasharray': '5 3' });
+      el('text', { x: hx[v] - 122, y: 76, class: 'txt-muted', 'font-size': 11 }, `VCS ${v}`);
+      el('rect', { x: hx[v] - 35, y: 66, width: 70, height: 24, rx: 5, class: 'tl', 'stroke-width': 1.5 });
+      el('text', { x: hx[v], y: 83, 'text-anchor': 'middle', class: 'txt', 'font-size': 11 }, 'vPPB 0');
+    });
+    const vx = { a1: 95, a2: 205, b1: 390, b2: 470, b3: 550 };
+    VP.forEach(p => {
+      const b = bind[p.id];
+      el('path', { d: `M${hx[p.vcs]} 90 V110 H${vx[p.id]} V130`, class: 's-muted', 'stroke-width': 2, fill: 'none' });
+      el('rect', { x: vx[p.id] - 34, y: 130, width: 68, height: 26, rx: 5, class: b ? 'tl' : 'fill-soft stroke-line', 'stroke-width': 1.5, 'stroke-dasharray': b ? '' : '4 3' });
+      el('text', { x: vx[p.id], y: 148, 'text-anchor': 'middle', class: b ? 'txt' : 'txt-muted', 'font-size': 11 }, b ? `vPPB ${p.v}` : T({ zh: `${p.v}：未綁定`, en: `${p.v}: unbound` }));
+    });
+    // physical
+    el('rect', { x: 30, y: 215, width: 120, height: 50, rx: 7, class: 'fill-soft stroke-line', 'stroke-width': 1.5 });
+    el('text', { x: 90, y: 236, 'text-anchor': 'middle', class: 'txt', 'font-size': 11, 'font-weight': 700 }, 'Port 1: SLD');
+    el('text', { x: 90, y: 253, 'text-anchor': 'middle', class: 'txt-muted', 'font-size': 10.5 }, 'Type 3 · 128 GB');
+    el('rect', { x: 220, y: 205, width: 380, height: 80, rx: 8, class: 'phy', 'stroke-width': 2 });
+    el('text', { x: 230, y: 221, class: 'txt', 'font-size': 11, 'font-weight': 700 }, T({ zh: 'Port 2：MLD（PPB 由 FM 擁有）', en: 'Port 2: MLD (PPB owned by FM)' }));
+    const lx = { p2l0: 340, p2l1: 430, p2l2: 520 };
+    el('rect', { x: 228, y: 232, width: 74, height: 40, rx: 5, class: 'fill-panel stroke-line' });
+    el('text', { x: 265, y: 256, 'text-anchor': 'middle', class: 'txt', 'font-size': 10.5 }, 'LD FFFFh');
+    ['p2l0', 'p2l1', 'p2l2'].forEach((k, i) => {
+      const owner = Object.keys(bind).find(x => bind[x] === k);
+      const cls = owner ? (owner[0] === 'a' ? 'c-tl' : 'c-sw') : 'fill-panel stroke-line';
+      el('rect', { x: lx[k] - 40, y: 232, width: 80, height: 40, rx: 5, class: cls });
+      el('text', { x: lx[k], y: 249, 'text-anchor': 'middle', fill: owner ? '#fff' : '', class: owner ? '' : 'txt', 'font-size': 11, 'font-weight': 700 }, `LD ${i}`);
+      el('text', { x: lx[k], y: 264, 'text-anchor': 'middle', fill: owner ? '#fff' : '', class: owner ? '' : 'txt-muted', 'font-size': 10 }, TG.find(t => t.id === k).gb + ' GB');
+    });
+    el('rect', { x: 620, y: 215, width: 120, height: 50, rx: 7, class: 'fill-soft stroke-line', 'stroke-width': 1.5 });
+    el('text', { x: 680, y: 236, 'text-anchor': 'middle', class: 'txt', 'font-size': 11, 'font-weight': 700 }, 'Port 3: PCIe');
+    el('text', { x: 680, y: 253, 'text-anchor': 'middle', class: 'txt-muted', 'font-size': 10.5 }, T({ zh: '網卡', en: 'NIC' }));
+    VP.forEach(p => {
+      const b = bind[p.id]; if (!b) return;
+      const tx = b === 'p1' ? 90 : b === 'p3' ? 680 : lx[b]; const ty = b === 'p1' || b === 'p3' ? 215 : 232;
+      el('path', { d: `M${vx[p.id]} 156 C${vx[p.id]} 190 ${tx} 185 ${tx} ${ty}`, class: p.vcs === 0 ? 's-tl' : 's-sw', 'stroke-width': 3, fill: 'none' });
+    });
+    if (busy) el('text', { x: 380, y: 196, 'text-anchor': 'middle', class: 'txt', 'font-size': 11, 'font-weight': 700 }, T({ zh: '⏳ 背景命令執行中…', en: '⏳ background command running…' }));
+    // host views
+    const view = [0, 1].map(v => {
+      const items = VP.filter(p => p.vcs === v).map(p => {
+        const b = bind[p.id]; if (!b) return `vPPB ${p.v}: ${T({ zh: '空插槽（Link Down）', en: 'empty slot (link down)' })}`;
+        const t = TG.find(x => x.id === b);
+        return `vPPB ${p.v}: ${t.kind === 'PCIE' ? T({ zh: 'PCIe 網卡', en: 'PCIe NIC' }) : T({ zh: 'Type 3 記憶體裝置', en: 'Type 3 memory device' }) + ` · ${t.gb} GB`}`;
+      });
+      const gb = VP.filter(p => p.vcs === v && bind[p.id]).reduce((s, p) => s + TG.find(x => x.id === bind[p.id]).gb, 0);
+      return `<div class="card" style="flex:1;min-width:220px;padding:.5em .8em"><b>${T({ zh: '主機', en: 'Host' })} ${host(v)} ${T({ zh: '看到的樹', en: 'sees' })}</b><br>${items.join('<br>')}<br><span class="mono">${T({ zh: '已綁定的 CXL 記憶體容量', en: 'bound CXL memory capacity' })} = ${gb} GB</span></div>`;
+    });
+    $('fm-view').innerHTML = `<div style="display:flex;gap:.8em;flex-wrap:wrap;margin:.4em 0">${view.join('')}</div>`;
+    const col = { ok: 'var(--ok)', bad: 'var(--warn)' };
+    $('fm-log').innerHTML = log.map(e => `<div style="${e.cls ? 'color:' + col[e.cls] : ''}">${Site.lang === 'zh' ? e.zh : e.en}</div>`).join('') || `<div class="txt-muted">${T({ zh: '選擇 vPPB 與目標，送出命令。', en: 'Pick a vPPB and a target, then send a command.' })}</div>`;
+    const vB = ['b1', 'b2', 'b3'].map(k => bind[k]);
+    const sld = vB.includes('p1'), ld2 = vB.includes('p2l2'), ld1 = vB.includes('p2l1');
+    $('fm-hint').textContent = sld && ld2 && ld1 ? T({ zh: '✓ 任務完成', en: '✓ task complete' })
+      : sld && ld2 ? T({ zh: '主機 B 的 LD 1 不見了：任務要保留它', en: "host B lost LD 1: the task keeps it" })
+      : (sld || ld2) ? T({ zh: '完成一半', en: 'half done' }) : '';
+    fill();
+  }
+  $('fm-bind').onclick = doBind; $('fm-unbind').onclick = doUnbind; $('fm-reset').onclick = reset;
+  reset();
+  Site.onLang(draw);
+})();
+</script>
 </body>
 </html>

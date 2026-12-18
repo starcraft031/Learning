@@ -1,73 +1,429 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:05.474
-This chapter looks at boot, reset, GPF & power management.
+1
+00:00:00.000 --> 00:00:01.550
+Welcome to chapter nine.
 
-00:00:05.557 --> 00:00:12.556
-CXL boot flow, resets, Global Persistent Flush, hot-plug and power states.
+2
+00:00:01.550 --> 00:00:08.006
+A PCIe device that gets reset only loses its own state, but a CXL device may be caching host memory,
 
-00:00:13.000 --> 00:00:18.418
-Firmware is about to reset a CXL card that currently provides system memory.
+3
+00:00:08.006 --> 00:00:10.718
+or may itself be memory the host is using.
 
-00:00:18.502 --> 00:00:20.691
-What should it check first?
+4
+00:00:10.718 --> 00:00:15.108
+So before reset, sleep or power loss, CXL first talks to the device.
 
-00:00:21.200 --> 00:00:27.333
-Establish the link, then validate capabilities, protocols, and control registers.
+5
+00:00:15.108 --> 00:00:21.048
+In this chapter we'll cover the PM messages, when a memory device becomes usable after boot,
 
-00:00:27.417 --> 00:00:32.805
-Software builds the memory path using platform information and decoder state.
+6
+00:00:21.048 --> 00:00:26.730
+how the three kinds of reset differ in scope, the Global Persistent Flush on power loss,
 
-00:00:33.400 --> 00:00:38.139
-FLR and CXL Reset have distinct scopes and use cases.
+7
+00:00:26.730 --> 00:00:28.344
+and CXL power management.
 
-00:00:38.222 --> 00:00:44.455
-The active mode, device type, and software use determine whether regions need to be offlined and
+8
+00:00:29.044 --> 00:00:31.023
+Let's start with a prediction.
 
-00:00:44.539 --> 00:00:46.773
-configuration restored.
+9
+00:00:31.023 --> 00:00:35.244
+A Type 3 memory card is providing 64 gigabytes of system memory.
 
-00:00:47.200 --> 00:00:51.879
-Follow platform requirements for caches and outstanding requests.
+10
+00:00:35.244 --> 00:00:42.037
+Its CXL.mem logic reports an error, and the driver wants to fix it with an FLR, a function level reset.
 
-00:00:51.962 --> 00:00:58.430
-If persistent memory is involved, look up the scope and completion conditions for mechanisms such
+11
+00:00:42.037 --> 00:00:44.742
+Question one: will the FLR fix the error?
 
-00:00:58.513 --> 00:01:00.298
-as GPF.
+12
+00:00:44.742 --> 00:00:50.876
+Question two: after the FLR, what happens to the data in HDM and to the HDM decoder settings?
 
-00:01:00.800 --> 00:01:04.419
-CXL.io and cachemem share a link.
+13
+00:00:50.876 --> 00:00:52.459
+Write down your answers;
 
-00:01:04.502 --> 00:01:10.875
-Entry and wake behavior must account for protocol states, link state, and device capabilities.
+14
+00:00:52.459 --> 00:00:56.284
+we'll check them after comparing the three kinds of reset.
 
-00:01:11.400 --> 00:01:17.858
-Identify affected address ranges, software users, and upstream or downstream dependencies.
+15
+00:00:56.984 --> 00:01:01.318
+Like PCIe, CXL has three Conventional Resets: hot, warm and cold.
 
-00:01:17.942 --> 00:01:24.320
-Quiesce access and handle cache and persistence requirements under platform policy before applying
+16
+00:01:01.318 --> 00:01:03.318
+The difference is the warning.
 
-00:01:24.403 --> 00:01:26.797
-reset or power management.
+17
+00:01:03.318 --> 00:01:06.652
+PCIe doesn't notify devices before a system reset;
 
-00:01:27.400 --> 00:01:30.684
-What should you also check for persistent memory?
+18
+00:01:06.652 --> 00:01:12.985
+CXL first sends RESETPREP, so the device can flush its caches and put memory into self-refresh.
 
-00:01:30.767 --> 00:01:35.121
-Re-enumerating the PCIe function is one recovery step.
+19
+00:01:12.985 --> 00:01:16.719
+Sleep entry works the same way, and power loss uses GPF.
 
-00:01:35.204 --> 00:01:40.263
-Continued memory access requires decoder, region, and media checks.
+20
+00:01:16.719 --> 00:01:22.053
+A device must answer even if it has nothing to do, and the host needs a timeout.
 
-00:01:40.346 --> 00:01:44.070
-The answer is Applicable GPF and flush rules.
+21
+00:01:22.053 --> 00:01:26.120
+Devices must also cope with resets that come without warning.
 
-00:01:44.600 --> 00:01:50.464
-Locate boot, reset, FLR, cache management, GPF, and hot plug.
+22
+00:01:26.820 --> 00:01:30.907
+These warnings are all vendor-defined messages on CXL.io.
 
-00:01:50.547 --> 00:01:55.171
-Compare CXL.io and cachemem power-management rules.
+23
+00:01:30.907 --> 00:01:33.344
+Host-to-device messages are PM2IP;
 
-00:01:55.254 --> 00:01:57.568
-Continue with Chapter 10.
+24
+00:01:33.344 --> 00:01:35.782
+device-to-host messages are IP2PM.
+
+25
+00:01:35.782 --> 00:01:40.514
+AGENT_INFO exchanges capabilities, with bit 1 meaning GPF support;
+
+26
+00:01:40.514 --> 00:01:43.023
+RESETPREP precedes reset and sleep;
+
+27
+00:01:43.023 --> 00:01:44.672
+PMREQ coordinates idle;
+
+28
+00:01:44.672 --> 00:01:46.321
+GPF handles power loss;
+
+29
+00:01:46.321 --> 00:01:48.902
+and CREDIT_RTN manages flow control.
+
+30
+00:01:48.902 --> 00:01:53.204
+After link-up, credits are exchanged first, then AGENT_INFO.
+
+31
+00:01:53.204 --> 00:01:56.645
+GPF needs no credits, so it always gets through.
+
+32
+00:01:56.645 --> 00:02:00.660
+Switches forward the requests and gather every response.
+
+33
+00:02:01.360 --> 00:02:05.121
+After power-up, a memory device first trains its link,
+
+34
+00:02:05.121 --> 00:02:09.718
+then goes through CXL.io enumeration and PM credit initialization.
+
+35
+00:02:09.718 --> 00:02:16.752
+Next, Memory_Info_Valid in the DVSEC must be set within one second, meaning the capacity can be read.
+
+36
+00:02:16.752 --> 00:02:22.811
+Only Memory_Active, or the degraded variant, means the memory can actually be accessed,
+
+37
+00:02:22.811 --> 00:02:27.826
+which may take up to the Memory_Active_Timeout, from one to 256 seconds.
+
+38
+00:02:27.826 --> 00:02:34.024
+Finally software programs the HDM decoders and Mem_Enable, and the OS onlines the memory.
+
+39
+00:02:34.760 --> 00:02:37.598
+The three resets differ a lot in scope.
+
+40
+00:02:37.598 --> 00:02:45.602
+FLR keeps the PCIe definition: it resets only the CXL.io function state and never touches CXL.cache or CXL.mem
+
+41
+00:02:45.602 --> 00:02:45.675
+.
+
+42
+00:02:45.675 --> 00:02:53.460
+CXL Reset resets the CXL.cache and CXL.mem state, and the device writes back and invalidates its own cache;
+
+43
+00:02:53.460 --> 00:02:59.573
+volatile memory may or may not be retained, and only Mem Clr guarantees clearing it;
+
+44
+00:02:59.573 --> 00:03:04.666
+persistent memory is always kept, and the physical link is unaffected.
+
+45
+00:03:04.666 --> 00:03:09.032
+A Conventional Reset resets the whole device, link included.
+
+46
+00:03:09.760 --> 00:03:10.596
+Let's check.
+
+47
+00:03:10.596 --> 00:03:16.799
+An FLR can't fix a CXL.mem error, because FLR doesn't affect CXL.cache or CXL.mem at all.
+
+48
+00:03:16.799 --> 00:03:22.096
+The HDM data, the HDM decoders and the CXL DVSEC settings stay as they were,
+
+49
+00:03:22.096 --> 00:03:24.744
+and the memory controller isn't reset.
+
+50
+00:03:24.744 --> 00:03:30.668
+The right path: have the OS offline that memory, stop the functions issuing requests,
+
+51
+00:03:30.668 --> 00:03:36.661
+confirm the device supports CXL Reset, trigger it and wait for completion or an error,
+
+52
+00:03:36.661 --> 00:03:39.170
+then re-initialize and online again.
+
+53
+00:03:39.170 --> 00:03:42.376
+If that still fails, use a Conventional Reset.
+
+54
+00:03:43.076 --> 00:03:50.390
+The software steps for CXL Reset: confirm the device supports it, offline the memory and stop requests;
+
+55
+00:03:50.390 --> 00:03:55.148
+if Mem Clr is supported and clearing is wanted, set Mem Clr Enable;
+
+56
+00:03:55.148 --> 00:03:58.983
+read the timeout, from 10 milliseconds to 100 seconds;
+
+57
+00:03:58.983 --> 00:04:04.522
+then set Initiate CXL Reset and wait for the complete or error bit in Status2.
+
+58
+00:04:04.522 --> 00:04:08.357
+Config accesses within 100 milliseconds are undefined,
+
+59
+00:04:08.357 --> 00:04:12.333
+and afterwards everything except Status2 may return RRS.
+
+60
+00:04:12.333 --> 00:04:15.884
+On an MLD, only the issuing host's LD is affected.
+
+61
+00:04:16.584 --> 00:04:20.573
+Sometimes you just want the device cache empty, without a reset.
+
+62
+00:04:20.573 --> 00:04:27.054
+CPU flush instructions aren't guaranteed to clear it, so the DVSEC provides three bits: disable caching,
+
+63
+00:04:27.054 --> 00:04:31.977
+start the write-back and invalidate, then wait for Cache Invalid to become one.
+
+64
+00:04:31.977 --> 00:04:36.090
+A second concern is leaking volatile memory when it changes owner.
+
+65
+00:04:36.090 --> 00:04:39.767
+Within one host, system software usually re-initializes it;
+
+66
+00:04:39.767 --> 00:04:42.821
+when the Fabric Manager moves it to another host,
+
+67
+00:04:42.821 --> 00:04:46.872
+it must be cleared with Secure Erase or a CXL Reset with Mem Clr.
+
+68
+00:04:47.584 --> 00:04:52.836
+For a system reset or sleep entry, the host first sends a RESETPREP request.
+
+69
+00:04:52.836 --> 00:04:58.363
+ResetType 10 hex means system reset, and 01 to 05 mean entry into S1 through S5.
+
+70
+00:04:58.363 --> 00:05:03.960
+The device flushes relevant context to the host, cleans up data serving the host,
+
+71
+00:05:03.960 --> 00:05:08.314
+puts its memory into self-refresh, and then sends the response.
+
+72
+00:05:08.314 --> 00:05:12.391
+Only then does the host issue a hot reset or assert PERST#;
+
+73
+00:05:12.391 --> 00:05:14.740
+sleep entry always asserts PERST#.
+
+74
+00:05:14.740 --> 00:05:19.024
+If a device doesn't answer, the host proceeds after a timeout.
+
+75
+00:05:19.724 --> 00:05:24.458
+Before power fails, the host uses GPF to push data into the persistence domain.
+
+76
+00:05:24.458 --> 00:05:28.114
+In phase one, devices stop generating new cache transactions,
+
+77
+00:05:28.114 --> 00:05:32.069
+disable caching and write back dirty lines if asked, then respond.
+
+78
+00:05:32.069 --> 00:05:36.924
+The host puts a barrier between the phases so no one is still generating traffic.
+
+79
+00:05:36.924 --> 00:05:43.036
+In phase two, a persistent memory device that sees the error flag increments its dirty shutdown count,
+
+80
+00:05:43.036 --> 00:05:47.291
+then flushes its buffers, responds and drops to its lowest power state.
+
+81
+00:05:47.291 --> 00:05:49.988
+The system must budget the energy this takes.
+
+82
+00:05:50.724 --> 00:05:56.068
+A CXL device coherent with the CPU is treated like another processor package,
+
+83
+00:05:56.068 --> 00:05:59.330
+so both sides must coordinate before deep idle.
+
+84
+00:05:59.330 --> 00:06:02.940
+The device reports its latency tolerance with PMReq,
+
+85
+00:06:02.940 --> 00:06:07.659
+and the host answers with PMRsp and permits power actions with PMGo.
+
+86
+00:06:07.659 --> 00:06:11.754
+On the link side, CXL supports only L1 and L2, with no L0s.
+
+87
+00:06:11.754 --> 00:06:15.572
+Entry has three phases: each protocol negotiates first,
+
+88
+00:06:15.572 --> 00:06:20.222
+the ARB/MUX uses ALMPs to move each protocol's vLSM into low power,
+
+89
+00:06:20.222 --> 00:06:26.052
+and only when all protocols are there does the physical layer go to electrical idle.
+
+90
+00:06:26.752 --> 00:06:29.500
+Let's list the common misconceptions.
+
+91
+00:06:29.500 --> 00:06:32.470
+First, FLR can't recover CXL.mem errors;
+
+92
+00:06:32.470 --> 00:06:35.293
+use CXL Reset or a Conventional Reset.
+
+93
+00:06:35.293 --> 00:06:42.719
+Second, CXL Reset doesn't necessarily wipe memory: only Mem Clr guarantees clearing volatile memory,
+
+94
+00:06:42.719 --> 00:06:45.467
+and persistent memory is always kept.
+
+95
+00:06:45.467 --> 00:06:50.814
+Third, CPU flush instructions don't guarantee clearing the device cache.
+
+96
+00:06:50.814 --> 00:06:54.379
+Fourth, resets don't always come with a warning.
+
+97
+00:06:54.379 --> 00:06:58.018
+Fifth, Memory_Info_Valid doesn't mean accessible;
+
+98
+00:06:58.018 --> 00:06:59.726
+wait for Memory_Active.
+
+99
+00:06:59.726 --> 00:07:01.360
+Sixth, CXL has no L0s.
+
+100
+00:07:02.060 --> 00:07:04.471
+Now you're ready for the spec.
+
+101
+00:07:04.471 --> 00:07:09.372
+Start with section 9.1 for reset types and the warning rules,
+
+102
+00:07:09.372 --> 00:07:13.631
+together with the PM message format in section 3.1.2.
+
+103
+00:07:13.631 --> 00:07:18.051
+Sections 9.2 to 9.4 cover boot and the RESETPREP flows.
+
+104
+00:07:18.051 --> 00:07:24.077
+Sections 9.5 to 9.7, on FLR, cache management and CXL Reset, are essential.
+
+105
+00:07:24.077 --> 00:07:27.613
+Section 9.8 covers GPF and energy budgeting.
+
+106
+00:07:27.613 --> 00:07:31.309
+Power management is in sections 10.2 and 10.3.
+
+107
+00:07:31.309 --> 00:07:36.452
+Next chapter, we'll see how CXL detects and reports errors: RAS.

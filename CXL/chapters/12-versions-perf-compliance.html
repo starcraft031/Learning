@@ -3,123 +3,403 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>版本演進、效能與相容性測試</title>
+<title>12 版本演進、效能與符合性測試</title>
 <link rel="stylesheet" href="../assets/site.css">
 </head>
 <body data-root="../" data-page="chapter" data-ch="12">
-
 <div class="layout">
 <aside class="sidebar"></aside>
 <main class="content">
+
 <header class="ch-head">
-  <div class="kicker">CXL · CHAPTER 12</div>
-  <h1><span class="zh">版本演進、效能與相容性測試</span><span class="en">Versions, performance &amp; compliance</span></h1>
-  <div class="ch-meta"><span class="pill">Rev 3.2</span><span class="pill spec">Ch 13, 14, Revision History</span></div>
+  <span class="kicker">CHAPTER 12</span>
+  <h1><span class="zh">版本演進、效能與符合性測試</span><span class="en">Versions, Performance &amp; Compliance</span></h1>
+  <div class="ch-meta">
+    <span class="pill spec">CXL 3.2 · Revision History, Ch 6, 13, 14</span>
+    <span class="pill">⏱ 45 min</span>
+    <span class="pill"><span class="zh">先備：第 1、6、8 章；PCIe 課程第 11 章</span><span class="en">Prereq: Ch 1, 6, 8; PCIe course Ch 11</span></span>
+  </div>
 </header>
+
 <div class="box goals">
-  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
-  <ul>
-    <li><span class="zh">解釋「固定版本和組態」與「效能測試與負載一同記錄」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
-    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
-    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  <div class="box-title">🎯 <span class="zh">學完本章，你能夠…</span><span class="en">After this chapter you can…</span></div>
+  <ul class="zh">
+    <li>說出 CXL 1.0、1.1、2.0、3.0、3.1、3.2 各自帶來的重點功能，並知道它們分別在本課程哪一章。</li>
+    <li>說明 CXL 支援哪些速率與寬度、何時用 68B Flit、何時用 256B Flit。</li>
+    <li>從線速算出原始頻寬，再用 60–90% 的效率和 Little's Law 估計實際頻寬與需要的未完成請求數。</li>
+    <li>正確解讀第 13 章的延遲目標：在哪裡量、什麼條件、是不是強制要求。</li>
+    <li>說明 CDAT、QoS Telemetry 與 CPMU 各自把哪些效能資訊交給軟體。</li>
+    <li>說出第 14 章 Compliance 測試的範圍、測試拓撲，以及 Compliance Mode DOE 怎麼驅動裝置做測試。</li>
+  </ul>
+  <ul class="en">
+    <li>Name the headline features of CXL 1.0, 1.1, 2.0, 3.0, 3.1 and 3.2, and which chapter of this course covers each.</li>
+    <li>State the rates and widths CXL supports, and when 68B or 256B flits are used.</li>
+    <li>Turn a line rate into raw bandwidth, then use 60–90% efficiency and Little's Law to estimate real bandwidth and the outstanding requests it needs.</li>
+    <li>Read the Chapter 13 latency targets correctly: where they're measured, under what conditions, and whether they're mandatory.</li>
+    <li>Explain what performance information CDAT, QoS Telemetry and the CPMU each give software.</li>
+    <li>Describe the scope of Chapter 14 compliance testing, its test topologies, and how the Compliance Mode DOE drives a device through tests.</li>
   </ul>
 </div>
-<div class="box tldr"><p class="zh">CXL 1.1 → 2.0 → 3.0 → 3.1 → 3.2 各版新增什麼；效能監控與 Compliance 測試概觀；如何閱讀 CXL 規格。</p><p class="en">What each of CXL 1.1 → 2.0 → 3.0 → 3.1 → 3.2 added; performance monitoring and compliance; how to read the spec.</p></div>
-<div class="box predict">
-  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
-  <p class="zh">同一顆 CXL Memory Device 在兩台主機上測到不同延遲。其中一台可否單憑延遲結果判定沒有符合規格？</p><p class="en">One CXL memory device shows different latency on two hosts. Can latency alone establish that one system fails compliance?</p>
+
+<div class="box tldr">
+  <div class="box-title">💡 <span class="zh">一句話總結</span><span class="en">In one sentence</span></div>
+  <p class="zh">CXL 從 1.x 的直連加速器與記憶體擴充，經 2.0 的 Switch、Pooling 與 IDE，到 3.x 的 64 GT/s、256B Flit、Fabric、共享記憶體與 TSP；效能上，規格只給原始頻寬（x16、64 GT/s 每方向 128 GB/s，實際約 60–90%）和在元件腳位量到的<b>建議</b>延遲目標，並用 CDAT、QoS Telemetry 和 CPMU 把效能資訊交給軟體；第 14 章則定義 Compliance 測試，讓裝置能透過 Compliance Mode DOE 跑測試演算法和注入錯誤。</p>
+  <p class="en">CXL grew from 1.x's directly attached accelerators and memory expansion, through 2.0's switching, pooling and IDE, to 3.x's 64 GT/s, 256B flits, fabrics, shared memory and TSP; for performance, the spec gives only raw bandwidth (128 GB/s per direction at x16, 64 GT/s, with 60–90% achievable) and <b>recommended</b> latency targets measured at the component pins, and hands performance information to software through CDAT, QoS Telemetry and the CPMU; Chapter 14 defines compliance testing, letting a device run test algorithms and inject errors through the Compliance Mode DOE.</p>
 </div>
-<h2 id="concept-1"><span class="zh">1. 固定版本和組態</span><span class="en">1. Pin revision and configuration</span></h2>
-<p class="zh">紀錄 CXL 版次、可用功能、協商的 Flit mode、Link Rate、寬度、媒體和拓樸。不同主機的組態需分欄對照。</p><p class="en">Record CXL revision, enabled capabilities, flit mode, link rate, width, media, and topology. Compare hosts using separate columns for their configurations.</p>
-<h2 id="concept-2"><span class="zh">2. 效能測試與負載一同記錄</span><span class="en">2. Record workload with performance</span></h2>
-<p class="zh">量測 latency 和 bandwidth 時，分開冷、熱資料，以及不同讀寫比例和並行度。工具應記錄 region 及 interleave 等可重現條件。</p><p class="en">For latency and bandwidth, separate cold and hot data, read/write ratios, and concurrency levels. Record the region and interleave settings for repeatability.</p>
-<h2 id="concept-3"><span class="zh">3. 合規測試有明確適用範圍</span><span class="en">3. Conformance tests have an explicit scope</span></h2>
-<p class="zh">先辨識 Device Under Test、角色、拓樸及功能版本，再從相符的章節選測試內容。保存測試類型、預期行為及觀測到的證據。</p><p class="en">Identify the device under test, role, topology, and feature revision first. Select tests from the applicable section and save expected behavior and observed evidence.</p>
-<h2 id="concept-4"><span class="zh">4. 以版本差異控制範圍</span><span class="en">4. Use revision history to manage change</span></h2>
-<p class="zh">遇到規格升版，先分辨新功能、勘誤及用語更新。保留原測試基準並註明哪些新行為需要重新驗證。</p><p class="en">When updating the spec baseline, distinguish new features, errata, and wording changes. Preserve the previous test baseline and mark what requires revalidation.</p>
-<h3><span class="zh">依版本查功能</span><span class="en">Find features by revision</span></h3>
+
+<div class="box predict">
+  <div class="box-title">🤔 <span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">一張 x16、64 GT/s 的 CXL 記憶體擴充卡。廠商的簡報寫著「128 GB/s」。你在主機上跑純讀取測試，量到 80 GB/s，軟體量到的讀取延遲約 250 ns，而規格表 13-2 寫 MemRd 的目標是 80 ns。（1）80 GB/s 代表裝置有問題嗎？（2）250 ns 代表這張卡不符合規格嗎？先寫下答案，在第 3 節對答案。</p>
+  <p class="en">An x16, 64 GT/s CXL memory expander. The vendor's slides say "128 GB/s". A read-only test on the host measures 80 GB/s, with a software-measured read latency of about 250 ns, while spec Table 13-2 lists an 80 ns target for MemRd. (1) Does 80 GB/s mean the device is faulty? (2) Does 250 ns mean the card fails the spec? Write down your answers; check them in section 3.</p>
+</div>
+
+<h2 id="versions"><span class="zh">1. 版本怎麼演進</span><span class="en">1. How the versions evolved</span></h2>
+<p class="zh">CXL 規格前面的 Revision History 記錄每一版改了什麼。整理成下表，並標出本課程哪一章講到它：</p>
+<p class="en">The Revision History at the front of the CXL spec records what each release changed. Summarized below, with the chapter of this course that covers each item:</p>
+<figure>
+<div class="fig"><svg viewBox="0 0 760 200" aria-hidden="true">
+  <line x1="40" y1="70" x2="730" y2="70" class="s-muted" stroke-width="3"/>
+  <g font-size="12" text-anchor="middle">
+    <circle cx="60" cy="70" r="9" class="fill-soft stroke-line" stroke-width="2.5"/><text x="60" y="48" class="txt" font-weight="700">1.0</text><text x="60" y="96" class="txt-muted" font-size="10.5">2019-03</text>
+    <circle cx="150" cy="70" r="9" class="fill-soft stroke-line" stroke-width="2.5"/><text x="150" y="48" class="txt" font-weight="700">1.1</text><text x="150" y="96" class="txt-muted" font-size="10.5">2019-06</text>
+    <circle cx="280" cy="70" r="9" class="tl" stroke-width="2.5"/><text x="280" y="48" class="txt" font-weight="700">2.0</text><text x="280" y="96" class="txt-muted" font-size="10.5">2020-10</text>
+    <circle cx="440" cy="70" r="9" class="dll" stroke-width="2.5"/><text x="440" y="48" class="txt" font-weight="700">3.0</text><text x="440" y="96" class="txt-muted" font-size="10.5">2022-08</text>
+    <circle cx="570" cy="70" r="9" class="sw" stroke-width="2.5"/><text x="570" y="48" class="txt" font-weight="700">3.1</text><text x="570" y="96" class="txt-muted" font-size="10.5">2023-08</text>
+    <circle cx="690" cy="70" r="9" class="acc" stroke-width="2.5"/><text x="690" y="48" class="txt" font-weight="700">3.2</text><text x="690" y="96" class="txt-muted" font-size="10.5">2024-10</text>
+  </g>
+  <g font-size="10.5" text-anchor="middle">
+    <text x="105" y="122" class="txt"><tspan class="zh">直連 Type 1/2/3</tspan><tspan class="en">direct-attach Type 1/2/3</tspan></text>
+    <text x="280" y="122" class="txt"><tspan class="zh">Switch、Pooling、IDE</tspan><tspan class="en">switching, pooling, IDE</tspan></text>
+    <text x="440" y="122" class="txt"><tspan class="zh">256B Flit、BI、Fabric、共享</tspan><tspan class="en">256B flit, BI, fabric, sharing</tspan></text>
+    <text x="570" y="122" class="txt"><tspan class="zh">PBR Fabric、TSP</tspan><tspan class="en">PBR fabric, TSP</tspan></text>
+    <text x="690" y="122" class="txt"><tspan class="zh">勘誤、PPR、CHMU</tspan><tspan class="en">errata, PPR, CHMU</tspan></text>
+  </g>
+  <rect x="40" y="150" width="320" height="34" rx="8" class="fill-soft stroke-line" stroke-width="2"/>
+  <text x="200" y="172" text-anchor="middle" class="txt" font-size="11.5"><tspan class="zh">PCIe 5.0 PHY · 最高 32 GT/s · 68B Flit</tspan><tspan class="en">PCIe 5.0 PHY · up to 32 GT/s · 68B flit</tspan></text>
+  <rect x="380" y="150" width="350" height="34" rx="8" class="dll" stroke-width="2"/>
+  <text x="555" y="172" text-anchor="middle" class="txt" font-size="11.5"><tspan class="zh">PCIe 6.x PHY · 最高 64 GT/s · 256B Flit（並保留 68B）</tspan><tspan class="en">PCIe 6.x PHY · up to 64 GT/s · 256B flit (68B kept)</tspan></text>
+  <text x="20" y="22" class="txt" font-size="12" font-weight="700"><tspan class="zh">CXL 規格版本時間軸</tspan><tspan class="en">CXL specification timeline</tspan></text>
+</svg></div>
+<figcaption><span class="zh">圖 12-1　各版重點與底層 PHY。日期是 CXL 3.2 Revision History 記載的文件日期，不一定是公開發表日。</span><span class="en">Figure 12-1. Highlights of each release and the PHY underneath. Dates are document dates from the CXL 3.2 Revision History, not necessarily public announcement dates.</span></figcaption>
+</figure>
 <div class="table-wrap"><table>
-  <thead><tr><th><span class="zh">版次</span><span class="en">Revision</span></th><th><span class="zh">導讀重點</span><span class="en">Features to look up</span></th></tr></thead>
-  <tbody>
-    <tr><th scope="row"><a href="https://computeexpresslink.org/past-cxl-specifications-landing-page/">1.1</a></th><td><span class="zh">先建立 CXL.io、CXL.cache、CXL.mem 與主機到裝置的基本模型。</span><span class="en">Establish the host-to-device model and the three protocols.</span></td></tr>
-    <tr><th scope="row"><a href="https://computeexpresslink.org/blog/compute-express-link-2-0-specification-now-available-2374/">2.0</a></th><td><span class="zh">新增 Switch、記憶體池化及持久記憶體支援。</span><span class="en">Adds switching, pooling, and persistent memory support.</span></td></tr>
-    <tr><th scope="row"><a href="https://computeexpresslink.org/wp-content/uploads/2024/01/CXL_3.0-Specification-Release_FINAL-1.pdf">3.0</a></th><td><span class="zh">涵蓋多層切換、Fabric、記憶體共享與 Peer-to-Peer。</span><span class="en">Adds multilevel switching, fabric support, memory sharing, and peer-to-peer communication.</span></td></tr>
-    <tr><th scope="row"><a href="https://computeexpresslink.org/news/cxl-consortium-announces-compute-express-link-3-1-specification-release/">3.1</a></th><td><span class="zh">擴充 Fabric 管理及 RAS，加入 TSP 相關安全性機制。</span><span class="en">Extends fabric management and RAS and adds TSP security mechanisms.</span></td></tr>
-    <tr><th scope="row"><a href="https://computeexpresslink.org/wp-content/uploads/2024/12/CXL_3.2-Spec-Announcement_FINAL-1.pdf">3.2</a></th><td><span class="zh">擴充記憶體裝置管理、CHMU、TSP 適用範圍與符合性測試。</span><span class="en">Expands memory-device management, CHMU, TSP coverage, and compliance testing.</span></td></tr>
-  </tbody>
+<tr><th><span class="zh">版本</span><span class="en">Revision</span></th><th><span class="zh">重點新增</span><span class="en">Headline additions</span></th><th><span class="zh">本課程</span><span class="en">In this course</span></th></tr>
+<tr><td><b>1.0</b> (2019-03)</td><td><span class="zh">三個協定（CXL.io／cache／mem）、Type 1/2/3、Flex Bus、68B Flit；裝置直連 Root Port。</span><span class="en">Three protocols (CXL.io/cache/mem), Type 1/2/3, Flex Bus, 68B flit; devices attach directly to a root port.</span></td><td><span class="zh">第 0–6 章</span><span class="en">Ch 0–6</span></td></tr>
+<tr><td><b>1.1</b> (2019-06)</td><td><span class="zh">大量釐清與修正，並<b>新增 Compliance 測試章</b>，也明講第 13 章的延遲是建議而非要求；今天常說的「CXL 1.1 裝置」在新版規格裡稱為 RCD。</span><span class="en">Many clarifications and fixes, plus a <b>new compliance test chapter</b>, and wording that makes the Chapter 13 latencies recommendations rather than requirements; what people call a "CXL 1.1 device" is an RCD in later specs.</span></td><td><span class="zh">第 2 章，本章</span><span class="en">Ch 2, this chapter</span></td></tr>
+<tr><td><b>2.0</b> (2020-10)</td><td><span class="zh">新增 Switching 章（單層 Switch、MLD Pooling、Fabric Manager）、IDE、Hot-Plug、持久性記憶體與 GPF、記憶體錯誤回報、QoS Telemetry（S2M 的 2 位元 DevLoad）、Memory Device 命令集、CXL Reset。</span><span class="en">New Switching chapter (single-level switches, MLD pooling, Fabric Manager), IDE, hot-plug, persistent memory and GPF, memory error reporting, QoS Telemetry (2-bit DevLoad in S2M), the memory device command set, CXL Reset.</span></td><td><span class="zh">第 7–9、11 章</span><span class="en">Ch 7–9, 11</span></td></tr>
+<tr><td><b>3.0</b> (2022-08)</td><td><span class="zh">64 GT/s 與 256B Flit（含 Latency-Optimized）、Back-Invalidate（HDM-DB）、多層 Switch 與 PBR Fabric 的首版、記憶體共享、DCD、Multi-Headed MLD、CPMU、256B 模式的 IDE；Compliance Mode DOE 由選用改為主要介面（2.0 的 ECN 已先引入），舊的 Compliance DVSEC 介面移除。</span><span class="en">64 GT/s and 256B flits (including latency-optimized), Back-Invalidate (HDM-DB), multi-level switching and the first PBR fabric definition, memory sharing, DCD, multi-headed MLDs, the CPMU, IDE for 256B mode; the Compliance Mode DOE becomes the main interface (first introduced through 2.0 ECNs), and the old compliance DVSEC interface is removed.</span></td><td><span class="zh">第 4–8、10、11 章</span><span class="en">Ch 4–8, 10, 11</span></td></tr>
+<tr><td><b>3.1</b> (2023-08)</td><td><span class="zh">PBR Fabric 補完（含 Fabric 管理）、TSP 機密運算、經 Fabric 的直接 P2P CXL.mem、Extended Metadata。</span><span class="en">PBR fabric completed (including fabric management), TSP confidential computing, direct P2P CXL.mem across the fabric, extended metadata.</span></td><td><span class="zh">第 7、11 章</span><span class="en">Ch 7, 11</span></td></tr>
+<tr><td><b>3.2</b> (2024-10)</td><td><span class="zh">併入勘誤 H1–H61；PPR 強化、Memory Device 的效能監控事件、CXL Hotness Monitoring Unit（CHMU）、TSP 的 Compliance 測試、HDM-DB 搭配 TSP、線上韌體啟用、IDE 下的 Late Poison。</span><span class="en">Errata H1–H61 merged; PPR enhancements, memory device performance monitoring events, the CXL Hotness Monitoring Unit (CHMU), TSP compliance tests, HDM-DB with TSP, online firmware activation, late poison with IDE.</span></td><td><span class="zh">第 8、10、11 章，本章</span><span class="en">Ch 8, 10, 11, this chapter</span></td></tr>
 </table></div>
-<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
-<div class="widget lesson-trace" data-lesson-trace>
-  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
+<p class="zh"><b>向下相容</b>：新版規格涵蓋舊版裝置的行為，Link 在訓練時協商雙方都支援的模式（第 6 章的 Alternate Protocol Negotiation）。<b>版本號不等於功能清單</b>：3.x 的大多數功能都是選配，軟體要讀 DVSEC、Capability 和 Mailbox 命令才知道裝置真正支援什麼。</p>
+<p class="en"><b>Backward compatibility</b>: newer specs cover older device behavior, and the link negotiates a mode both ends support during training (alternate protocol negotiation, Chapter 6). <b>A version number is not a feature list</b>: most 3.x features are optional, so software must read the DVSECs, capabilities and mailbox commands to learn what a device really supports.</p>
+
+<h2 id="link"><span class="zh">2. 速率、寬度與 Flit 模式</span><span class="en">2. Rates, widths and flit modes</span></h2>
+<p class="zh">Flex Bus 的 PHY 先以 PCIe 模式訓練，在 Recovery 期間依 Alternate Protocol Negotiation 結果切到 CXL 模式（§6.1）。表 6-1 與表 6-4 規定了 CXL 模式能用的組合：</p>
+<p class="en">The Flex Bus PHY first trains in PCIe mode and switches to CXL mode during recovery, depending on alternate protocol negotiation (§6.1). Tables 6-1 and 6-4 define the combinations CXL mode can use:</p>
+<div class="table-wrap"><table>
+<tr><th></th><th><span class="zh">規則</span><span class="en">Rule</span></th></tr>
+<tr><td><span class="zh">正常速率</span><span class="en">Normal rate</span></td><td><span class="zh">原生寬度下跑 <b>32 GT/s 或 64 GT/s</b>；原生寬度可以是 x16、x8、x4（支援 Bifurcation）。</span><span class="en"><b>32 or 64 GT/s</b> at native width; native widths are x16, x8 and x4 (bifurcation supported).</span></td></tr>
+<tr><td><span class="zh">降級模式</span><span class="en">Degraded modes</span></td><td><span class="zh">依原生寬度與速率而定：可以降速（8、16、32 GT/s）、降寬（例如 x16 降到 x8、x4，乃至 x2、x1），兩者也可分別發生，例如維持 64 GT/s 但寬度變窄。</span><span class="en">Depends on native width and speed: lower rates (8, 16, 32 GT/s), narrower widths (say x16 down to x8 or x4, even x2 or x1), or either alone, such as staying at 64 GT/s with fewer lanes.</span></td></tr>
+<tr><td><span class="zh">最低速率</span><span class="en">Minimum rate</span></td><td><span class="zh">CXL 模式至少要 <b>8 GT/s</b>；2.5 和 5 GT/s 不支援 CXL，不管有沒有 Flit Mode。</span><span class="en">CXL mode needs at least <b>8 GT/s</b>; 2.5 and 5 GT/s don't support CXL, Flit Mode or not.</span></td></tr>
+<tr><td><span class="zh">Flit 大小</span><span class="en">Flit size</span></td><td><span class="zh">訓練時協商出 PCIe Flit Mode → <b>256B Flit</b>；沒有 → <b>68B Flit</b>。64 GT/s 一定是 Flit Mode，所以一定是 256B。</span><span class="en">PCIe Flit Mode negotiated during training → <b>256B flits</b>; not negotiated → <b>68B flits</b>. 64 GT/s always uses Flit Mode, hence always 256B.</span></td></tr>
+<tr><td>Latency-Optimized 256B</td><td><span class="zh">選用格式：把 256B Flit 拆成兩個 128B 半部，各有 6B CRC，CRC 通過的半部可以先處理（CXL.io 有例外，重送仍以整個 Flit 為單位，第 6 章）。</span><span class="en">Optional format: a 256B flit split into two 128B halves, each with its own 6B CRC, so a half that passes CRC can be consumed early (with CXL.io exceptions; retry is still per whole flit, Chapter 6).</span></td></tr>
+</table></div>
+<p class="zh">另外，Upstream 與 Downstream Port 預期速率相同；若不相同，在沒有明確 Flow Control 迴路的地方，較快的一端必須把協定流量（包括突發）降到和較慢的一端一樣（第 13 章）。</p>
+<p class="en">Also, upstream and downstream ports are expected to be rate-matched; if they aren't, the faster side must throttle its protocol traffic, bursts included, to the slower side's rate wherever there's no explicit flow-control loop (Chapter 13).</p>
+
+<h2 id="bandwidth"><span class="zh">3. 頻寬：從線速到實際吞吐</span><span class="en">3. Bandwidth: from line rate to real throughput</span></h2>
+<p class="zh">表 13-1 只列了三個數字：x16 在 16、32、64 GT/s 下分別是 <b>32、64、128 GB/s</b>。這就是 <code>速率 × Lane 數 ÷ 8</code>，是<b>每個方向</b>的原始線速，沒有扣掉編碼、Flit Header、CRC、FEC 和協定 Header。表的註腳說：實際頻寬取決於協定與 Payload 大小，<b>CXL.cache 和 CXL.mem 預期約 60–90% 的效率</b>，CXL.io 則和 PCIe 差不多。</p>
+<p class="en">Table 13-1 lists just three numbers: x16 at 16, 32 and 64 GT/s gives <b>32, 64 and 128 GB/s</b>. That's <code>rate × lanes ÷ 8</code>, the raw line rate <b>per direction</b>, before encoding, flit headers, CRC, FEC and protocol headers. A footnote says achieved bandwidth depends on protocol and payload size: <b>expect about 60–90% efficiency on CXL.cache and CXL.mem</b>, and PCIe-like efficiency on CXL.io.</p>
+<p class="zh">另一個常被忽略的限制是<b>延遲 × 頻寬</b>。依 Little's Law，要維持某個頻寬，同時在路上的請求數必須是 <code>頻寬 × 延遲 ÷ 64 B</code>。主機或裝置的請求追蹤表、資料 Buffer 不夠大，在這個延遲下就跑不滿；延遲越低，需要的未完成請求越少。這正是第 13 章提醒硬體設計者的：依最壞延遲來決定未完成請求數與 Buffer 大小。</p>
+<p class="en">Another limit people miss is <b>latency × bandwidth</b>. By Little's Law, sustaining a bandwidth needs <code>bandwidth × latency ÷ 64 B</code> requests in flight. If the host's or device's request trackers and data buffers are too small, the link can't be filled at that latency; lower latency needs fewer outstanding requests. That is exactly what Chapter 13 tells hardware designers: size outstanding requests and buffers for the worst latency you must tolerate.</p>
+
+<div class="widget" id="perf">
+  <div class="w-head">📶 <span class="zh">CXL 頻寬與未完成請求估算器</span><span class="en">CXL bandwidth &amp; outstanding-request estimator</span><span class="hint" id="perf-hint"></span></div>
   <div class="w-body">
-    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
+    <div class="w-controls" style="flex-wrap:wrap">
+      <label><span class="zh">速率</span><span class="en">Rate</span> <select id="perf-rate"><option value="8">8 GT/s</option><option value="16">16 GT/s</option><option value="32">32 GT/s</option><option value="64" selected>64 GT/s</option></select></label>
+      <label><span class="zh">寬度</span><span class="en">Width</span> <select id="perf-w"><option>1</option><option>2</option><option>4</option><option>8</option><option selected>16</option></select></label>
+      <label><span class="zh">效率</span><span class="en">Efficiency</span> <input type="range" id="perf-eff" min="50" max="95" step="5" value="75"> <span id="perf-eff-v" class="mono"></span></label>
+      <label><span class="zh">讀取延遲</span><span class="en">Read latency</span> <input type="range" id="perf-lat" min="80" max="800" step="10" value="250"> <span id="perf-lat-v" class="mono"></span></label>
+    </div>
+    <div id="perf-out"></div>
+  </div>
+</div>
+
+<div class="box ok">
+  <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
+  <p class="zh">（1）<b>不一定</b>：128 GB/s 是每方向的原始線速。純讀取時資料幾乎都走 S2M 一個方向，80 GB/s 約為 62%，落在規格預期的 60–90%。要不要再追，得看 Payload 組成和主機的未完成請求數：在 250 ns 下維持 80 GB/s 需要約 313 個 64B 請求同時在路上，主機端的追蹤資源可能才是瓶頸。（2）<b>不是</b>：表 13-2 是<b>建議</b>值（1.1 起規格就明講不是要求），在<b>元件腳位</b>、閒置系統、x16 64 GT/s、IDE 關閉下量的；軟體量到的是從 CPU 核心出發的 Load-to-Use，還包括主機的快取階層、Root Port 與 Link 往返。第 14 章也不測這些延遲目標。</p>
+  <p class="en">(1) <b>Not necessarily</b>: 128 GB/s is the raw line rate per direction. Read data flows almost entirely in the S2M direction, and 80 GB/s is about 62%, within the expected 60–90%. Whether to dig further depends on the payload mix and the host's outstanding requests: sustaining 80 GB/s at 250 ns needs about 313 64-byte requests in flight, and host tracking resources may be the real bottleneck. (2) <b>No</b>: Table 13-2 targets are <b>recommendations</b> (stated explicitly since 1.1), measured at the <b>component pins</b> in an idle system with x16 at 64 GT/s and IDE off; software sees load-to-use from a CPU core, which adds the host cache hierarchy, root port and link round trip. Chapter 14 doesn't test these latency targets either.</p>
+</div>
+
+<h2 id="latency"><span class="zh">4. 延遲目標：在哪裡量、量什麼</span><span class="en">4. Latency targets: where and what is measured</span></h2>
+<p class="zh">§13.1 <b>建議</b>元件達到表 13-2 的延遲目標。量法有明確條件：在<b>元件腳位</b>量、系統其他部分閒置、一次只送一個訊息並等回應（平均閒置回應時間）、位址隨機分布、<b>x16 全速 64 GT/s、IDE 關閉</b>。</p>
+<p class="en">§13.1 <b>recommends</b> components meet the Table 13-2 latency targets. The measurement conditions are specific: at the <b>component pins</b>, rest of the system idle, one message at a time with the response received before the next (average idle response time), randomly distributed addresses, <b>x16 at full speed (64 GT/s) with IDE disabled</b>.</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">情境</span><span class="en">Case</span></th><th><span class="zh">元件</span><span class="en">Component</span></th><th><span class="zh">收到 → 送出</span><span class="en">Received → transmitted</span></th><th><span class="zh">目標</span><span class="en">Target</span></th></tr>
+<tr><td>1</td><td>Type 1/2 CXL.cache</td><td>H2D Req Snoop → D2H Resp<span class="zh">（Miss）</span><span class="en"> (miss)</span></td><td>90–150 ns</td></tr>
+<tr><td>2</td><td>Type 1/2 CXL.cache</td><td>H2D Resp WritePull → D2H Data</td><td>65 ns</td></tr>
+<tr><td>3</td><td>Type 3 (DDR) CXL.mem</td><td>M2S Req MemRd → S2M DRS MemData</td><td>80 ns</td></tr>
+<tr><td>4</td><td>Type 3 (DDR) CXL.mem</td><td>M2S RwD MemWr → S2M NDR Cmp</td><td>40 ns</td></tr>
+<tr><td>5</td><td><span class="zh">主機</span><span class="en">Host</span></td><td>S2M BISnp → M2S BIRsp</td><td>90 ns</td></tr>
+</table></div>
+<ul class="zh">
+  <li>情境 2 假設寫入資料已在 CXL 輸出 Buffer 裡。情境 1 的範圍反映實作取捨：專用的 CXL 介面 Snoop Filter 最快，Snoop Filter 放在裝置快取階層裡較慢。</li>
+  <li>情境 3、4 只針對想提供接近 DDR DIMM 效能、相對簡單的 DRAM 裝置；多埠、Pooling 或持久性記憶體之類較慢的媒體延遲會更長，系統設計者要自己考慮。</li>
+  <li>情境 5：主機收到 BISnp 後解決 HDM-DB 位址的一致性，90 ns 是所有主機管理的快取（包括使用 CXL.cache 的對等裝置）都沒有該 Cache Line 的簡單情況。</li>
+</ul>
+<ul class="en">
+  <li>Case 2 assumes the write data is already in a CXL output buffer. Case 1's range reflects implementation trade-offs: a dedicated CXL-interface snoop filter is fastest, while one embedded in the device cache hierarchy is slower.</li>
+  <li>Cases 3 and 4 apply only to relatively simple DRAM devices aiming for DDR-DIMM-like performance; multi-ported, pooled or persistent-memory devices with slower media will be slower, and system designers must account for that.</li>
+  <li>Case 5: the host resolves coherence for an HDM-DB address after a BISnp; 90 ns is the simple case where no host-managed cache holds the line.</li>
+</ul>
+<p class="zh">表 13-3 另外給了 Link Layer 在<b>有負載時</b>的最大建議延遲，不遵守可能讓 Link 被節流到低於線速：收到訊息到送出 Ack 為 <b>65 ns</b>（只適用 68B Flit，假設 32 GT/s；256B Flit 的 Ack／重送和 PCIe 共用，依 PCIe 規格），收到 Credit 到送出 Flit 為 <b>50 ns</b>（假設 64 GT/s）；兩者都假設 x16、IDE 關閉。</p>
+<p class="en">Table 13-3 adds recommended maximum <b>loaded</b> link layer latencies; missing them risks throttling the link below line rate: message received to Ack transmitted, <b>65 ns</b> (68B flits only, assuming 32 GT/s; 256B mode shares Ack/retry with PCIe and follows the PCIe spec), and credit received to flit transmitted, <b>50 ns</b> (assuming 64 GT/s); both assume x16 with IDE off.</p>
+
+<h2 id="report"><span class="zh">5. 把效能告訴軟體：CDAT 與 QoS Telemetry</span><span class="en">5. Telling software about performance: CDAT &amp; QoS Telemetry</span></h2>
+<p class="zh">硬體量得再準，作業系統不知道也沒用。CXL 用兩種方式把效能資訊交給主機：</p>
+<p class="en">However well hardware performs, it's no use if the OS doesn't know. CXL hands performance information to the host in two ways:</p>
+<div class="table-wrap"><table>
+<tr><th></th><th><span class="zh">靜態：CDAT</span><span class="en">Static: CDAT</span></th><th><span class="zh">動態：QoS Telemetry</span><span class="en">Dynamic: QoS Telemetry</span></th></tr>
+<tr><td><span class="zh">內容</span><span class="en">What</span></td><td><span class="zh">裝置或 Switch 的延遲與頻寬（Coherent Device Attribute Table，格式在另一份 CDAT 規格）</span><span class="en">device or switch latency and bandwidth (Coherent Device Attribute Table, format in a separate CDAT spec)</span></td><td><span class="zh">記憶體裝置目前的負載程度</span><span class="en">the memory device's current load</span></td></tr>
+<tr><td><span class="zh">怎麼拿</span><span class="en">How</span></td><td><span class="zh">常見做法是用 Table Access DOE（§8.1.11）讀出，也有其他途徑；內容可能變動</span><span class="en">commonly read via the Table Access DOE (§8.1.11), among other paths; contents can change</span></td><td><span class="zh">S2M 回應帶 2 位元的 DevLoad（UIO Completion 也會帶給對等請求者，§3.3.4）</span><span class="en">a 2-bit DevLoad in S2M responses (also to peer requesters on UIO completions, §3.3.4)</span></td></tr>
+<tr><td><span class="zh">用途</span><span class="en">Use</span></td><td><span class="zh">主機韌體或 OS 合併路徑上各元件的數據，算出端到端延遲與頻寬，再由韌體建立 ACPI 的 SRAT、HMAT 等表告訴 OS 做 NUMA 配置</span><span class="en">firmware or the OS combines per-component data along the path into end-to-end latency and bandwidth, and firmware builds ACPI tables such as SRAT and HMAT for the OS's NUMA placement</span></td><td><span class="zh">主機（或對等請求者）可以動態調整請求速率，避免壓垮裝置；對多主機共用的 MLD 特別重要</span><span class="en">hosts (or peer requesters) can adjust their request rate dynamically so they don't overload the device; especially important for MLDs shared by several hosts</span></td></tr>
+</table></div>
+<p class="zh">第 13 章也提醒：CDAT 只幫主機軟體做決定；硬體和系統設計者仍要在設計時就考慮拓撲與元件的延遲。</p>
+<p class="en">Chapter 13 also cautions that CDAT only helps host software decide; hardware and system designers must still account for topology and component latency at design time.</p>
+
+<h2 id="cpmu"><span class="zh">6. 效能監控：CPMU</span><span class="en">6. Performance monitoring: the CPMU</span></h2>
+<p class="zh">調效能、抓瓶頸要靠計數器。CXL 3.0 起定義了 <b>CXL Performance Monitoring Unit（CPMU）</b>（§13.2、暫存器在 §8.2.7）：</p>
+<p class="en">Tuning and debugging performance needs counters. Since CXL 3.0 the spec defines the <b>CXL Performance Monitoring Unit (CPMU)</b> (§13.2, registers in §8.2.7):</p>
+<ul class="zh">
+  <li><b>找到它</b>：元件可以有 0 個或多個 CPMU，每個 CPMU 有一或多個 Counter Unit。從 Register Locator DVSEC 找 <b>Register Block Identifier = 4</b> 的區塊。Switch 的每個 CPMU 只計一個 Port 的事件，從該 Port 的設定空間找；多 Function 裝置則一律由 Function 0 的 Register Locator 指向。</li>
+  <li><b>事件</b>：用 &lt;Event Vendor ID, Event Group ID, Event ID&gt; 唯一識別；每個 Event Group 最多 32 種事件（5 位元 Event ID）。表 13-5 列出規格定義的事件（CXL Vendor ID 1E98h 底下），3.2 又增加了 Memory Device 的事件。</li>
+  <li><b>三種 Counter Unit</b>（表 13-4）：<b>Fixed Function</b>（固定計某組事件，可被凍結或停用）、<b>Free-running</b>（固定事件、不受凍結影響，Enable 永遠讀 1）、<b>Configurable</b>（軟體挑選事件，可被凍結或停用）。</li>
+  <li><b>同時計多個事件</b>：表 13-5 的 MEC 欄若是 <b>ADD</b>，每個時脈把所有啟用事件的次數相加（一個時脈可加超過 1）；若是 <b>OR</b>，取邏輯 OR，一個時脈最多加 1。規格定義的事件每個時脈都最多加 1，所以軟體要把 Counter Configuration 的 <b>Threshold 設為 1</b>。</li>
+  <li><b>誰能用</b>：CPMU 給主機軟體或系統韌體用；若會干擾主機軟體，元件不得把 CPMU 暴露給頻外（Out-of-Band）代理。</li>
+</ul>
+<ul class="en">
+  <li><b>Finding it</b>: a component has zero or more CPMUs, each with one or more counter units. Follow the Register Locator DVSEC to the block with <b>Register Block Identifier = 4</b>. In a switch, each CPMU counts events for a single port and is found from that port's configuration space; in a multi-function device, Function 0's Register Locator points to all of them.</li>
+  <li><b>Events</b>: identified uniquely by &lt;Event Vendor ID, Event Group ID, Event ID&gt;; each event group holds up to 32 events (5-bit Event ID). Table 13-5 lists the spec-defined events (under CXL Vendor ID 1E98h), and 3.2 added memory device events.</li>
+  <li><b>Three counter unit types</b> (Table 13-4): <b>Fixed Function</b> (a fixed set of events; can be frozen or disabled), <b>Free-running</b> (fixed events, not affected by freeze, Enable always reads 1), and <b>Configurable</b> (software picks the events; can be frozen or disabled).</li>
+  <li><b>Counting several events at once</b>: if Table 13-5's MEC column says <b>ADD</b>, each clock adds the occurrences of all enabled events (possibly more than 1 per clock); <b>OR</b> means a logical OR, never more than 1 per clock. Every spec-defined event increments by at most 1 per cycle, so software must set the Counter Configuration <b>Threshold to 1</b>.</li>
+  <li><b>Who may use it</b>: the CPMU is for host software or system firmware; a component must not expose it to an out-of-band agent if that could interfere with host software.</li>
+</ul>
+
+<h2 id="compliance"><span class="zh">7. 符合性測試：第 14 章的範圍</span><span class="en">7. Compliance testing: the scope of Chapter 14</span></h2>
+<p class="zh">第 14 章的測試適用於所有支援 Alternate Protocol Negotiation、能跑 CXL（或 CXL 與 PCIe）的裝置。大多數測試的預設起始條件是（個別測試可能另有規定）：系統開機、跑測試用 OS、驅動已載入、Link 已訓練到支援的 CXL 模式、DUT 的錯誤狀態暫存器全部清除。有些測試需要<b>協定分析儀</b>看 Link 上的 Flit 才能判定通過與否。</p>
+<p class="en">Chapter 14's tests apply to every device that supports alternate protocol negotiation and can run CXL (or CXL and PCIe). The default starting point for most tests (individual tests may differ): system powered on, test OS running, drivers loaded, link trained to a supported CXL mode, and all DUT error status registers cleared. Some tests need a <b>protocol analyzer</b> watching flits on the link to decide pass or fail.</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">測試拓撲（§14.2.1）</span><span class="en">Test topology (§14.2.1)</span></th><th><span class="zh">內容</span><span class="en">Setup</span></th></tr>
+<tr><td><b>SHDA</b></td><td><span class="zh">單一主機，SLD 直連 Root Port</span><span class="en">single host, SLD directly attached to a root port</span></td></tr>
+<tr><td><b>SHSW</b></td><td><span class="zh">單一主機，SLD 接在 Switch 後</span><span class="en">single host, SLD behind a switch</span></td></tr>
+<tr><td><b>SHSW-FM</b></td><td><span class="zh">同上，加上 Fabric Manager</span><span class="en">as above, plus a Fabric Manager</span></td></tr>
+<tr><td><b>DHSW-FM</b></td><td><span class="zh">雙主機、FM 管理的 Switch，接 SLD</span><span class="en">dual hosts, FM-managed switch, SLD endpoints</span></td></tr>
+<tr><td><b>DHSW-FM-MLD</b></td><td><span class="zh">雙主機、FM 管理的 Switch，接 MLD</span><span class="en">dual hosts, FM-managed switch, MLD endpoint</span></td></tr>
+<tr><td><span class="zh">串接 Switch</span><span class="en">Cascaded switches</span></td><td><span class="zh">兩個 PBR Switch（之間用 PBR Flit），或 PBR Switch 加 HBR Switch（HBR 的 USP 接到 PBR Switch）；需要 FM</span><span class="en">two PBR switches (PBR flits between them), or a PBR plus an HBR switch (the HBR USPs attach to the PBR switch); FM required</span></td></tr>
+</table></div>
+<p class="zh">測試分類大致跟著規格章節走：§14.3 CXL.io／CXL.cache 應用層（用「False Sharing」演算法讓主機核心和裝置搶同一組 Cache Line）、§14.4 Link Layer、§14.5 ARB/MUX、§14.6 PHY、§14.7 Switch、§14.8 設定暫存器、§14.9 Reset 與初始化、§14.10 電源管理、§14.11 安全、§14.12 RAS、§14.13 MMIO 暫存器、§14.14 Memory Device、§14.15 Sticky 暫存器，最後 §14.16 定義讓測試能進行的裝置能力。</p>
+<p class="en">Test categories roughly follow the spec chapters: §14.3 CXL.io/CXL.cache application layer (false-sharing algorithms that make host cores and the device fight over the same cachelines), §14.4 link layer, §14.5 ARB/MUX, §14.6 PHY, §14.7 switches, §14.8 configuration registers, §14.9 reset and initialization, §14.10 power management, §14.11 security, §14.12 RAS, §14.13 MMIO registers, §14.14 memory devices, §14.15 sticky registers, and finally §14.16, which defines the device capabilities that make testing possible.</p>
+
+<h2 id="doe"><span class="zh">8. Compliance Mode DOE：讓裝置配合測試</span><span class="en">8. The Compliance Mode DOE: getting the device to cooperate</span></h2>
+<p class="zh">很多測試需要裝置主動送流量或製造錯誤，所以裝置要提供控制介面。CXL 3.0 起用 <b>Compliance Mode DOE</b>（§14.16.3）取代舊的 Compliance DVSEC：Function 0 的 DOE Mailbox，Vendor ID = <b>1E98h</b>、Data Object Type = <b>00h</b>。依表 8-3：LD 與 FM 擁有的 LD <b>必須</b>實作 Compliance DOE；eRCD 必須實作 PCIe DVSEC for Test Capability；其他裝置強烈建議實作 Compliance DOE，沒有實作就必須改用 Test Capability DVSEC。下面走一遍典型流程：</p>
+<p class="en">Many tests need the device to generate traffic or create errors on command, so it must offer a control interface. Since CXL 3.0, the <b>Compliance Mode DOE</b> (§14.16.3) replaces the old compliance DVSEC: a DOE mailbox on Function 0 with Vendor ID <b>1E98h</b> and Data Object Type <b>00h</b>. Per Table 8-3, LDs and the FM-owned LD <b>must</b> implement the Compliance DOE; eRCDs must implement the PCIe DVSEC for Test Capability; other devices are strongly recommended to implement the Compliance DOE and, if they don't, must implement the Test Capability DVSEC instead. Here is a typical flow:</p>
+
+<div class="widget lesson-trace" data-lesson-trace>
+  <div class="w-head">🧪 <span class="zh">用 Compliance Mode DOE 跑一個測試</span><span class="en">Running a test through the Compliance Mode DOE</span></div>
+  <div class="w-body">
+    <div class="fig"><svg viewBox="0 0 700 110" aria-hidden="true">
+      <g data-node="0"><rect x="5" y="25" width="120" height="60" rx="10" class="tl" stroke-width="3"/><text x="65" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">Query Cap</text><text x="65" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">code 0</text></g>
+      <path d="M125 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="1"><rect x="139" y="25" width="120" height="60" rx="10" class="sw" stroke-width="3"/><text x="199" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">Status / Halt</text><text x="199" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">code 1, 2</text></g>
+      <path d="M259 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="2"><rect x="273" y="25" width="120" height="60" rx="10" class="dll" stroke-width="3"/><text x="333" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">Algorithm</text><text x="333" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">code 3–5</text></g>
+      <path d="M393 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="3"><rect x="407" y="25" width="120" height="60" rx="10" class="phy" stroke-width="3"/><text x="467" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">Inject</text><text x="467" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">code 6–12h</text></g>
+      <path d="M527 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="4"><rect x="541" y="25" width="150" height="60" rx="10" class="acc" stroke-width="3"/><text x="616" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">Verify</text><text x="616" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">logs · analyzer</text></g>
+    </svg></div>
     <div class="w-controls">
       <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
       <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
       <span class="hint" data-trace-progress aria-live="polite"></span>
     </div>
-    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">固定版本和組態</span><span class="en">Pin revision and configuration</span></span></h3><p class="zh">紀錄 CXL 版次、可用功能、協商的 Flit mode、Link Rate、寬度、媒體和拓樸。不同主機的組態需分欄對照。</p><p class="en">Record CXL revision, enabled capabilities, flit mode, link rate, width, media, and topology. Compare hosts using separate columns for their configurations.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">效能測試與負載一同記錄</span><span class="en">Record workload with performance</span></span></h3><p class="zh">量測 latency 和 bandwidth 時，分開冷、熱資料，以及不同讀寫比例和並行度。工具應記錄 region 及 interleave 等可重現條件。</p><p class="en">For latency and bandwidth, separate cold and hot data, read/write ratios, and concurrency levels. Record the region and interleave settings for repeatability.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">合規測試有明確適用範圍</span><span class="en">Conformance tests have an explicit scope</span></span></h3><p class="zh">先辨識 Device Under Test、角色、拓樸及功能版本，再從相符的章節選測試內容。保存測試類型、預期行為及觀測到的證據。</p><p class="en">Identify the device under test, role, topology, and feature revision first. Select tests from the applicable section and save expected behavior and observed evidence.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">以版本差異控制範圍</span><span class="en">Use revision history to manage change</span></span></h3><p class="zh">遇到規格升版，先分辨新功能、勘誤及用語更新。保留原測試基準並註明哪些新行為需要重新驗證。</p><p class="en">When updating the spec baseline, distinguish new features, errata, and wording changes. Preserve the previous test baseline and mark what requires revalidation.</p></div>
-    <div data-trace-step class="lesson-step" hidden><p class="zh">兩邊應先記錄精確版本、協商模式、拓樸和測試負載，再依規格的測試前提驗證。效能評估和協定符合性是獨立的證據。</p><p class="en">Record exact revisions, negotiated modes, topology, and workload before checking against the specification&#x27;s test preconditions. Performance results and protocol compliance are separate evidence.</p></div>
+    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">① Query Capabilities（Request Code 0）</span><span class="en">① Query Capabilities (request code 0)</span></span></h3><p class="zh">測試軟體先用 DOE Discovery 確認 Function 0 支援 Vendor 1E98h、Type 00h，再送 Request Code 0。回應帶 Compliance DOE 的版本、<b>Available</b> 與 <b>Enabled Capabilities Bitmask</b>（第 n 位元對應 Request Code n，例如 bit 3 = 支援 Multiple Write Streaming），以及 Options：裝置能當 Requester 送哪些 CXL.cache 寫入與讀取 Opcode。</p><p class="en">Test software first uses DOE discovery to confirm that Function 0 supports Vendor 1E98h, Type 00h, then sends request code 0. The response carries the Compliance DOE version, the <b>Available</b> and <b>Enabled Capabilities bitmasks</b> (bit n maps to request code n, so bit 3 means Multiple Write Streaming is supported), and options: which CXL.cache write and read opcodes the device can issue as a requester.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">② Query Status、Halt All（1、2）</span><span class="en">② Query Status, Halt All (1, 2)</span></span></h3><p class="zh">開始前先看目前狀態，必要時用 Halt All 停掉所有正在跑的演算法和注入，從乾淨狀態開始。多數回應帶狀態碼（表 14-47）：0 = Success、1 = Not Authorized、3 = Unsupported Injection Function、5 = Target Busy、7 = Invalid Address Specified、8 = Invalid Injection Parameter 等。</p><p class="en">Check the current status before starting, and if needed use Halt All to stop any running algorithms and injections so you begin clean. Most responses carry a status code (Table 14-47): 0 = Success, 1 = Not Authorized, 3 = Unsupported Injection Function, 5 = Target Busy, 7 = Invalid Address Specified, 8 = Invalid Injection Parameter, and so on.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">③ 啟動測試演算法（3–5）</span><span class="en">③ Start a test algorithm (3–5)</span></span></h3><p class="zh">§14.3 的一致性壓力測試靠 <b>False Sharing</b>：主機核心和裝置各自負責同一組 Cache Line 裡的固定 Byte，不斷寫入再驗證。Code 3 = Algorithm 1a Multiple Write Streaming、4 = Algorithm 2 Producer-Consumer、5 = Algorithm 1b（夾帶 Bogus Write）。請求裡指定位址、Pattern、寫入語意等；自我檢查的裝置在資料不符時把預期值、觀察值、Byte Offset 和 Loop 數記到錯誤記錄裡。</p><p class="en">The §14.3 coherency stress tests rely on <b>false sharing</b>: host cores and the device each own fixed bytes within the same set of cachelines and keep writing and verifying them. Code 3 = Algorithm 1a Multiple Write Streaming, 4 = Algorithm 2 Producer-Consumer, 5 = Algorithm 1b (with bogus writes). The request names addresses, patterns, write semantics and so on; a self-checking device records the expected and observed values, byte offset and loop number when data mismatches.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">④ 注入錯誤（6–12h）</span><span class="en">④ Inject errors (6–12h)</span></span></h3><p class="zh">RAS、Link Layer 與安全測試需要可控的錯誤：6 = Poison、7 = CRC、8 = Flow Control、9 = Cache Flush、0Ah = MAC 延遲、0Bh = 非預期 MAC、0Ch = Viral、0Dh = 任意狀態送 ALMP、0Eh = 忽略收到的 ALMP、0Fh = Flit 位元錯誤、10h = Memory Device 媒體 Poison、11h = LSA Poison、12h = Memory Device Health。例如第 10 章的 Viral 測試就是寫入 Inject Viral 請求，再輪詢 DOE 回應。</p><p class="en">RAS, link layer and security tests need controlled errors: 6 = poison, 7 = CRC, 8 = flow control, 9 = cache flush, 0Ah = MAC delay, 0Bh = unexpected MAC, 0Ch = viral, 0Dh = ALMP in any state, 0Eh = ignore received ALMPs, 0Fh = bit error in a flit, 10h = memory device media poison, 11h = LSA poison, 12h = memory device health. Chapter 10's viral test, for instance, writes an Inject Viral request and then polls for the DOE response.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt acc"><span class="zh">⑤ 驗證結果</span><span class="en">⑤ Verify the outcome</span></span></h3><p class="zh">依測試而定：讀裝置的錯誤記錄、看主機端的錯誤狀態與 AER／RAS 暫存器、軟體輪詢寫回位址檢查 Pattern，或用協定分析儀看 Link 上的 Flit。注意安全上的交互作用：TSP 目標要<b>鎖定</b>前，若有實作 Test Capability DVSEC，必須已用 TestLock 鎖住；經 Compliance DOE 控制的測試或注入不得在執行中或已設定；而且 Compliance DOE 必須被停用並擋住重新啟用的寫入（§11.5.4.8.1）。</p><p class="en">Depending on the test: read the device's error logs, check host error status and AER/RAS registers, have software poll the write-back addresses for the pattern, or watch flits with a protocol analyzer. Mind the security interaction: before a TSP target <b>locks</b>, the Test Capability DVSEC, if implemented, must be locked with TestLock; no DOE-controlled test or injection may be active or configured; and the Compliance DOE must be disabled with writes that would re-enable it blocked (§11.5.4.8.1).</p></div>
   </div>
 </div>
-<div class="box ok">
-  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
-  <p class="zh">兩邊應先記錄精確版本、協商模式、拓樸和測試負載，再依規格的測試前提驗證。效能評估和協定符合性是獨立的證據。</p><p class="en">Record exact revisions, negotiated modes, topology, and workload before checking against the specification&#x27;s test preconditions. Performance results and protocol compliance are separate evidence.</p>
-</div>
-<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
-<div class="box warn"><p class="zh">即使裝置符合規格，實際效能仍可能受到交錯、媒體、切換層數和軟體配置影響。</p><p class="en">Even compliant devices can show different performance due to interleaving, media, switch depth, and software configuration.</p></div>
-<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
-<p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
-<div class="table-wrap"><table class="specmap">
-  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
-  <tbody>
-<tr><th scope="row">第 13 章 / Ch 13</th><td><span class="zh">讀效能考量及相關計數器。</span><span class="en">Read performance guidance and monitoring counters.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
-<tr><th scope="row">第 14 章、Revision History</th><td><span class="zh">依版本找測試拓樸、適用 DUT 與功能。</span><span class="en">Locate revision-specific test topology, applicable DUTs, and features.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
-  </tbody>
+
+<h2 id="read"><span class="zh">9. 怎麼讀 CXL 規格</span><span class="en">9. How to read the CXL spec</span></h2>
+<p class="zh">CXL 3.2 正文約 1,230 頁，章節大致照協定由上而下、再到系統功能：</p>
+<p class="en">CXL 3.2 runs to about 1,230 pages of body text, ordered roughly top-down through the protocol stack and then system features:</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">規格章節</span><span class="en">Spec chapter</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">本課程</span><span class="en">This course</span></th></tr>
+<tr><td>1–2</td><td><span class="zh">簡介、用語、系統架構、裝置類型</span><span class="en">introduction, terminology, system architecture, device types</span></td><td>00–01</td></tr>
+<tr><td>3</td><td><span class="zh">Transaction Layer：CXL.io、CXL.cache、CXL.mem</span><span class="en">transaction layer: CXL.io, CXL.cache, CXL.mem</span></td><td>03–04</td></tr>
+<tr><td>4–6</td><td><span class="zh">Link Layer、ARB/MUX、Flex Bus PHY</span><span class="en">link layers, ARB/MUX, Flex Bus PHY</span></td><td>06</td></tr>
+<tr><td>7</td><td><span class="zh">Switching、Fabric、FM API</span><span class="en">switching, fabrics, FM API</span></td><td>07</td></tr>
+<tr><td>8</td><td><span class="zh">設定與狀態暫存器、Mailbox 命令</span><span class="en">control and status registers, mailbox commands</span></td><td>02, 05, 08</td></tr>
+<tr><td>9–10</td><td><span class="zh">Reset、初始化、管理；電源管理</span><span class="en">reset, init, manageability; power management</span></td><td>09</td></tr>
+<tr><td>11–12</td><td><span class="zh">安全；RAS</span><span class="en">security; RAS</span></td><td>10–11</td></tr>
+<tr><td>13–14</td><td><span class="zh">效能；Compliance 測試</span><span class="en">performance; compliance testing</span></td><td>12</td></tr>
+<tr><td>A–C</td><td><span class="zh">Taxonomy、UIO 直達 HDM-DB 的 P2P、Memory Protocol Tables</span><span class="en">taxonomy, UIO P2P directly to HDM-DB, memory protocol tables</span></td><td>01, 04</td></tr>
 </table></div>
-<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
+<ul class="zh">
+  <li><b>先查 PCIe</b>：CXL.io、PHY、DOE、IDE、AER 的基礎與 CMA／SPDM 的綁定都在它引用的 PCIe Base Spec（3.2 引用 Base 6.2；SPDM 本身由 DMTF DSP0274 定義）；CXL 規格多半只寫差異（「deltas」）。</li>
+  <li><b>規範文字優先</b>：Revision History 是摘要，可能和本文不一致。例如 3.0 的歷史寫「Compliance Mode DOE is now required」，但本文表 8-3 只要求 LD 與 FM 擁有的 LD 必須實作，其他裝置是「強烈建議，否則要實作 Test Capability DVSEC」，以本文為準。</li>
+  <li><b>留意勘誤與編輯註記</b>：3.2 併入了勘誤 H1–H61，但正式版本文裡仍有少量「Open:」編輯註記（例如 §14.3.3 的 PatternParameter）。遇到看起來矛盾的地方，查最新的勘誤與 ECN。</li>
+  <li><b>善用大表</b>：查合法的 CXL.mem 交易先看 Memory Protocol Tables（附錄 C），查欄位編碼先看「Sheet x of y」的大表，再回頭對照本文。</li>
+</ul>
+<ul class="en">
+  <li><b>Check PCIe first</b>: the basics of CXL.io, the PHY, DOE, IDE and AER, plus the CMA/SPDM binding, live in the referenced PCIe Base Spec (Base 6.2 for CXL 3.2; SPDM itself is DMTF DSP0274); the CXL spec mostly writes the deltas.</li>
+  <li><b>Normative text wins</b>: the Revision History is a summary and can disagree with the body. The 3.0 history says "Compliance Mode DOE is now required", but the body's Table 8-3 makes it mandatory only for LDs and the FM-owned LD and "strongly recommended, otherwise implement the Test Capability DVSEC" for other devices; follow the body.</li>
+  <li><b>Watch for errata and editorial notes</b>: 3.2 merged errata H1–H61, yet a few "Open:" editorial notes remain in the published text (for example PatternParameter in §14.3.3). When something looks contradictory, check the latest errata and ECNs.</li>
+  <li><b>Use the big tables</b>: for legal CXL.mem transactions start with the Memory Protocol Tables (Appendix C), and for field encodings the "Sheet x of y" tables, then cross-check the prose.</li>
+</ul>
+
+<h2 id="pitfalls"><span class="zh">10. 常見誤解</span><span class="en">10. Common misconceptions</span></h2>
+<div class="box warn">
+<ul class="zh">
+  <li><b>「x16 64 GT/s 的 CXL 就是 128 GB/s 吞吐」</b>：那是每方向的原始線速；CXL.cache／mem 預期效率 60–90%。</li>
+  <li><b>「表 13-2 的延遲是強制要求」</b>：是<b>建議</b>值，在元件腳位、閒置、x16 64 GT/s、IDE 關閉下量；第 14 章也不測這些目標。</li>
+  <li><b>「CXL 3.x 裝置一定跑 256B Flit」</b>：沒協商出 PCIe Flit Mode 的 8–32 GT/s Link 用 68B Flit；只有 64 GT/s 一定是 256B。</li>
+  <li><b>「標示 CXL 3.1 就支援 TSP」</b>：版本號不等於功能；大多數功能是選配，要讀 Capability 才知道。</li>
+  <li><b>「CXL 能跑在 2.5 或 5 GT/s」</b>：CXL 模式最低 8 GT/s。</li>
+  <li><b>「CPMU 計數器可以給 BMC 隨便讀」</b>：若會干擾主機軟體，元件不得把 CPMU 暴露給頻外代理。</li>
+  <li><b>「Revision History 說了算」</b>：以規範本文為準，並查勘誤與 ECN。</li>
+</ul>
+<ul class="en">
+  <li><b>"x16 at 64 GT/s CXL means 128 GB/s of throughput"</b>: that's the raw line rate per direction; CXL.cache/mem efficiency is expected to be 60–90%.</li>
+  <li><b>"The Table 13-2 latencies are mandatory"</b>: they're <b>recommendations</b>, measured at the pins, idle, x16 at 64 GT/s, IDE off; Chapter 14 doesn't test them either.</li>
+  <li><b>"A CXL 3.x device always uses 256B flits"</b>: an 8–32 GT/s link without PCIe Flit Mode uses 68B flits; only 64 GT/s always means 256B.</li>
+  <li><b>"Labeled CXL 3.1, so it supports TSP"</b>: a version number isn't a feature list; most features are optional, so read the capabilities.</li>
+  <li><b>"CXL can run at 2.5 or 5 GT/s"</b>: CXL mode needs at least 8 GT/s.</li>
+  <li><b>"The BMC can read the CPMU counters freely"</b>: a component must not expose the CPMU to out-of-band agents if that could interfere with host software.</li>
+  <li><b>"The Revision History is authoritative"</b>: the normative body wins; check errata and ECNs too.</li>
+</ul>
+</div>
+
+<h2 id="spec"><span class="zh">11. 規格對照</span><span class="en">11. Spec map</span></h2>
+<p class="zh">對應 <i>Compute Express Link Specification Rev 3.2</i>。<span class="read-1">必讀</span>＝第一次就讀；<span class="read-2">略讀/查閱</span>＝知道有這回事；<span class="read-3">先跳過</span>＝之後需要再查。</p>
+<p class="en">Refers to <i>Compute Express Link Specification Rev 3.2</i>. <span class="read-1">Read</span> = first pass; <span class="read-2">Skim / Look up</span> = know it exists; <span class="read-3">Skip</span> = later.</p>
+<div class="table-wrap"><table class="specmap">
+<tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">優先度</span><span class="en">Priority</span></th></tr>
+<tr><td>Revision History</td><td><span class="zh">各版新增與勘誤摘要。</span><span class="en">Per-release additions and errata summary.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§6.1, Table 6-1, 6-4</td><td><span class="zh">CXL 模式的速率、寬度、降級模式與 68B／256B Flit 選擇。</span><span class="en">CXL-mode rates, widths, degraded modes and 68B/256B flit selection.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§13.0–13.1, Table 13-1–13-3</td><td><span class="zh">頻寬、效率、延遲目標與量測條件。</span><span class="en">Bandwidth, efficiency, latency targets and measurement conditions.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§13.2, Table 13-4</td><td><span class="zh">CPMU 架構與 Counter Unit 類型。</span><span class="en">CPMU architecture and counter unit types.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>Table 13-5, §8.2.7</td><td><span class="zh">事件清單與 CPMU 暫存器。</span><span class="en">Event list and CPMU registers.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§8.1.11, §3.3.4</td><td><span class="zh">Table Access DOE（CDAT）；QoS Telemetry。</span><span class="en">Table Access DOE (CDAT); QoS Telemetry.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§14.1–14.2</td><td><span class="zh">DUT 範圍、起始條件、測試拓撲。</span><span class="en">DUT scope, starting conditions, test topologies.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§14.3–14.15</td><td><span class="zh">各類測試的前提、步驟與通過條件。</span><span class="en">Each test's prerequisites, steps and pass criteria.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§14.16</td><td><span class="zh">Test Capability DVSEC、除錯能力、Compliance Mode DOE 的每個請求。</span><span class="en">Test Capability DVSEC, debug capabilities, every Compliance Mode DOE request.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td><span class="zh">附錄 A–C</span><span class="en">Appendices A–C</span></td><td><span class="zh">Taxonomy、UIO P2P、Memory Protocol Tables。</span><span class="en">Taxonomy, UIO P2P, memory protocol tables.</span></td><td class="read-3"><span class="zh">需要再查</span><span class="en">As needed</span></td></tr>
+</table></div>
+
+<div class="box tldr">
+  <div class="box-title">🎓 <span class="zh">課程結語</span><span class="en">Course wrap-up</span></div>
+  <p class="zh">你已經走完整個 CXL 課程：從 CXL 為何存在、三種裝置與三個協定、列舉與暫存器，到 CXL.cache 與 CXL.mem 的交易、HDM 解碼與交錯、Link Layer 與 Flit，再到 Switch 與 Fabric、記憶體裝置、Reset 與電源、RAS、安全，最後是版本、效能與 Compliance。接下來最好的練習是：挑一個實際問題（例如「這張卡為什麼頻寬只有一半」），照第 9 節的方法從規格目錄找到規範文字、表格與暫存器，自己把答案拼出來。</p>
+  <p class="en">You've finished the whole CXL course: why CXL exists, the three device types and protocols, enumeration and registers, CXL.cache and CXL.mem transactions, HDM decoding and interleaving, the link layer and flits, then switches and fabrics, memory devices, reset and power, RAS, security, and finally versions, performance and compliance. The best next exercise: pick a real question (say, "why does this card get only half the bandwidth?"), use section 9's method to find the normative text, tables and registers from the spec's contents, and assemble the answer yourself.</p>
+</div>
+
+<h2 id="quiz"><span class="zh">12. 自我檢測</span><span class="en">12. Self-check</span></h2>
 <div class="quiz">
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">1. 表 13-1 說 x16、64 GT/s 的 CXL 是 128 GB/s。這個數字是？</span><span class="en">1. Table 13-1 lists 128 GB/s for x16 CXL at 64 GT/s. What is that number?</span></div>
+    <label><input type="radio" value="a"><span class="zh">雙向合計的實際吞吐</span><span class="en">Achieved throughput, both directions combined</span></label>
+    <label><input type="radio" value="b"><span class="zh">每方向的原始線速，CXL.cache／mem 預期效率約 60–90%</span><span class="en">Raw line rate per direction; CXL.cache/mem efficiency is expected at about 60–90%</span></label>
+    <label><input type="radio" value="c"><span class="zh">扣掉 FEC 與 CRC 後的保證頻寬</span><span class="en">Guaranteed bandwidth after FEC and CRC</span></label>
+    <label><input type="radio" value="d"><span class="zh">只適用 CXL.io</span><span class="en">CXL.io only</span></label>
+    <div class="explain"><span class="zh">64 × 16 ÷ 8 = 128，是每方向原始線速；註腳說 CXL.cache 與 CXL.mem 預期 60–90% 效率。</span><span class="en">64 × 16 ÷ 8 = 128, the raw per-direction line rate; the footnote expects 60–90% efficiency on CXL.cache and CXL.mem.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">2. 一條 32 GT/s 的 CXL Link，訓練時沒有協商出 PCIe Flit Mode。它用哪種 Flit？</span><span class="en">2. A 32 GT/s CXL link didn't negotiate PCIe Flit Mode during training. Which flit does it use?</span></div>
+    <label><input type="radio" value="a"><span class="zh">256B Flit</span><span class="en">256B flit</span></label>
+    <label><input type="radio" value="b"><span class="zh">Latency-Optimized 256B Flit</span><span class="en">Latency-optimized 256B flit</span></label>
+    <label><input type="radio" value="c"><span class="zh">68B Flit</span><span class="en">68B flit</span></label>
+    <label><input type="radio" value="d"><span class="zh">不能進入 CXL 模式</span><span class="en">It can't enter CXL mode</span></label>
+    <div class="explain"><span class="zh">表 6-4：8、16、32 GT/s 沒有協商出 PCIe Flit Mode 時用 68B Flit；有的話才用 256B。</span><span class="en">Table 6-4: at 8, 16 or 32 GT/s without PCIe Flit Mode, the link uses 68B flits; with it, 256B.</span></div>
+  </div>
+  <div class="q" data-answer="d">
+    <div class="stem"><span class="zh">3. 表 13-2 的 MemRd 80 ns 目標，量測條件是？</span><span class="en">3. Under what conditions is Table 13-2's 80 ns MemRd target measured?</span></div>
+    <label><input type="radio" value="a"><span class="zh">從 CPU 核心發出 Load 到資料可用</span><span class="en">From a CPU core issuing a load to data being usable</span></label>
+    <label><input type="radio" value="b"><span class="zh">滿載下的第 99 百分位</span><span class="en">The 99th percentile under full load</span></label>
+    <label><input type="radio" value="c"><span class="zh">任何速率與寬度，IDE 開啟</span><span class="en">Any rate and width, with IDE on</span></label>
+    <label><input type="radio" value="d"><span class="zh">在元件腳位、閒置系統、x16 64 GT/s、IDE 關閉</span><span class="en">At the component pins, idle system, x16 at 64 GT/s, IDE off</span></label>
+    <div class="explain"><span class="zh">§13.1：在元件腳位量的平均閒置回應時間，位址隨機，假設 x16 全速 64 GT/s、IDE 關閉；而且是建議值。</span><span class="en">§13.1: average idle response time measured at the component pins with random addresses, assuming x16 at full speed (64 GT/s) and IDE off; and it's a recommendation.</span></div>
+  </div>
   <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">1. 比較兩邊的 Link 實際行為時，應記錄什麼？</span><span class="en">1. What must you record when comparing active links?</span></div>
-    <label><input type="radio" value="a"><span class="zh">兩邊協商的速率、寬度與模式</span><span class="en">Negotiated rate, width, and mode on both systems</span></label>
-    <label><input type="radio" value="b"><span class="zh">只記裝置型號</span><span class="en">Only the device model</span></label>
-    <div class="explain"><span class="zh">答案為「兩邊協商的速率、寬度與模式」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Negotiated rate, width, and mode on both systems.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+    <div class="stem"><span class="zh">4. 軟體怎麼找到 CPMU 的暫存器？</span><span class="en">4. How does software find a CPMU's registers?</span></div>
+    <label><input type="radio" value="a"><span class="zh">從 Register Locator DVSEC 找 Register Block Identifier = 4</span><span class="en">Via the Register Locator DVSEC, Register Block Identifier = 4</span></label>
+    <label><input type="radio" value="b"><span class="zh">讀 CDAT</span><span class="en">Read the CDAT</span></label>
+    <label><input type="radio" value="c"><span class="zh">送 Compliance DOE 的 Query Capabilities</span><span class="en">Send a Compliance DOE Query Capabilities</span></label>
+    <label><input type="radio" value="d"><span class="zh">固定在 BAR0 偏移 0</span><span class="en">Always at BAR0 offset 0</span></label>
+    <div class="explain"><span class="zh">§13.2：CPMU 暫存器由 Register Locator DVSEC 的 Block Identifier 4 指出；多 Function 裝置由 Function 0 指向。</span><span class="en">§13.2: CPMU registers are located through the Register Locator DVSEC with Block Identifier 4; in a multi-function device, Function 0 points to them.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">5. Compliance DOE 的 Available Capabilities Bitmask 中 bit 3 為 1，代表？</span><span class="en">5. Bit 3 is set in the Compliance DOE's Available Capabilities bitmask. What does it mean?</span></div>
+    <label><input type="radio" value="a"><span class="zh">支援 Viral 注入</span><span class="en">Viral injection is supported</span></label>
+    <label><input type="radio" value="b"><span class="zh">Compliance DOE 版本是 3</span><span class="en">The Compliance DOE version is 3</span></label>
+    <label><input type="radio" value="c"><span class="zh">支援 Request Code 3：Multiple Write Streaming</span><span class="en">Request code 3, Multiple Write Streaming, is supported</span></label>
+    <label><input type="radio" value="d"><span class="zh">裝置支援 CXL 3.0</span><span class="en">The device supports CXL 3.0</span></label>
+    <div class="explain"><span class="zh">Bitmask 的第 n 位元對應 Request Code n（§14.16.3.1）；Viral 注入是 0Ch。</span><span class="en">Bit n of the bitmask maps to request code n (§14.16.3.1); viral injection is 0Ch.</span></div>
   </div>
   <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">2. 合規測試的拓樸與前提在哪裡確認？</span><span class="en">2. Where should you confirm topology and preconditions for a conformance test?</span></div>
-    <label><input type="radio" value="a"><span class="zh">只有效能跑分報表</span><span class="en">Only a benchmark score report</span></label>
-    <label><input type="radio" value="b"><span class="zh">適用版本的 Compliance Testing 章節</span><span class="en">The compliance-testing chapter for the applicable revision</span></label>
-    <div class="explain"><span class="zh">答案為「適用版本的 Compliance Testing 章節」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “The compliance-testing chapter for the applicable revision.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
-  </div>
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？紀錄 CXL 版次、可用功能、協商的 Flit mode、Link Rate、寬度、媒體和拓樸。不同主機的組態需分欄對照。</span><span class="en">3. Which concept explains the following? Record CXL revision, enabled capabilities, flit mode, link rate, width, media, and topology. Compare hosts using separate columns for their configurations.</span></div>
-    <label><input type="radio" value="a"><span class="zh">固定版本和組態</span><span class="en">Pin revision and configuration</span></label>
-    <label><input type="radio" value="b"><span class="zh">合規測試有明確適用範圍</span><span class="en">Conformance tests have an explicit scope</span></label>
-    <div class="explain"><span class="zh">紀錄 CXL 版次、可用功能、協商的 Flit mode、Link Rate、寬度、媒體和拓樸。不同主機的組態需分欄對照。</span><span class="en">Record CXL revision, enabled capabilities, flit mode, link rate, width, media, and topology. Compare hosts using separate columns for their configurations.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？先辨識 Device Under Test、角色、拓樸及功能版本，再從相符的章節選測試內容。保存測試類型、預期行為及觀測到的證據。</span><span class="en">4. Which concept explains the following? Identify the device under test, role, topology, and feature revision first. Select tests from the applicable section and save expected behavior and observed evidence.</span></div>
-    <label><input type="radio" value="a"><span class="zh">效能測試與負載一同記錄</span><span class="en">Record workload with performance</span></label>
-    <label><input type="radio" value="b"><span class="zh">合規測試有明確適用範圍</span><span class="en">Conformance tests have an explicit scope</span></label>
-    <div class="explain"><span class="zh">先辨識 Device Under Test、角色、拓樸及功能版本，再從相符的章節選測試內容。保存測試類型、預期行為及觀測到的證據。</span><span class="en">Identify the device under test, role, topology, and feature revision first. Select tests from the applicable section and save expected behavior and observed evidence.</span></div>
-  </div>
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. CXL 3.2 第 14 章中，哪一節的標題直接指向測試拓樸？</span><span class="en">5. Which CXL 3.2 Chapter 14 heading points directly to test topologies?</span></div>
-    <label><input type="radio" value="a">§14.2.1</label>
-    <label><input type="radio" value="b">§14.4</label>
-    <div class="explain"><span class="zh">答案是 §14.2.1。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §14.2.1. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+    <div class="stem"><span class="zh">6. 哪一版首次加入 Switching 章與 IDE？</span><span class="en">6. Which release first added the Switching chapter and IDE?</span></div>
+    <label><input type="radio" value="a">1.1</label>
+    <label><input type="radio" value="b">2.0</label>
+    <label><input type="radio" value="c">3.0</label>
+    <label><input type="radio" value="d">3.1</label>
+    <div class="explain"><span class="zh">2.0（2020-10）新增 Switching 章、IDE、Hot-Plug、持久性記憶體等；3.0 才加入多層 Switch 與 PBR，3.1 加入 TSP。</span><span class="en">2.0 (Oct 2020) added the Switching chapter, IDE, hot-plug, persistent memory and more; 3.0 brought multi-level switching and PBR, and 3.1 added TSP.</span></div>
   </div>
 </div>
-<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+
+<h2 id="media"><span class="zh">13. 投影片與教學影片</span><span class="en">13. Slides &amp; video</span></h2>
 <div class="media" data-slug="12-versions-perf-compliance"></div>
+
 </main>
 <nav class="toc"></nav>
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/glossary.js"></script>
 <script src="../assets/site.js"></script>
+<script>
+/* ---------- CXL bandwidth & outstanding-request estimator ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const T = (o) => Site.t(o);
+  function draw() {
+    const rate = +$('perf-rate').value, w = +$('perf-w').value;
+    const eff = +$('perf-eff').value, lat = +$('perf-lat').value;
+    $('perf-eff-v').textContent = eff + '%';
+    $('perf-lat-v').textContent = lat + ' ns';
+    const raw = rate * w / 8;                 // GB/s per direction
+    const lo = raw * 0.6, hi = raw * 0.9, est = raw * eff / 100;
+    const num = rate * w * eff * lat;             // est(B/ns) * lat = num / 800 bytes
+    const inflight = Math.floor((num + 51199) / 51200); // ceil(num / 800 / 64), integer math
+    const notes = [];
+    if (rate === 64) notes.push(T({ zh: '64 GT/s 一定是 PCIe Flit Mode → 256B Flit（PAM4）。', en: '64 GT/s always uses PCIe Flit Mode → 256B flits (PAM4).' }));
+    else notes.push(T({ zh: `${rate} GT/s：協商出 PCIe Flit Mode 用 256B Flit，否則用 68B Flit。`, en: `${rate} GT/s: 256B flits if PCIe Flit Mode was negotiated, otherwise 68B flits.` }));
+    if (w <= 2) notes.push(T({ zh: `x${w} 只會出現在降級模式；原生寬度是 x16、x8、x4。`, en: `x${w} occurs only as a degraded mode; native widths are x16, x8 and x4.` }));
+    if (rate < 32) notes.push(T({ zh: `${rate} GT/s 是降級速率；正常運作是 32 或 64 GT/s。`, en: `${rate} GT/s is a degraded rate; normal operation is 32 or 64 GT/s.` }));
+    if (eff < 60 || eff > 90) notes.push(T({ zh: '這個效率超出規格預期的 60–90% 範圍。', en: 'This efficiency is outside the spec\'s expected 60–90% range.' }));
+    const row = (k, v) => `<tr><td>${k}</td><td class="mono" style="white-space:nowrap">${v}</td></tr>`;
+    $('perf-out').innerHTML = `<div class="table-wrap"><table>
+      ${row(T({ zh: '原始線速（每方向）', en: 'Raw line rate (per direction)' }), `${rate} × ${w} ÷ 8 = <b>${raw.toFixed(1)} GB/s</b>`)}
+      ${row(T({ zh: '規格預期（CXL.cache／mem 60–90%）', en: 'Spec expectation (CXL.cache/mem 60–90%)' }), `${lo.toFixed(1)} – ${hi.toFixed(1)} GB/s`)}
+      ${row(T({ zh: `你的估計（${eff}%）`, en: `Your estimate (${eff}%)` }), `<b>${est.toFixed(1)} GB/s</b>`)}
+      ${row(T({ zh: '需要同時在路上的 64B 讀取（估計值 × 延遲）', en: '64B reads needed in flight (estimate × latency)' }), `${(num / 800).toLocaleString('en-US')} B ÷ 64 → <b>${inflight}</b>`)}
+    </table></div>` + notes.map(n => `<p class="txt-muted" style="margin:.2em 0;font-size:.9em">${n}</p>`).join('');
+    $('perf-hint').textContent = T({ zh: `原始 ${raw.toFixed(0)} GB/s`, en: `${raw.toFixed(0)} GB/s raw` });
+  }
+  ['perf-rate', 'perf-w', 'perf-eff', 'perf-lat'].forEach(id => $(id).addEventListener('input', draw));
+  Site.onLang(draw);
+  draw();
+})();
+</script>
 </body>
 </html>

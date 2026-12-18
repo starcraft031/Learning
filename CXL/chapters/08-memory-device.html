@@ -3,115 +3,529 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Type 3 記憶體裝置管理</title>
+<title>08 Type 3 記憶體裝置管理</title>
 <link rel="stylesheet" href="../assets/site.css">
 </head>
 <body data-root="../" data-page="chapter" data-ch="08">
-
 <div class="layout">
 <aside class="sidebar"></aside>
 <main class="content">
+
 <header class="ch-head">
-  <div class="kicker">CXL · CHAPTER 08</div>
+  <span class="kicker">CHAPTER 08</span>
   <h1><span class="zh">Type 3 記憶體裝置管理</span><span class="en">Managing Type 3 memory devices</span></h1>
-  <div class="ch-meta"><span class="pill">Rev 3.2</span><span class="pill spec">§8.2.8–8.2.10, 9.13.3</span></div>
+  <div class="ch-meta">
+    <span class="pill spec">CXL Spec Rev 3.2 · §8.1.11, §8.2.9–8.2.10, §9.13.3</span>
+    <span class="pill">⏱ 50 min</span>
+    <span class="pill"><span class="zh">先備：CXL 第 02 章（DVSEC、Register Locator）、第 05 章（HDM Decoder）、第 07 章（MLD、FM）</span><span class="en">Prereq: CXL Ch 02 (DVSECs, Register Locator), Ch 05 (HDM decoders), Ch 07 (MLDs, FM)</span></span>
+  </div>
 </header>
+
 <div class="box goals">
-  <div class="box-title"><span class="zh">學習目標</span><span class="en">Learning goals</span></div>
-  <ul>
-    <li><span class="zh">解釋「Identify 先釐清資源」與「分割與 Region 是不同層設定」如何影響本章案例。</span><span class="en">Explain how the first two concepts apply to the worked example.</span></li>
-    <li><span class="zh">用互動步驟找出案例的關鍵條件與結果。</span><span class="en">Use the walkthrough to identify the conditions and outcome.</span></li>
-    <li><span class="zh">在規格找到條件及交易流程，並回答查規格題。</span><span class="en">Locate the conditions and flow in the specification, then answer the lookup question.</span></li>
+  <div class="box-title">🎯 <span class="zh">學完本章，你能夠…</span><span class="en">After this chapter you can…</span></div>
+  <ul class="zh">
+    <li>從 Register Locator DVSEC 一路找到 CXL Device Registers，以及其中的 Primary Mailbox 與 Memory Device Status 暫存器。</li>
+    <li>按照 Mailbox 協定送出一個命令：檢查 Doorbell、寫 Command Register 與 Payload、按 Doorbell、讀 Return Code；並分辨背景命令。</li>
+    <li>讀懂 Identify Memory Device 與 Get／Set Partition Info 的容量欄位（以 256 MB 為單位），算出可分割容量與下次 Reset 後的配置。</li>
+    <li>說明 CDAT 提供什麼（DSMAS、DSLBIS），以及作業系統怎麼用它決定把記憶體放進哪個 NUMA 節點。</li>
+    <li>用五個 Event Log、Poison List 與 Memory Device Status 判斷裝置健康狀態。</li>
+    <li>走一遍 <span class="g">DCD</span> 的 Add Capacity 與 Release Capacity 流程：DC Region、DC Block、Extent List 與事件的角色。</li>
+  </ul>
+  <ul class="en">
+    <li>Follow the Register Locator DVSEC to the CXL Device Registers, and inside them to the primary mailbox and the Memory Device Status register.</li>
+    <li>Issue a command with the mailbox protocol: check the doorbell, write the Command register and payload, ring the doorbell, read the return code; and recognise background commands.</li>
+    <li>Read the capacity fields of Identify Memory Device and Get/Set Partition Info (in 256 MB units), and work out the partitionable capacity and the configuration after the next reset.</li>
+    <li>Explain what CDAT provides (DSMAS, DSLBIS) and how an OS uses it to place memory in a NUMA node.</li>
+    <li>Judge device health from the five event logs, the poison list and Memory Device Status.</li>
+    <li>Walk through the <span class="g">DCD</span> add-capacity and release-capacity flows: the roles of DC regions, DC blocks, the extent list and events.</li>
   </ul>
 </div>
-<div class="box tldr"><p class="zh">Mailbox 與命令集、CDAT、事件紀錄、Poison 管理與 Dynamic Capacity Device（DCD）。</p><p class="en">Mailboxes and command sets, CDAT, event records, poison management and Dynamic Capacity Devices (DCD).</p></div>
-<div class="box predict">
-  <div class="box-title"><span class="zh">先預測</span><span class="en">Predict first</span></div>
-  <p class="zh">一張 Type 3 卡回報 volatile 和 persistent 容量。何時能把這些容量視為可供核心使用的 region？</p><p class="en">A Type 3 card advertises both volatile and persistent capacity. When is that capacity usable by the OS as a region?</p>
+
+<div class="box tldr">
+  <div class="box-title">💡 <span class="zh">一句話總結</span><span class="en">In one sentence</span></div>
+  <p class="zh">CXL.mem 負責「讀寫記憶體」，而「管理記憶體裝置」靠的是另一條路：軟體透過 MMIO 裡的 <b>Mailbox</b> 送 2-byte Opcode 的命令，查容量（Identify、Partition Info）、讀健康與事件（Event Log、Poison List）、做清除（Sanitize），再用 <b>CDAT</b> 了解效能；CXL 3.0 起的 <b>DCD</b> 更讓容量以 Extent 為單位，透過事件與 Mailbox 命令動態增減，不必重置裝置。</p>
+  <p class="en">CXL.mem moves the data, but managing a memory device takes a different path: software sends commands with 2-byte opcodes through an MMIO <b>mailbox</b> to query capacity (Identify, Partition Info), read health and events (event logs, poison list) and clear media (Sanitize), and reads <b>CDAT</b> to learn performance; from CXL 3.0, a <b>DCD</b> also lets capacity grow and shrink in extents, through events and mailbox commands, without resetting the device.</p>
 </div>
-<h2 id="concept-1"><span class="zh">1. Identify 先釐清資源</span><span class="en">1. Identify the available resources</span></h2>
-<p class="zh">讀取裝置類型、支援的容量與配置，再確認軟體可用的命令及限制。規格版本和實際韌體能力需要一起記錄。</p><p class="en">Read device type, capacity, and configuration, then check available commands and limitations. Record both the specification baseline and actual firmware capabilities.</p>
-<h2 id="concept-2"><span class="zh">2. 分割與 Region 是不同層設定</span><span class="en">2. Partitions and regions are distinct settings</span></h2>
-<p class="zh">在支援分割的裝置上，partition 決定容量如何提供。Region 則將裝置的可用容量對映到主機位址空間。</p><p class="en">On a device with partitioning support, the partition controls how capacity is offered. A region maps usable device capacity into host address space.</p>
-<h2 id="concept-3"><span class="zh">3. 事件記錄補足健康資訊</span><span class="en">3. Event records add health information</span></h2>
-<p class="zh">分析容量及錯誤時，從 event logs、健康狀態及相關記錄找到症狀。命令完成碼可區分資料已傳回、尚待處理或未能完成。</p><p class="en">Inspect event logs, health status, and related records when diagnosing capacity or errors. Command return status helps distinguish completed, pending, and failed operations.</p>
-<h2 id="concept-4"><span class="zh">4. 媒體語意影響部署</span><span class="en">4. Media semantics affect deployment</span></h2>
-<p class="zh">Volatile 容量的內容會受失去供電影響。Persistent memory 的持久性還需要依平台持久化域、flush 規則和軟體配置判斷。</p><p class="en">Volatile memory loses data when power is removed. Persistence also depends on the platform persistence domain, flush rules, and software configuration.</p>
-<h3><span class="zh">容量變動、效能資料和媒體錯誤</span><span class="en">Capacity changes, performance data, and media errors</span></h3>
-<p class="zh">CDAT 可描述裝置記憶體範圍的效能屬性，作業系統可與其他平台資訊一起解讀。支援 DCD 時，依 §9.13.3 追蹤新增或移除的 extent，重新確認 region 容量。媒體錯誤與 Poison 則到第 10 章及第 12 章規格查恢復。</p><p class="en">CDAT describes performance attributes of device memory ranges. The OS can combine those attributes with platform information. For a DCD, follow added or removed extents under §9.13.3 and reassess region capacity. See course chapter 10 and spec Chapter 12 for media errors and poison.</p>
-<p><a href="https://docs.kernel.org/driver-api/cxl/platform/cdat.html">Linux Coherent Device Attribute Table</a></p>
-<h2 id="walkthrough"><span class="zh">5. 互動案例</span><span class="en">5. Interactive walkthrough</span></h2>
-<div class="widget lesson-trace" data-lesson-trace>
-  <div class="w-head"><span class="zh">逐步驗證預測</span><span class="en">Check your prediction step by step</span></div>
+
+<div class="box predict">
+  <div class="box-title">🤔 <span class="zh">先預測</span><span class="en">Predict first</span></div>
+  <p class="zh">一張 Type 3 卡回報 Identify Memory Device：Total Capacity = 100h、Volatile Only = 40h、Persistent Only = 0、Partition Alignment = 4h（單位都是 256 MB）。目前 Active Volatile = 16 GB。軟體送 Set Partition Info，Volatile Capacity = 30h，<b>Immediate 旗標為 0</b>。<b>現在 OS 可以用多少揮發性容量？下一次 Reset 之後呢？</b>寫下答案，到第 4 節對照。</p>
+  <p class="en">A Type 3 card reports in Identify Memory Device: Total Capacity = 100h, Volatile Only = 40h, Persistent Only = 0, Partition Alignment = 4h (all in 256 MB units). Active volatile capacity is currently 16 GB. Software sends Set Partition Info with Volatile Capacity = 30h and the <b>Immediate flag clear</b>. <b>How much volatile capacity can the OS use now, and after the next reset?</b> Write down your answer and check it in section 4.</p>
+</div>
+
+<h2 id="path"><span class="zh">1. 兩條路：資料走 CXL.mem，管理走 Mailbox</span><span class="en">1. Two paths: data over CXL.mem, management through the mailbox</span></h2>
+<p class="zh">第 04、05 章看的是資料路徑：主機設定沿路的 HDM Decoder：Host Bridge 與 Switch 的 Decoder 依 HPA 路由，端點裝置的 Decoder 再把 HPA 轉成 DPA，再用 CXL.mem 的 M2S／S2M 訊息讀寫。但記憶體裝置還需要被<b>管理</b>：有多少容量、怎麼切成揮發與非揮發、媒體健不健康、哪裡壞了、要不要清除、韌體怎麼更新。這些都不走 CXL.mem，而是走 CXL.io 上的 MMIO 暫存器，核心就是 <b>Mailbox</b>。</p>
+<p class="en">Chapters 04 and 05 covered the data path: the host programs the HDM decoders along the path, where host-bridge and switch decoders route by HPA and the endpoint decoder translates HPA to DPA, and the host reads or writes with CXL.mem M2S/S2M messages. But a memory device also has to be <b>managed</b>: how much capacity, how it splits into volatile and persistent, whether the media is healthy, where it is bad, whether to erase it, how to update firmware. None of that uses CXL.mem; it uses MMIO registers over CXL.io, and the heart of it is the <b>mailbox</b>.</p>
+<p class="zh">軟體怎麼找到這些暫存器（§8.1.9、§8.2.9）：</p>
+<p class="en">How software finds those registers (§8.1.9, §8.2.9):</p>
+<ol class="zh">
+  <li>新版軟體先找 PCIe 的 <b>MMIO Register Block Locator（MRBL）</b>，看有沒有 Block Identifier = 01h 的 <b>MCAP Array</b>；沒有的話，再到 CXL 的 <b>Register Locator DVSEC</b> 找 <b>Register Block Identifier = 03h（CXL Device Registers）</b>。兩者都會指出它在哪個 BAR（BIR）、偏移多少（§8.2.9、圖 8-12）。</li>
+  <li>CXL Device Registers 一開頭是 <b>CXL Device Capabilities Array Register</b>，後面跟著一排 Capability Header，每個 Header 有 Capability ID、Version、Offset、Length。</li>
+  <li>依 Capability ID 找到需要的結構：<b>0001h Device Status</b>（必要）、<b>0002h Primary Mailbox</b>（必要）、<b>0003h Secondary Mailbox</b>（選配）、<b>4000h Memory Device Status</b>（記憶體裝置必要）。</li>
+</ol>
+<ol class="en">
+  <li>Updated software first checks the PCIe <b>MMIO Register Block Locator (MRBL)</b> for a block with identifier 01h, the <b>MCAP Array</b>; failing that, it uses the CXL <b>Register Locator DVSEC</b> entry with <b>Register Block Identifier = 03h (CXL Device Registers)</b>. Either one gives the BAR (BIR) and offset (§8.2.9, Figure 8-12).</li>
+  <li>The CXL Device Registers start with the <b>CXL Device Capabilities Array Register</b>, followed by capability headers, each with a capability ID, version, offset and length.</li>
+  <li>Use the capability ID to find the structure you need: <b>0001h Device Status</b> (mandatory), <b>0002h Primary Mailbox</b> (mandatory), <b>0003h Secondary Mailbox</b> (optional), <b>4000h Memory Device Status</b> (mandatory for memory devices).</li>
+</ol>
+<figure>
+<div class="fig">
+<svg viewBox="0 0 760 250" role="img" aria-label="Register discovery from DVSEC to mailbox">
+  <defs><marker id="m81" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="c-acc"/></marker></defs>
+  <g font-size="12" text-anchor="middle">
+    <rect x="10" y="20" width="170" height="70" rx="9" class="tl" stroke-width="2"/><text x="95" y="44" class="txt" font-weight="700">Config Space</text><text x="95" y="62" class="txt-muted">Register Locator DVSEC</text><text x="95" y="78" class="txt-muted">Block ID 03h · BIR · offset</text>
+    <rect x="230" y="20" width="170" height="70" rx="9" class="sw" stroke-width="2"/><text x="315" y="44" class="txt" font-weight="700">BAR (MMIO)</text><text x="315" y="62" class="txt-muted">CXL Device Registers</text><text x="315" y="78" class="txt-muted">Capabilities Array @00h</text>
+    <rect x="450" y="10" width="300" height="230" rx="10" class="fill-panel stroke-line" stroke-width="1.5"/>
+    <text x="600" y="30" class="txt" font-weight="700">Capability headers → structures</text>
+    <rect x="465" y="42" width="270" height="34" rx="6" class="fill-soft stroke-line"/><text x="600" y="64" class="txt">0001h Device Status (Event Status)</text>
+    <rect x="465" y="84" width="270" height="34" rx="6" class="phy" stroke-width="1.5"/><text x="600" y="106" class="txt" font-weight="700">0002h Primary Mailbox</text>
+    <rect x="465" y="126" width="270" height="34" rx="6" class="fill-soft stroke-line"/><text x="600" y="148" class="txt">0003h Secondary Mailbox (optional)</text>
+    <rect x="465" y="168" width="270" height="34" rx="6" class="dll" stroke-width="1.5"/><text x="600" y="190" class="txt">4000h Memory Device Status</text>
+    <text x="600" y="226" class="txt-muted" font-size="11">8000h–FFFFh: vendor specific</text>
+  </g>
+  <g class="s-acc" stroke-width="2.5" fill="none"><path d="M180 55 L222 55" marker-end="url(#m81)"/><path d="M400 55 L442 55" marker-end="url(#m81)"/></g>
+  <text x="200" y="150" class="txt-muted" font-size="11.5" text-anchor="middle">CXL.mem: HPA → HDM decoder → DPA (data)</text>
+  <text x="200" y="172" class="txt-muted" font-size="11.5" text-anchor="middle">CXL.io MMIO: mailbox commands (management)</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 8-1　從 Register Locator DVSEC（或 PCIe MRBL 的 MCAP Array）找到 CXL Device Registers，再依 Capability ID 找到 Mailbox 與狀態暫存器（§8.1.9、§8.2.9.1–8.2.9.2、Table 8-44、Table 8-47）。</span><span class="en">Figure 8-1. From the Register Locator DVSEC to the CXL Device Registers, then by capability ID to the mailbox and status registers (§8.1.9, §8.2.9.1–8.2.9.2, Tables 8-44 and 8-47).</span></figcaption>
+</figure>
+<p class="zh">Mailbox 不是唯一的命令入口。CXL 把「能接收命令的介面」統稱為 <b>CCI（Component Command Interface）</b>：MMIO 上的 Mailbox 是一種，透過 MCTP（例如 SMBus／I3C 帶外管理，或 PCIe VDM）的是另一種。同一組命令可以從不同 CCI 送進來，但每個 CCI 支援哪些命令可能不同（§7.6.3、§9.20–9.20.1、§8.2.10）。</p>
+<p class="en">The mailbox is not the only way in. CXL calls any interface that accepts commands a <b>CCI (Component Command Interface)</b>: the MMIO mailbox is one, and MCTP-based interfaces (for example out-of-band management over SMBus/I3C, or PCIe VDMs) are another. The same commands can arrive through different CCIs, but each CCI may support a different subset (§7.6.3, §9.20–9.20.1, §8.2.10).</p>
+
+<h2 id="mailbox"><span class="zh">2. Mailbox：一次一個命令的信箱</span><span class="en">2. The mailbox: one command at a time</span></h2>
+<p class="zh">CXL 3.2 的 Mailbox 建立在 PCIe 的 <b>MMIO Mailbox（MMB）</b>定義上，CXL 再加上自己的欄位（§8.2.9.4）。暫存器排列如下（偏移相對於 Mailbox 結構起點）：</p>
+<p class="en">In CXL 3.2 the mailbox is built on the PCIe <b>MMIO Mailbox (MMB)</b> definition, with CXL-defined fields added (§8.2.9.4). The layout, relative to the start of the mailbox structure:</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">偏移</span><span class="en">Offset</span></th><th><span class="zh">暫存器</span><span class="en">Register</span></th><th><span class="zh">重要欄位</span><span class="en">Key fields</span></th></tr>
+<tr><td class="mono">+00h</td><td>MB Capabilities</td><td><span class="zh">[4:0] Payload Size（2<sup>n</sup> bytes，256 B～1 MB）；[5] Doorbell Interrupt Capable；[6] Background Command Complete Interrupt Capable；[22:19] Type（1h = Memory Device 命令、2h = FM API 命令）</span><span class="en">[4:0] Payload Size (2<sup>n</sup> bytes, 256 B to 1 MB); [5] doorbell interrupt capable; [6] background-command-complete interrupt capable; [22:19] Type (1h = memory device commands, 2h = FM API commands)</span></td></tr>
+<tr><td class="mono">+04h</td><td>MB Control</td><td><span class="zh">[0] <b>Doorbell</b>；[1] Doorbell Interrupt 啟用；[2] Background Command Complete Interrupt 啟用</span><span class="en">[0] <b>Doorbell</b>; [1] doorbell interrupt enable; [2] background-command-complete interrupt enable</span></td></tr>
+<tr><td class="mono">+08h</td><td>Command</td><td><span class="zh">[15:0] <b>Command Opcode</b>；[36:16] <b>Payload Length</b>（bytes）</span><span class="en">[15:0] <b>Command Opcode</b>; [36:16] <b>Payload Length</b> (bytes)</span></td></tr>
+<tr><td class="mono">+10h</td><td>MB Status</td><td><span class="zh">[0] Background Operation；[47:32] <b>Return Code</b>；[63:48] Vendor Specific Extended Status</span><span class="en">[0] Background Operation; [47:32] <b>Return Code</b>; [63:48] vendor-specific extended status</span></td></tr>
+<tr><td class="mono">+18h</td><td>Background Command Status</td><td><span class="zh">[15:0] Opcode；[22:16] Percentage Complete（0–100）；[47:32] Return Code</span><span class="en">[15:0] opcode; [22:16] percentage complete (0–100); [47:32] return code</span></td></tr>
+<tr><td class="mono">+20h</td><td>Command Payload</td><td><span class="zh">輸入與輸出 Payload 共用這塊區域</span><span class="en">input and output payloads share this area</span></td></tr>
+</table></div>
+<p class="zh">送一個命令的步驟（PCIe §6.35，CXL §8.2.9.4 沿用）：</p>
+<p class="en">Issuing one command (PCIe §6.35, which CXL §8.2.9.4 follows):</p>
+<ol class="zh">
+  <li><b>確認可以送</b>：等 MB Control 的 Doorbell 為 0。Conventional Reset 後要先確認 Mailbox 已就緒（Memory Device Status 的 Mailbox Interfaces Ready，以及支援時 PCIe 的 MMB Ready）。</li>
+  <li><b>寫命令</b>：寫 Command Register（Opcode、Payload Length，以及 [63:48] 的 Opcode Vendor ID），有輸入就寫進 Payload 區。</li>
+  <li><b>按 Doorbell</b>：把 Doorbell 設 1，從此裝置擁有 Mailbox。</li>
+  <li><b>等完成</b>：輪詢 Doorbell 回到 0，或等 Doorbell 中斷。Doorbell 必須在 <b>2 秒</b>內清除（背景命令也是：2 秒內回 Background Command Started 並清 Doorbell）。</li>
+  <li><b>讀結果</b>：從 MB Status 讀 Return Code；<b>重新讀 Command Register 的 Payload Length</b>（裝置已改寫成輸出長度），再從 Payload 區讀那麼多位元組。</li>
+</ol>
+<ol class="en">
+  <li><b>Make sure it is free</b>: wait for the Doorbell in MB Control to read 0. After a conventional reset, first confirm the mailbox is ready (Mailbox Interfaces Ready in Memory Device Status, and PCIe MMB Ready when supported).</li>
+  <li><b>Write the command</b>: write the Command register (opcode, payload length, and the Opcode Vendor ID in [63:48]) and, if there is input, the payload area.</li>
+  <li><b>Ring the doorbell</b>: set Doorbell to 1; the device now owns the mailbox.</li>
+  <li><b>Wait</b>: poll for Doorbell to return to 0, or take the doorbell interrupt. The doorbell must clear within <b>2 seconds</b> (background commands too: they return Background Command Started and clear it within that time).</li>
+  <li><b>Read the result</b>: the return code from MB Status; <b>reread the Payload Length</b> in the Command register (the device has rewritten it with the output length), then read that many bytes from the payload area.</li>
+</ol>
+<p class="zh">超過 2 秒的工作（例如 Sanitize、Scan Media、韌體傳輸後的啟用）要用<b>背景命令</b>：裝置立刻回 <span class="mono">0001h Background Command Started</span>、清掉 Doorbell，之後在 Background Command Status 裡更新進度（建議每秒至少一次），完成時填入最終 Return Code，若有啟用還會發中斷。規則是：<b>同時只能有一個背景命令</b>，再送第二個會得到 <span class="mono">0006h Busy</span>；但裝置被強烈建議在背景執行期間繼續接受一般命令。背景命令不會跨越 Conventional Reset 繼續執行；只有 Primary Mailbox 能送背景命令（§8.2.9.4）。</p>
+<p class="en">Work that takes longer than 2 seconds (Sanitize, Scan Media, firmware activation and so on) runs as a <b>background command</b>: the device immediately returns <span class="mono">0001h Background Command Started</span> and clears the doorbell, then updates progress in Background Command Status (recommended at least once per second) and fills in the final return code when done, with an interrupt if enabled. The rule: <b>only one background command at a time</b>; a second one gets <span class="mono">0006h Busy</span>, though devices are strongly recommended to keep accepting ordinary commands meanwhile. Background commands do not continue across a conventional reset, and only the primary mailbox may issue them (§8.2.9.4).</p>
+<div class="table-wrap"><table>
+<tr><th>Return Code</th><th><span class="zh">意義</span><span class="en">Meaning</span></th><th>Return Code</th><th><span class="zh">意義</span><span class="en">Meaning</span></th></tr>
+<tr><td class="mono">0000h</td><td>Success</td><td class="mono">0007h</td><td>Media Disabled</td></tr>
+<tr><td class="mono">0001h</td><td>Background Command Started</td><td class="mono">000Eh</td><td>Invalid Handle</td></tr>
+<tr><td class="mono">0002h</td><td>Invalid Input</td><td class="mono">000Fh</td><td>Invalid Physical Address</td></tr>
+<tr><td class="mono">0003h</td><td>Unsupported</td><td class="mono">0010h</td><td>Inject Poison Limit Reached</td></tr>
+<tr><td class="mono">0004h</td><td>Internal Error</td><td class="mono">0015h</td><td>Unsupported Mailbox or CCI</td></tr>
+<tr><td class="mono">0005h</td><td>Retry Required</td><td class="mono">0016h</td><td>Invalid Payload Length</td></tr>
+<tr><td class="mono">0006h</td><td>Busy</td><td class="mono">001Eh</td><td>Invalid Extent List</td></tr>
+</table></div>
+<p class="zh">Primary 與 Secondary 的分工（§8.2.9.4.1–8.2.9.4.2）：Primary Mailbox 必須實作，支援這個元件在這個 CCI 上提供的命令（但通用 Identify 0001h 在兩個 Mailbox 都禁止，記憶體裝置用 4000h）；平台要確保同一時間只有一個軟體擁有它，通常開機時是 BIOS、交接後是 OS。Secondary Mailbox 是選配，給 OS 擁有 Primary 時仍要處理事件的平台韌體使用，只支援部分命令、不支援背景命令與中斷；哪些命令可用，看 Command Effects Log 裡的 Secondary Mailbox Supported 旗標。</p>
+<p class="en">Primary vs secondary (§8.2.9.4.1–8.2.9.4.2): the primary mailbox is mandatory and supports the commands the component offers on that CCI (though the generic Identify, 0001h, is prohibited on both mailboxes; memory devices use 4000h); the platform must ensure only one software entity owns it at a time, typically the BIOS at boot and the OS after handoff. The secondary mailbox is optional, meant for platform firmware that handles events while the OS owns the primary; it supports only a subset of commands and no background commands or interrupts. Which commands are allowed is shown by the Secondary Mailbox Supported flag in the Command Effects Log.</p>
+
+<h2 id="cmds"><span class="zh">3. 命令集：2-byte Opcode 的分區</span><span class="en">3. Command sets: how the 2-byte opcode space is split</span></h2>
+<p class="zh">每個命令由 <b>2-byte Opcode</b> 加上 CXL Vendor ID（1E98h，舊相容值 0000h）識別。高位元組是 Command Set、低位元組是 Command（§8.2.10）：</p>
+<p class="en">Every command is identified by a <b>2-byte opcode</b> plus the CXL Vendor ID (1E98h, or legacy 0000h). The high byte is the command set and the low byte the command (§8.2.10):</p>
+<ul class="zh">
+  <li><span class="mono">0000h–3FFFh</span>：通用命令，實際支援哪些依元件與 CCI 而定（Events、Firmware Update、Timestamp、Logs、Features、Maintenance…）。</li>
+  <li><span class="mono">4000h–BFFFh</span>：依 Mailbox 的 Type 而定：Type 1h 是 <b>Memory Device 命令</b>，Type 2h 是 <b>FM API 命令</b>。兩組共用編號空間，所以同一個 Opcode 在不同 Type 的 Mailbox 意義不同。</li>
+  <li><span class="mono">C000h–FFFFh</span>：廠商自訂。</li>
+</ul>
+<ul class="en">
+  <li><span class="mono">0000h–3FFFh</span>: generic commands; which ones are supported depends on the component and the CCI (Events, Firmware Update, Timestamp, Logs, Features, Maintenance…).</li>
+  <li><span class="mono">4000h–BFFFh</span>: depends on the mailbox Type: Type 1h means <b>memory device commands</b>, Type 2h <b>FM API commands</b>. They share the number space, so one opcode means different things on mailboxes of different types.</li>
+  <li><span class="mono">C000h–FFFFh</span>: vendor specific.</li>
+</ul>
+<p class="zh">Opcode 本身隱含主版本：命令只能以向後相容的方式演進（把保留欄位定義成新功能、在尾端追加欄位）；若要不相容的改變，就定義新 Opcode。所以接收端收到較短的輸入 Payload 時，只要達到該命令的最小長度，就把缺的尾端當 0 處理。</p>
+<p class="en">The opcode carries an implicit major version: a command may only evolve compatibly (defining reserved fields, appending fields); an incompatible change gets a new opcode. That is why a receiving component treats the missing tail of a shorter input payload as zero, provided the input meets the command's minimum length.</p>
+<div class="table-wrap"><table>
+<tr><th>Opcode</th><th><span class="zh">命令</span><span class="en">Command</span></th><th><span class="zh">做什麼</span><span class="en">What it does</span></th></tr>
+<tr><td class="mono">0001h</td><td>Identify</td><td><span class="zh">通用：Vendor、Device、元件類型</span><span class="en">generic: vendor, device, component type</span></td></tr>
+<tr><td class="mono">0100h / 0101h</td><td>Get / Clear Event Records</td><td><span class="zh">讀事件、用 Handle 清除</span><span class="en">read events, clear them by handle</span></td></tr>
+<tr><td class="mono">0400h / 0401h</td><td>Get Supported Logs / Get Log</td><td><span class="zh">例如讀 <b>CEL（Command Effects Log）</b>，得知裝置支援哪些命令與副作用</span><span class="en">e.g. read the <b>CEL (Command Effects Log)</b> to learn which commands exist and their effects</span></td></tr>
+<tr><td class="mono">4000h</td><td>Identify Memory Device</td><td><span class="zh">容量、Event Log 大小、Poison 能力</span><span class="en">capacity, event log sizes, poison capabilities</span></td></tr>
+<tr><td class="mono">4100h / 4101h</td><td>Get / Set Partition Info</td><td><span class="zh">揮發／非揮發的分割</span><span class="en">volatile/persistent split</span></td></tr>
+<tr><td class="mono">4200h</td><td>Get Health Info</td><td><span class="zh">健康狀態、壽命、溫度、Dirty Shutdown Count</span><span class="en">health status, life used, temperature, dirty shutdown count</span></td></tr>
+<tr><td class="mono">4300h–4305h</td><td>Get Poison List、Inject／Clear Poison、Scan Media</td><td><span class="zh">媒體錯誤管理</span><span class="en">media error management</span></td></tr>
+<tr><td class="mono">4400h / 4401h</td><td>Sanitize / Secure Erase</td><td><span class="zh">清除使用者資料（Sanitize 在背景執行，Secure Erase 是同步命令）</span><span class="en">erase user data (Sanitize runs in the background; Secure Erase is synchronous)</span></td></tr>
+<tr><td class="mono">4800h–4803h</td><td><span class="zh">Dynamic Capacity 系列</span><span class="en">Dynamic Capacity commands</span></td><td><span class="zh">DCD 設定、Extent List、Add 回應、Release</span><span class="en">DCD configuration, extent list, add response, release</span></td></tr>
+</table></div>
+<p class="zh"><b>CEL</b> 是探索裝置能力的起點：它回報被查詢的 CCI 支援哪些命令，以及每個命令可能的 <b>Command Effects</b>（例如「Reset 後生效的設定變更」「立即的資料變更」）。Secondary Mailbox 回傳的是 Primary 的 CEL，再用旗標標出自己支援的命令。哪些命令開放給使用者空間，則是 OS 的政策（§8.2.9.4.2、§8.2.10.5.2.1）。</p>
+<p class="en">The <b>CEL</b> is where capability discovery starts: it reports which commands the queried CCI supports and each command's possible <b>command effects</b> (for example "configuration change after reset" or "immediate data change"). The secondary mailbox returns the primary's CEL and flags the commands it supports itself. Which commands reach user space is OS policy (§8.2.9.4.2, §8.2.10.5.2.1).</p>
+
+<div class="widget" id="mb">
+  <div class="w-head">📬 <span class="zh">Mailbox 主控台</span><span class="en">Mailbox console</span><span class="hint" id="mb-hint"></span></div>
   <div class="w-body">
-    <div class="fig"><svg viewBox="0 0 690 116" aria-hidden="true"><path d="M115 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="0"><rect x="39" y="23" width="72" height="72" rx="16" class="tl" stroke-width="3"/><text x="75" y="71" text-anchor="middle" class="txt t-mono" font-size="33">1</text></g><path d="M295 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="1"><rect x="219" y="23" width="72" height="72" rx="16" class="dll" stroke-width="3"/><text x="255" y="71" text-anchor="middle" class="txt t-mono" font-size="33">2</text></g><path d="M475 59h100m-12-9 12 9-12 9" class="s-muted" fill="none" stroke-width="3"/><g data-node="2"><rect x="399" y="23" width="72" height="72" rx="16" class="phy" stroke-width="3"/><text x="435" y="71" text-anchor="middle" class="txt t-mono" font-size="33">3</text></g><g data-node="3"><rect x="579" y="23" width="72" height="72" rx="16" class="sw" stroke-width="3"/><text x="615" y="71" text-anchor="middle" class="txt t-mono" font-size="33">4</text></g></svg></div>
+    <div class="w-controls" style="flex-wrap:wrap">
+      <label><span class="zh">命令</span><span class="en">Command</span> <select id="mb-cmd"></select></label>
+      <button class="btn primary" id="mb-send"><span class="zh">送出</span><span class="en">Send</span></button>
+      <button class="btn" id="mb-tick">⏱ <span class="zh">經過 1 秒</span><span class="en">1 s passes</span></button>
+      <button class="btn" id="mb-reset">↺</button>
+    </div>
+    <div id="mb-regs" class="mono" style="font-size:.85rem;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px;margin:.5em 0"></div>
+    <div id="mb-out"></div>
+    <div class="w-log" id="mb-log" style="max-height:220px;overflow:auto"></div>
+  </div>
+</div>
+<p class="zh">試試看：先送 Sanitize，再送一次 Sanitize（得到 Busy），接著送 Identify（背景執行中仍可處理），再送 Get Poison List（媒體被 Sanitize 停用，得到 Media Disabled）。按幾次「經過 1 秒」看 Background Command Status 的進度。按 ↺ 重來後，也可以先 Get Event Records 拿到 Handle，再 Clear 兩次，第二次會得到 Invalid Handle。</p>
+<p class="en">Try it: send Sanitize, then Sanitize again (Busy), then Identify (still served during the background operation), then Get Poison List (media is disabled by Sanitize, so Media Disabled). Press "1 s passes" a few times and watch Background Command Status. After ↺, you can also get event records to learn a handle, then clear it twice; the second clear returns Invalid Handle.</p>
+
+<h2 id="capacity"><span class="zh">4. 容量：Identify 與 Partition Info</span><span class="en">4. Capacity: Identify and Partition Info</span></h2>
+<p class="zh"><b>Identify Memory Device（4000h）</b>回報容量，全部以 <b>256 MB</b> 為單位（§8.2.10.9.1.1）。HDM_Count 為 01b 或 10b 的裝置，要等 DVSEC 的 <b>Memory_Info_Valid</b> 設起來，這些數字（以及 Partition Info、CDAT）才有效：</p>
+<p class="en"><b>Identify Memory Device (4000h)</b> reports capacity, all in units of <b>256 MB</b> (§8.2.10.9.1.1). On a device with HDM_Count = 01b or 10b, these values (and Partition Info and CDAT) are valid only once <b>Memory_Info_Valid</b> is set in the DVSEC:</p>
+<ul class="zh">
+  <li><b>Total Capacity</b>：可用總容量。</li>
+  <li><b>Volatile Only Capacity</b> 與 <b>Persistent Only Capacity</b>：只能當揮發／只能當非揮發的部分。</li>
+  <li>剩下的 <b>可分割容量 = Total − Volatile Only − Persistent Only</b>，可以由軟體決定切多少給揮發、多少給非揮發。</li>
+  <li><b>Partition Alignment</b>：切割必須對齊的粒度；為 0 表示不支援分割。</li>
+  <li>另外還有四個 Event Log 的容量、LSA 大小、Poison List 最大筆數、Inject Poison 上限、DC Event Log 大小等。</li>
+</ul>
+<ul class="en">
+  <li><b>Total Capacity</b>: total usable capacity.</li>
+  <li><b>Volatile Only</b> and <b>Persistent Only Capacity</b>: the parts usable only as volatile or only as persistent.</li>
+  <li>The rest, <b>partitionable capacity = Total − Volatile Only − Persistent Only</b>, can be split by software between volatile and persistent.</li>
+  <li><b>Partition Alignment</b>: the granularity a split must align to; 0 means partitioning is not supported.</li>
+  <li>Plus the sizes of the four event logs, the LSA size, the poison list maximum, the inject-poison limit, the DC event log size and more.</li>
+</ul>
+<p class="zh"><b>Get Partition Info（4100h）</b>回報 <b>Active</b>（目前生效）與 <b>Next</b>（下次 Reset 才生效）的揮發與非揮發容量。<b>Set Partition Info（4101h）</b>設定可分割容量中給揮發的大小，其餘歸非揮發；<b>Flags bit 0 = Immediate</b> 為 1 表示立刻要求變更，為 0 則變成 Next 配置，等下次 Reset（依 CEL 裡的 Command Effects）才生效。注意：改變非揮發容量大小<b>會失去已存的資料</b>；不對齊 Partition Alignment 回 Invalid Input；沒有可分割容量回 Unsupported（§8.2.10.9.2）。</p>
+<p class="en"><b>Get Partition Info (4100h)</b> reports the <b>Active</b> (in effect now) and <b>Next</b> (effective after the next reset) volatile and persistent capacities. <b>Set Partition Info (4101h)</b> sets how much of the partitionable capacity is volatile, the rest becoming persistent; <b>Flags bit 0 = Immediate</b> set requests the change now, and clear makes it the Next configuration, taking effect at the next reset (as given by the command effects in the CEL). Note: changing the persistent size <b>loses the stored data</b>; misalignment returns Invalid Input, and no partitionable capacity returns Unsupported (§8.2.10.9.2).</p>
+<div class="box ok">
+  <div class="box-title">✅ <span class="zh">對照你的預測</span><span class="en">Check your prediction</span></div>
+  <p class="zh">Total 100h × 256 MB = 64 GB；Volatile Only 40h = 16 GB；可分割 = 100h − 40h − 0 = C0h = 48 GB。Volatile Capacity = 30h（= 12 GB）是 4h 的倍數，對齊合法。<b>現在</b>：Immediate = 0，所以 Active 不變，OS 仍只有 <b>16 GB</b> 揮發容量；Get Partition Info 的 Next Volatile 會顯示 16 + 12 = <b>28 GB</b>、Next Persistent = 36 GB。<b>下次 CEL 所標示類型的 Reset 之後</b>才變成 28 GB 揮發、36 GB 非揮發，原本非揮發區的資料會失去。之後 OS 還要用 HDM Decoder 與 Region 把容量映射進 HPA，才真的能用。</p>
+  <p class="en">Total 100h × 256 MB = 64 GB; Volatile Only 40h = 16 GB; partitionable = 100h − 40h − 0 = C0h = 48 GB. Volatile Capacity = 30h (= 12 GB) is a multiple of 4h, so it is aligned. <b>Now</b>: Immediate = 0, so Active is unchanged and the OS still has <b>16 GB</b> of volatile capacity; Get Partition Info shows Next Volatile = 16 + 12 = <b>28 GB</b> and Next Persistent = 36 GB. <b>After the next reset of a type indicated by the CEL</b> it becomes 28 GB volatile and 36 GB persistent, and the old persistent data is lost. The OS still has to map the capacity into HPA space with HDM decoders and a region before it is usable.</p>
+</div>
+<p class="zh">非揮發容量還有 <b>LSA（Label Storage Area）</b>：Get LSA／Set LSA（4102h／4103h）讀寫一塊標籤區；格式與更新規則由 CXL 規格定義，主機軟體負責解讀與維護，用來記錄 Region 與 Namespace 怎麼組成，讓重開機後能重建同樣的配置（§9.13.2）。</p>
+<p class="en">Persistent capacity also comes with the <b>LSA (Label Storage Area)</b>: Get LSA / Set LSA (4102h/4103h) read and write a label area whose format and update rules the CXL spec defines and host software interprets and maintains, recording how regions and namespaces are built so the same layout can be rebuilt after reboot (§9.13.2).</p>
+
+<h2 id="cdat"><span class="zh">5. CDAT：裝置自己描述效能</span><span class="en">5. CDAT: the device describes its own performance</span></h2>
+<p class="zh">OS 需要知道 CXL 記憶體的親和性與效能，才能決定 NUMA 節點與位址視窗。<span class="g">CDAT</span>（Coherent Device Attribute Table）是裝置自己提供的一張表，透過 <b>Table Access DOE</b>（§8.1.11）讀出。重要結構：</p>
+<p class="en">An OS needs CXL memory's affinity and performance to pick a NUMA node and an address window. <span class="g">CDAT</span> (Coherent Device Attribute Table) is a table the device provides about itself, read through the <b>Table Access DOE</b> (§8.1.11). Key structures:</p>
+<ul class="zh">
+  <li><b>DSMAS</b>（Device Scoped Memory Affinity Structure）：一段 DPA 範圍與它的屬性（例如是否非揮發、是否為 Dynamic Capacity）。</li>
+  <li><b>DSLBIS</b>（Device Scoped Latency and Bandwidth Information）：每個 DSMAS 範圍的延遲與頻寬。</li>
+  <li><b>DSEMTS</b>：每個範圍建議的 EFI 記憶體類型與屬性（例如 EfiConventionalMemory，可加上 EFI_MEMORY_SP「特定用途」屬性，或標成不可用）。</li>
+  <li>Switch 也有自己的 CDAT（SSLBIS），描述 Port 之間的延遲與頻寬。</li>
+</ul>
+<ul class="en">
+  <li><b>DSMAS</b> (Device Scoped Memory Affinity Structure): a DPA range and its attributes (for example persistent, or Dynamic Capacity).</li>
+  <li><b>DSLBIS</b> (Device Scoped Latency and Bandwidth Information): latency and bandwidth for each DSMAS range.</li>
+  <li><b>DSEMTS</b>: the suggested EFI memory type and attributes for each range (for example EfiConventionalMemory, optionally with the EFI_MEMORY_SP specific-purpose attribute, or marked unusable).</li>
+  <li>Switches have their own CDAT (SSLBIS) describing port-to-port latency and bandwidth.</li>
+</ul>
+<p class="zh">親和性用 SRAT 的 Proximity Domain 表達。效能則沿路徑計算：平台 ACPI（HMAT／Generic Port）給到 Root Port 的部分，Switch 的 SSLBIS 給中間段，裝置的 DSLBIS 給最後一段，再加上 Link 本身；<b>延遲相加，頻寬取最小的瓶頸</b>。選位址視窗時，軟體把 Root Port 到裝置的效能數字交給平台的 <b>_DSM</b>，依它建議的 QoS Throttling Group 挑相容的 CFMWS（第 05 章、§9.18.1.3、§9.18.3.1）。若媒體故障造成容量下降：在 Memory_Info_Valid 之前，直接回報縮小的 DSMAS 範圍；之後、Memory_Active 之前，則在 DSEMTS 把壞掉的範圍標成不可用，並遞增 CDAT 序號（§9.13.4）。</p>
+<p class="en">Affinity is expressed with SRAT proximity domains. Performance is computed along the path: platform ACPI (HMAT/Generic Port) up to the root port, switch SSLBIS for the middle, device DSLBIS for the last hop, plus the link itself; <b>latencies add, and bandwidth is the smallest bottleneck</b>. To choose an address window, software passes the root-port-to-device metrics to the platform <b>_DSM</b> and uses the QoS Throttling Group it recommends to pick a compatible CFMWS (Chapter 05, §9.18.1.3, §9.18.3.1). If capacity degrades after a media failure: before Memory_Info_Valid, the device simply reports the reduced DSMAS range; after that but before Memory_Active, it marks the bad range unusable in DSEMTS and increments the CDAT sequence number (§9.13.4).</p>
+
+<h2 id="health"><span class="zh">6. 健康與事件</span><span class="en">6. Health and events</span></h2>
+<p class="zh">第一眼先看 <b>Memory Device Status Register</b>（Capability 4000h，§8.2.9.5.1.1），不必送命令就能讀：</p>
+<p class="en">The first thing to look at is the <b>Memory Device Status register</b> (capability 4000h, §8.2.9.5.1.1), readable without any command:</p>
+<div class="table-wrap"><table>
+<tr><th><span class="zh">位元</span><span class="en">Bits</span></th><th><span class="zh">欄位</span><span class="en">Field</span></th><th><span class="zh">意義</span><span class="en">Meaning</span></th></tr>
+<tr><td class="mono">0</td><td>Device Fatal</td><td><span class="zh">裝置遇到致命錯誤，建議更換或廠商方式復原</span><span class="en">fatal error; replacement or vendor recovery recommended</span></td></tr>
+<tr><td class="mono">1</td><td>FW Halt</td><td><span class="zh">韌體錯誤、無回應</span><span class="en">firmware error, not responding</span></td></tr>
+<tr><td class="mono">3:2</td><td>Media Status</td><td><span class="zh">00b Not Ready、01b Ready、10b Error、11b Disabled；不是 Ready 就讀不到使用者資料</span><span class="en">00b Not Ready, 01b Ready, 10b Error, 11b Disabled; user data is inaccessible unless Ready</span></td></tr>
+<tr><td class="mono">4</td><td>Mailbox Interfaces Ready</td><td><span class="zh">可以接受 Mailbox 命令</span><span class="en">mailbox ready to accept commands</span></td></tr>
+<tr><td class="mono">7:5</td><td>Reset Needed</td><td><span class="zh">恢復運作所需的「最輕」Reset：001b Cold、010b Warm、011b Hot、100b CXL Reset</span><span class="en">least impactful reset needed to recover: 001b cold, 010b warm, 011b hot, 100b CXL Reset</span></td></tr>
+</table></div>
+<p class="zh">細節則在 <b>Event Log</b>。裝置維護五個 Log：<span class="mono">00h</span> Informational、<span class="mono">01h</span> Warning、<span class="mono">02h</span> Failure、<span class="mono">03h</span> Fatal，以及 DCD 才有的 <span class="mono">04h</span> Dynamic Capacity。每筆紀錄用 <b>Common Event Record</b> 格式：開頭 16 bytes 是代表紀錄格式的 UUID（General Media、DRAM、Memory Module、Dynamic Capacity…），Flags 的 bits [1:0] 是嚴重度，還有 Permanent Condition、Maintenance Needed、Performance Degraded、Hardware Replacement Needed 等旗標（§8.2.10.2.1）。</p>
+<p class="en">The details live in the <b>event logs</b>. A device keeps five: <span class="mono">00h</span> Informational, <span class="mono">01h</span> Warning, <span class="mono">02h</span> Failure, <span class="mono">03h</span> Fatal, and, for DCDs only, <span class="mono">04h</span> Dynamic Capacity. Each record uses the <b>Common Event Record</b> format: the first 16 bytes are a UUID naming the record format (General Media, DRAM, Memory Module, Dynamic Capacity…), Flags bits [1:0] give the severity, and further flags mark Permanent Condition, Maintenance Needed, Performance Degraded and Hardware Replacement Needed (§8.2.10.2.1).</p>
+<ul class="zh">
+  <li><b>Get Event Records（0100h）</b>：指定 Log，按發生的時間順序回傳盡量多筆；放不下就設 <b>More Event Records</b>。每筆有一個非 0 的 <b>Handle</b>。</li>
+  <li><b>Clear Event Records（0101h）</b>：用 Handle 清除，裝置才能重複使用那些空間。Handle 錯或順序不對回 <span class="mono">000Eh Invalid Handle</span>。</li>
+  <li>有事件因 Log 已滿而<b>無法存入</b>時，設 <b>Overflow</b>；已存的紀錄保留，直到主機清掉一些。</li>
+  <li>Device Status 的 Event Status 位元表示對應的 Log 不是空的；依 Event Interrupt Policy（0102h／0103h）設定的中斷，在 Log 從空變成非空時發出。一般 Log 可選 MSI/MSI-X 或 FW 中斷，DC Event Log 只能選 MSI/MSI-X 或不中斷。</li>
+</ul>
+<ul class="en">
+  <li><b>Get Event Records (0100h)</b>: name a log; the device returns as many records as fit, oldest first, and sets <b>More Event Records</b> if there are more. Each record has a nonzero <b>handle</b>.</li>
+  <li><b>Clear Event Records (0101h)</b>: clear by handle so the device can reuse the space. A wrong or out-of-order handle returns <span class="mono">000Eh Invalid Handle</span>.</li>
+  <li>When an event <b>cannot be stored</b> because the log is full, the device sets <b>Overflow</b>; stored records are kept until the host clears some.</li>
+  <li>An Event Status bit (in Device Status) means that log is not empty; the interrupt configured by the event interrupt policy (0102h/0103h) fires when a log goes from empty to non-empty. Ordinary logs can use MSI/MSI-X or a firmware interrupt; the DC event log only MSI/MSI-X or none.</li>
+</ul>
+<p class="zh"><b>Get Health Info（4200h）</b>則是整體摘要：健康狀態、媒體狀態、壽命使用百分比（Life Used）、溫度、<b>Dirty Shutdown Count</b>（無法保存或 flush 非揮發資料、或無法判斷資料是否遺失的次數；在 Conventional Reset 時評估）等；搭配 Get／Set Alert Configuration 可以設定警告門檻。</p>
+<p class="en"><b>Get Health Info (4200h)</b> gives the overall summary: health status, media status, Life Used percentage, temperature, the <b>Dirty Shutdown Count</b> (how often the device failed to save or flush persistent data, or could not tell whether data was lost; evaluated at conventional reset) and more; Get/Set Alert Configuration set warning thresholds.</p>
+
+<h2 id="poison"><span class="zh">7. Poison 管理與資料清除</span><span class="en">7. Poison management and erasing data</span></h2>
+<p class="zh">媒體上壞掉的位置會被標成 Poison：主機讀到時收到帶 Poison 的資料，而不是默默拿到錯的資料（錯誤處理細節見第 10 章）。管理命令（§8.2.10.9.4）：</p>
+<p class="en">Bad media locations are marked poisoned: a host reading one gets poisoned data instead of silently wrong data (error handling is in Chapter 10). The management commands (§8.2.10.9.4):</p>
+<ul class="zh">
+  <li><b>Get Poison List（4300h）</b>：回傳指定 DPA 範圍內已知的 Poison 位置，每筆標明來源：<b>External</b>（主機用 CXL.mem 寫入了 Poison）、<b>Injected</b>（用 Inject Poison 命令注入）、<b>Internal</b>（裝置自己發現，例如 patrol scrub），另有 Unknown 與 Vendor Specific。它不是背景命令，要立即回覆；一次放不下時設 <b>More Media Error Records</b> 分頁取回；裝置追蹤容量不足而遺漏時才設 <b>Poison List Overflow</b>。</li>
+  <li>裝置發現新的 Poison 時：加入 Poison List、在 Warning／Informational／Failure Log 加事件、更新 Event Status，若設定了還會中斷主機；主機應重新讀 Poison List。</li>
+  <li><b>Inject Poison／Clear Poison（4301h／4302h）</b>：測試用注入；清除則是把指定位址的 Poison 移除並原子地寫入新資料；達到上限回 Inject Poison Limit Reached。</li>
+  <li><b>Scan Media（4304h）</b>：背景掃描一段範圍，結果用 Get Scan Media Results 讀；主要在 Poison List 溢位、清單不再完整時使用。</li>
+</ul>
+<ul class="en">
+  <li><b>Get Poison List (4300h)</b>: returns the known poisoned locations in a DPA range, each with a source: <b>External</b> (the host wrote poison over CXL.mem), <b>Injected</b> (by Inject Poison), or <b>Internal</b> (found by the device, e.g. patrol scrub), plus Unknown and Vendor Specific. It is not a background command and returns immediately; when the list doesn't fit, <b>More Media Error Records</b> says to fetch more pages, while <b>Poison List Overflow</b> means the device exceeded its tracking capacity and lost entries.</li>
+  <li>When the device finds new poison it adds it to the poison list, logs an event in the Warning, Informational or Failure log, updates Event Status and, if configured, interrupts the host, which should then re-read the poison list.</li>
+  <li><b>Inject Poison / Clear Poison (4301h/4302h)</b>: injection for testing; clearing removes the poison and atomically writes new data in its place; hitting the limit returns Inject Poison Limit Reached.</li>
+  <li><b>Scan Media (4304h)</b>: a background scan of a range, with results read by Get Scan Media Results; used mainly when the poison list has overflowed and is no longer complete.</li>
+</ul>
+<p class="zh">清除資料有兩個裝置層級的命令（§8.2.10.9.5）：<b>Sanitize（4400h）</b>是背景命令，執行前必須先停用或解鎖使用者資料的安全保護；它讓所有使用者資料與中繼資料（揮發、非揮發容量與 LSA）永久無法取得，並刪除所有 Event Log；開始後媒體進入 Disabled 狀態，直到成功完成。<b>Secure Erase（4401h）</b>是同步命令（不在背景執行），同樣要先解除安全保護；它更換媒體加密金鑰，讓舊資料無法解讀。第 07 章提過：FM 把裝置交給另一個主機前，必須用 Secure Erase 或 CXL Reset 並啟用 Mem Clr 清除揮發性 HDM。</p>
+<p class="en">Erasing data uses two device-wide commands (§8.2.10.9.5): <b>Sanitize (4400h)</b> runs in the background, requires user-data security to be disabled or unlocked first, and makes all user data and metadata (volatile, persistent and the LSA) permanently unavailable and deletes all event logs; once started, the media stays Disabled until it completes successfully. <b>Secure Erase (4401h)</b> is synchronous (not a background command), has the same security prerequisite, and changes the media encryption keys so old data cannot be decrypted. As Chapter 07 noted, before an FM hands a device to another host it must clear volatile HDM with Secure Erase or a CXL Reset with Mem Clr enabled.</p>
+
+<h2 id="dcd"><span class="zh">8. Dynamic Capacity Device（DCD）</span><span class="en">8. Dynamic Capacity Devices (DCDs)</span></h2>
+<p class="zh">第 07 章的 MLD 切 LD 是「整塊」分配；要改容量，常見做法是解除綁定。<span class="g">DCD</span>（§9.13.3）則讓容量在<b>不重置裝置</b>的情況下動態增減：</p>
+<p class="en">Chapter 07's MLDs allocate in whole LDs; changing capacity usually means unbinding. A <span class="g">DCD</span> (§9.13.3) lets capacity grow and shrink <b>without resetting the device</b>:</p>
+<ul class="zh">
+  <li>Dynamic Capacity 的 DPA 範圍分成 <b>1～8 個 DC Region</b>，各有自己的最大容量、<b>DC Block</b> 大小與記憶體屬性（以 CDAT DSMAS 描述，並設 Dynamic Capacity 旗標）。Region 的起訖對齊 256 MB，Region 0 在最低 DPA。</li>
+  <li>主機<b>事先</b>用 HDM Decoder 涵蓋所有 Region（以 <b>Region Decode Length</b> 決定 Decoder 視窗，<b>Region Length</b> 才是可用容量），之後增減容量都不必改 Decoder。規格強烈建議一開始就涵蓋全部啟用的 Region，涵蓋不足可能讓主機無法接受某些提議。</li>
+  <li>主機實際能存取哪些 DC Block，由 <b>Extent List</b>（起始 DPA ＋ 長度）決定。寫入沒分配給自己的 DPA，裝置丟棄寫入並回 NDR。</li>
+  <li>變更靠 <b>Dynamic Capacity Event Log</b> 的事件通知主機，主機用 Mailbox 命令回應。</li>
+</ul>
+<ul class="en">
+  <li>The Dynamic Capacity DPA range is split into <b>1 to 8 DC regions</b>, each with its own maximum capacity, <b>DC block</b> size and memory attributes (described by CDAT DSMAS entries with the Dynamic Capacity flag). Region boundaries are 256 MB aligned, and region 0 sits at the lowest DPA.</li>
+  <li>The host programs HDM decoders <b>up front</b> to cover all regions (the <b>Region Decode Length</b> sizes the decoder window; <b>Region Length</b> is the usable capacity), so later changes never touch the decoders. Covering every enabled region up front is strongly recommended; insufficient coverage can prevent the host from accepting an offer.</li>
+  <li>Which DC blocks the host may actually touch is given by the <b>extent list</b> (start DPA + length). A write to a DPA not allocated to the host is dropped and answered with an NDR.</li>
+  <li>Changes reach the host as events in the <b>Dynamic Capacity Event Log</b>, and the host answers with mailbox commands.</li>
+</ul>
+<figure>
+<div class="fig">
+<svg viewBox="0 0 760 200" role="img" aria-label="DCD DPA space with regions and extents">
+  <g font-size="12" text-anchor="middle">
+    <rect x="20" y="40" width="200" height="60" rx="6" class="fill-soft stroke-line" stroke-width="1.5"/><text x="120" y="66" class="txt" font-weight="700">Static capacity</text><text x="120" y="84" class="txt-muted">(volatile / persistent)</text>
+    <rect x="230" y="40" width="250" height="60" rx="6" class="fill-panel stroke-line" stroke-width="1.5"/><text x="355" y="32" class="txt" font-weight="700">DC Region 0 · block 2 MB</text>
+    <rect x="490" y="40" width="250" height="60" rx="6" class="fill-panel stroke-line" stroke-width="1.5"/><text x="615" y="32" class="txt" font-weight="700">DC Region 1 · block 256 MB</text>
+    <rect x="245" y="50" width="70" height="40" rx="4" class="c-tl"/><text x="280" y="75" fill="#fff" font-weight="700">extent</text>
+    <rect x="345" y="50" width="40" height="40" rx="4" class="c-tl"/>
+    <rect x="410" y="50" width="55" height="40" rx="4" class="c-sw" stroke-dasharray="4 3"/><text x="437" y="75" fill="#fff" font-size="10.5">pending</text>
+    <rect x="520" y="50" width="120" height="40" rx="4" class="c-tl"/><text x="580" y="75" fill="#fff" font-weight="700">extent</text>
+  </g>
+  <path d="M20 125 H740" class="s-acc" stroke-width="3"/>
+  <text x="20" y="145" class="txt-muted" font-size="11">DPA 0</text><text x="740" y="145" class="txt-muted" font-size="11" text-anchor="end">max DPA</text>
+  <text x="380" y="145" class="txt" font-size="11.5" text-anchor="middle">HDM decoder covers the whole DC range up front</text>
+  <text x="380" y="178" class="txt-muted" font-size="11.5" text-anchor="middle">blue = in the host's extent list (accessible) · purple = offered, awaiting Add Dynamic Capacity Response</text>
+</svg>
+</div>
+<figcaption><span class="zh">圖 8-2　DCD 的 DPA 空間（簡化自 Figure 9-22／9-24）。HDM Decoder 一次涵蓋整個 Dynamic Capacity 範圍；實際可用的部分由 Extent List 決定。還在等主機接受的 Extent 不在 Extent List 裡。</span><span class="en">Figure 8-2. A DCD's DPA space (simplified from Figures 9-22/9-24). The HDM decoder covers the whole Dynamic Capacity range once; what is actually usable is given by the extent list. Extents still awaiting host acceptance are not in the extent list.</span></figcaption>
+</figure>
+
+<div class="widget lesson-trace" data-lesson-trace>
+  <div class="w-head">🧩 <span class="zh">DCD：增加與釋放容量，逐步走</span><span class="en">DCD: adding and releasing capacity, step by step</span></div>
+  <div class="w-body">
+    <div class="fig"><svg viewBox="0 0 700 110" aria-hidden="true">
+      <g data-node="0"><rect x="5" y="25" width="120" height="60" rx="10" class="tl" stroke-width="3"/><text x="65" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">Setup</text><text x="65" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">4800h, decoders</text></g>
+      <path d="M125 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="1"><rect x="139" y="25" width="120" height="60" rx="10" class="sw" stroke-width="3"/><text x="199" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">Add event</text><text x="199" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">DC Event Log</text></g>
+      <path d="M259 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="2"><rect x="273" y="25" width="120" height="60" rx="10" class="acc" stroke-width="3"/><text x="333" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">Accept</text><text x="333" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">4802h</text></g>
+      <path d="M393 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="3"><rect x="407" y="25" width="140" height="60" rx="10" class="phy" stroke-width="3"/><text x="477" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">Release request</text><text x="477" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">offline → 4803h</text></g>
+      <path d="M547 55h14" class="s-muted" stroke-width="3"/>
+      <g data-node="4"><rect x="561" y="25" width="134" height="60" rx="10" class="dll" stroke-width="3"/><text x="628" y="52" text-anchor="middle" class="txt" font-size="12.5" font-weight="700">Forced release</text><text x="628" y="70" text-anchor="middle" class="txt-muted" font-size="10.5">device decides</text></g>
+    </svg></div>
     <div class="w-controls">
       <button class="btn" data-trace-back><span class="zh">上一步</span><span class="en">Previous</span></button>
       <button class="btn primary" data-trace-next><span class="zh">下一步</span><span class="en">Next</span></button>
       <span class="hint" data-trace-progress aria-live="polite"></span>
     </div>
-    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">Identify 先釐清資源</span><span class="en">Identify the available resources</span></span></h3><p class="zh">讀取裝置類型、支援的容量與配置，再確認軟體可用的命令及限制。規格版本和實際韌體能力需要一起記錄。</p><p class="en">Read device type, capacity, and configuration, then check available commands and limitations. Record both the specification baseline and actual firmware capabilities.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">分割與 Region 是不同層設定</span><span class="en">Partitions and regions are distinct settings</span></span></h3><p class="zh">在支援分割的裝置上，partition 決定容量如何提供。Region 則將裝置的可用容量對映到主機位址空間。</p><p class="en">On a device with partitioning support, the partition controls how capacity is offered. A region maps usable device capacity into host address space.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">事件記錄補足健康資訊</span><span class="en">Event records add health information</span></span></h3><p class="zh">分析容量及錯誤時，從 event logs、健康狀態及相關記錄找到症狀。命令完成碼可區分資料已傳回、尚待處理或未能完成。</p><p class="en">Inspect event logs, health status, and related records when diagnosing capacity or errors. Command return status helps distinguish completed, pending, and failed operations.</p></div>
-    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">媒體語意影響部署</span><span class="en">Media semantics affect deployment</span></span></h3><p class="zh">Volatile 容量的內容會受失去供電影響。Persistent memory 的持久性還需要依平台持久化域、flush 規則和軟體配置判斷。</p><p class="en">Volatile memory loses data when power is removed. Persistence also depends on the platform persistence domain, flush rules, and software configuration.</p></div>
-    <div data-trace-step class="lesson-step" hidden><p class="zh">先確認裝置容量、目前 partition 與健康狀態，接著建立相符的 decoder 和 region，再用該類型的系統流程上線。支援的裝置才有對應的容量或持久化能力。</p><p class="en">Confirm available capacity, current partitioning, and health first. Then program matching decoders and a region and bring it online through the workflow for that memory type. Availability depends on device support.</p></div>
+    <div class="lesson-step" data-trace-step><h3><span class="lt tl"><span class="zh">① 準備</span><span class="en">① Setup</span></span></h3><p class="zh">主機先讀 CEL 確認支援 Dynamic Capacity 命令，再送 <b>Get Dynamic Capacity Configuration（4800h）</b>：裝置回報有幾個 Region，以及每個 Region 的 Base、Decode Length、Length、Block Size、Sanitize on Release 設定與對應的 DSMAD Handle。主機依此設定 HDM Decoder 涵蓋全部 Region，然後用 <b>Get Dynamic Capacity Extent List（4801h）</b>取得初始 Extent List；裡面的 Extent 可以馬上使用。</p><p class="en">The host reads the CEL to confirm the Dynamic Capacity commands exist, then sends <b>Get Dynamic Capacity Configuration (4800h)</b>: the device reports how many regions it has and each region's base, decode length, length, block size, Sanitize on Release setting and DSMAD handle. The host programs HDM decoders to cover all regions, then fetches the initial extent list with <b>Get Dynamic Capacity Extent List (4801h)</b>; any extents in it are usable at once.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt sw"><span class="zh">② 裝置提議增加容量</span><span class="en">② The device offers capacity</span></span></h3><p class="zh">（常見情況是 FM 用 Initiate Dynamic Capacity Add 要求裝置分配給這個主機。）裝置在 <b>Dynamic Capacity Event Log</b> 加 <b>Add Capacity</b> 事件，<b>每筆事件帶一個 Extent</b>；多個 Extent 用 More 旗標串成一組。裝置設 Event Status 的 DC 位元，若已啟用就發中斷。此時這些 Extent <b>還不在</b> Extent List 裡。</p><p class="en">(Often the FM has asked the device, with Initiate Dynamic Capacity Add, to allocate to this host.) The device adds <b>Add Capacity</b> events to the <b>Dynamic Capacity Event Log</b>, <b>one extent per event record</b>, chaining several into a group with the More flag, sets the DC bit in Event Status and, if enabled, interrupts. These extents are <b>not yet</b> in the extent list.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt acc"><span class="zh">③ 主機接受（全部、部分或不要）</span><span class="en">③ The host accepts (all, some or none)</span></span></h3><p class="zh">主機讀到這一組事件，依序用 <b>Add Dynamic Capacity Response（4802h）</b>回報它實際接受的 Extent（一個回應可以用 More 串成多則訊息）。<b>不可共享</b>的容量可以只接受對齊 DC Block 的一部分，甚至是 0；帶 Tag 的<b>可共享</b>容量則要全收或全不收。接受的 Extent 進入 Extent List，主機通常先用 Get Poison List 檢查，再把記憶體上線。HDM Decoder 完全不用改。如果 Event Log 溢位，主機要改用 Get Dynamic Capacity Extent List 重新取得完整清單。</p><p class="en">The host reads the group and answers, in order, with an <b>Add Dynamic Capacity Response (4802h)</b> naming the extents it actually accepts (one response may span several More-linked messages). For <b>non-sharable</b> capacity it may accept a DC-block-aligned subset, or nothing; tagged <b>sharable</b> capacity is all-or-none. Accepted extents join the extent list; the host typically checks them with Get Poison List, then onlines the memory. The HDM decoders are untouched. If the event log overflows, the host re-reads the full list with Get Dynamic Capacity Extent List.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt phy"><span class="zh">④ 裝置請求釋放</span><span class="en">④ The device asks for capacity back</span></span></h3><p class="zh">裝置加一筆 <b>Release Capacity</b> 事件。主機要先把那段容量<b>下線</b>、完成必要的一致性處理（例如 flush），（釋放後的容量是否被清除，看該 Region 的 <b>Sanitize on Release</b> 設定；Sanitize／Secure Erase 是整個裝置的命令，不能只清一個 Extent），再用 <b>Release Dynamic Capacity（4803h）</b>回報釋放的 Extent。不可共享的容量可以分好幾次、只釋放一部分；可共享的容量要整組釋放。主機也可以不等事件，隨時主動釋放。</p><p class="en">The device adds a <b>Release Capacity</b> event. The host must first <b>offline</b> that capacity and finish any coherence actions (e.g. flushes), (whether released capacity is scrubbed depends on the region's <b>Sanitize on Release</b> setting; Sanitize and Secure Erase are device-wide and cannot target one extent), then report the released extents with <b>Release Dynamic Capacity (4803h)</b>. Non-sharable capacity may be released in several steps, and only in part; sharable capacity is released as a whole. The host may also release capacity on its own at any time, with no event.</p></div>
+    <div class="lesson-step" data-trace-step hidden><h3><span class="lt dll"><span class="zh">⑤ 強制釋放</span><span class="en">⑤ Forced release</span></span></h3><p class="zh">裝置也可以<b>強制</b>收回：立刻停止主機對那段容量的存取，再加一筆 <b>Forced Capacity Release</b> 事件告知。主機的回應是選擇性的，不影響裝置的釋放。另外，LD-FAM DCD 在某個 LD 收到 Conventional Reset 或 CXL Reset 時，會強制釋放它的共享 Dynamic Capacity，這時不產生事件，DC Event Log 也被清空。</p><p class="en">The device may also <b>force</b> a release: it stops host access immediately and adds a <b>Forced Capacity Release</b> event. The host's response is optional and does not affect the release. Also, an LD-FAM DCD forcibly releases an LD's shared Dynamic Capacity on a conventional reset or CXL Reset of that LD; no event is created then, and the DC event log is cleared.</p></div>
   </div>
 </div>
-<div class="box ok">
-  <div class="box-title"><span class="zh">案例解析</span><span class="en">Worked answer</span></div>
-  <p class="zh">先確認裝置容量、目前 partition 與健康狀態，接著建立相符的 decoder 和 region，再用該類型的系統流程上線。支援的裝置才有對應的容量或持久化能力。</p><p class="en">Confirm available capacity, current partitioning, and health first. Then program matching decoders and a region and bring it online through the workflow for that memory type. Availability depends on device support.</p>
+<p class="zh">誰決定分配？在多主機的 DCD 上由 <b>FM</b> 管理（§9.13.3.1）。以 LD-FAM 為例，FM 用 Get DCD Info 探索能力，用 Get Host DC Region Configuration 與 Get DC Region Extent Lists 查各主機目前分配，再用 Initiate Dynamic Capacity Add／Release 指派；GFD 則有自己的一組 GFD 專用 FM 命令，而且完全靠 Dynamic Capacity 管理容量。要讓多個主機<b>共享</b>容量，FM 在可共享的 Region 用 <b>Enable Shared Access</b>，以同一個 Tag 把那段容量加給多個主機；各主機看到的 DPA 對應可以不同（§9.13.3.2），這就是第 07 章 Shared FAM 的實作方式之一。</p>
+<p class="en">Who decides the allocation? On a multi-host DCD the <b>FM</b> manages it (§9.13.3.1). For an LD-FAM device, the FM uses Get DCD Info to discover capabilities, Get Host DC Region Configuration and Get DC Region Extent Lists to see each host's current allocation, and Initiate Dynamic Capacity Add/Release to assign it; GFDs have their own set of GFD-specific FM commands and manage capacity only through Dynamic Capacity. To let several hosts <b>share</b> capacity, the FM uses <b>Enable Shared Access</b> in a sharable region, adding the capacity to each host with the same tag; the hosts may see different DPA mappings (§9.13.3.2). This is one way to build Chapter 07's Shared FAM.</p>
+
+<h2 id="pitfalls"><span class="zh">9. 常見誤解</span><span class="en">9. Common misconceptions</span></h2>
+<div class="box warn">
+<ul class="zh">
+  <li><b>「Mailbox 命令走 CXL.mem」</b>：Mailbox 是 CXL.io 上的 MMIO 暫存器；CXL.mem 只搬資料。</li>
+  <li><b>「回 0001h 就代表工作做完了」</b>：0001h 是 Background Command Started，只代表已開始；真正的結果要看 Background Command Status 裡的最終 Return Code。</li>
+  <li><b>「Set Partition Info 之後容量就變了」</b>：Immediate = 0 時只改 Next，要等 Reset；而且改非揮發容量會失去資料。</li>
+  <li><b>「Identify 回報的容量 OS 就能直接用」</b>：還要設定 HDM Decoder 與 Region，把 DPA 映射到 HPA。</li>
+  <li><b>「DCD 增加容量要重新設定 HDM Decoder」</b>：Decoder 一開始就涵蓋整個 DC 範圍，增減只改 Extent List。</li>
+  <li><b>「裝置提議多少，主機就得接受多少」</b>：主機用 Add Dynamic Capacity Response 回報實際接受的量，可以是 0。</li>
+</ul>
+<ul class="en">
+  <li><b>"Mailbox commands travel over CXL.mem."</b> The mailbox is MMIO registers over CXL.io; CXL.mem only moves data.</li>
+  <li><b>"Return code 0001h means the work is done."</b> 0001h is Background Command Started: it has only begun. The real result is the final return code in Background Command Status.</li>
+  <li><b>"Set Partition Info changes capacity right away."</b> With Immediate = 0 it only changes Next, effective after a reset; and changing persistent capacity loses data.</li>
+  <li><b>"The OS can use the capacity Identify reports directly."</b> HDM decoders and a region must still map DPA into HPA.</li>
+  <li><b>"Adding DCD capacity means reprogramming HDM decoders."</b> The decoders cover the whole DC range from the start; changes only touch the extent list.</li>
+  <li><b>"The host must accept everything the device offers."</b> The host reports what it actually accepts with Add Dynamic Capacity Response, possibly nothing.</li>
+</ul>
 </div>
-<h2 id="pitfalls"><span class="zh">6. 容易混淆的情境</span><span class="en">6. Common misconception</span></h2>
-<div class="box warn"><p class="zh">有 Mailbox 代表有命令介面。每個命令是否存在、能否執行以及結果，仍由裝置能力和當下狀態決定。</p><p class="en">A mailbox provides a command interface. Device capabilities and current state determine whether each command exists, can run, and succeeds.</p></div>
-<h2 id="spec"><span class="zh">7. 規格導讀</span><span class="en">7. Read the specification</span></h2>
-<p><a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Rev 3.2</a></p>
+
+<h2 id="spec"><span class="zh">10. 規格導讀</span><span class="en">10. Reading the spec</span></h2>
+<p class="zh">對應 <i>Compute Express Link Specification Rev 3.2</i>。<span class="read-1">必讀</span>＝第一次就讀；<span class="read-2">略讀/查閱</span>＝知道有這回事；<span class="read-3">先跳過</span>＝之後需要再查。</p>
+<p class="en">Refers to <i>Compute Express Link Specification Rev 3.2</i>. <span class="read-1">Read</span> = first pass; <span class="read-2">Skim / Look up</span> = know it exists; <span class="read-3">Skip</span> = later.</p>
 <div class="table-wrap"><table class="specmap">
-  <thead><tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">要找什麼</span><span class="en">What to look for</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr></thead>
-  <tbody>
-<tr><th scope="row">§8.2.8–8.2.10</th><td><span class="zh">查 CHMU、CXL Device Register Interface 與 Component Command Interface。</span><span class="en">Find CHMU, the CXL Device Register Interface, and the Component Command Interface.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
-<tr><th scope="row">§9.13、§9.20</th><td><span class="zh">依任務查 HDM 軟體視圖及 Component Command Interface。</span><span class="en">Use the software view of HDM and component command interface as needed.</span></td><td class="read-2"><span class="zh">按需查閱</span><span class="en">Look up</span></td></tr>
-  </tbody>
+<tr><th><span class="zh">章節</span><span class="en">Section</span></th><th><span class="zh">內容</span><span class="en">Content</span></th><th><span class="zh">建議</span><span class="en">Advice</span></th></tr>
+<tr><td>§8.2.9.1–8.2.9.2</td><td><span class="zh">Device Capabilities Array、Capability ID（Table 8-44）。</span><span class="en">Device Capabilities Array, capability IDs (Table 8-44).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§8.2.9.4</td><td><span class="zh">Mailbox 暫存器、背景命令、Return Code（Table 8-46）。</span><span class="en">Mailbox registers, background commands, return codes (Table 8-46).</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§8.2.9.5</td><td><span class="zh">Memory Device Status Register。</span><span class="en">Memory Device Status register.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§8.2.10 intro, §8.2.10.2, §8.2.10.5</td><td><span class="zh">Opcode 分區（Table 8-49）、Event Record 格式、CEL。</span><span class="en">Opcode ranges (Table 8-49), event record formats, the CEL.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§8.2.10.9.1–8.2.10.9.5</td><td><span class="zh">Identify、Partition、Health、Poison、Sanitize。</span><span class="en">Identify, partition, health, poison, sanitize.</span></td><td class="read-2"><span class="zh">查閱</span><span class="en">Look up</span></td></tr>
+<tr><td>§9.13.3, §8.2.10.9.9</td><td><span class="zh">DCD 流程與 Dynamic Capacity 命令。</span><span class="en">DCD flows and the Dynamic Capacity commands.</span></td><td class="read-1"><span class="zh">必讀</span><span class="en">Read</span></td></tr>
+<tr><td>§8.1.11, CDAT spec</td><td><span class="zh">Table Access DOE 與 CDAT 結構。</span><span class="en">Table Access DOE and CDAT structures.</span></td><td class="read-2"><span class="zh">略讀</span><span class="en">Skim</span></td></tr>
+<tr><td>§8.2.10.3–8.2.10.7, §8.2.10.9.6–8.2.10.9.8</td><td><span class="zh">韌體更新、Features、Maintenance、PM 安全、QoS 遙測。</span><span class="en">Firmware update, Features, Maintenance, PM security, QoS telemetry.</span></td><td class="read-3"><span class="zh">先跳過</span><span class="en">Skip</span></td></tr>
 </table></div>
-<h2 id="quiz"><span class="zh">8. 自我檢測</span><span class="en">8. Self-check</span></h2>
+
+<h2 id="quiz"><span class="zh">11. 自我檢測</span><span class="en">11. Self-check</span></h2>
 <div class="quiz">
+  <div class="q" data-answer="b">
+    <div class="stem"><span class="zh">1. 軟體要送一個 Mailbox 命令。下列哪個順序正確？</span><span class="en">1. Software issues a mailbox command. Which order is right?</span></div>
+    <label><input type="radio" value="a"><span class="zh">按 Doorbell → 寫 Command Register → 讀 Return Code</span><span class="en">Ring doorbell → write Command register → read return code</span></label>
+    <label><input type="radio" value="b"><span class="zh">確認 Doorbell = 0 → 寫 Command／Payload → 設 Doorbell → 等 Doorbell = 0 → 讀 Return Code</span><span class="en">Check Doorbell = 0 → write Command/payload → set Doorbell → wait for Doorbell = 0 → read return code</span></label>
+    <label><input type="radio" value="c"><span class="zh">寫 Payload → 讀 Return Code → 設 Doorbell</span><span class="en">Write payload → read return code → set Doorbell</span></label>
+    <label><input type="radio" value="d"><span class="zh">送 CXL.mem MemRd 到 Mailbox 位址</span><span class="en">Send a CXL.mem MemRd to the mailbox address</span></label>
+    <div class="explain"><span class="zh">§8.2.9.4／PCIe §6.35：Doorbell 為 0 才表示可以送；設 Doorbell 把 Mailbox 交給裝置；裝置完成後清 Doorbell，再讀 MB Status 的 Return Code。</span><span class="en">§8.2.9.4 / PCIe §6.35: Doorbell = 0 means ready; setting it hands the mailbox to the device; the device clears it when done, and then you read the return code in MB Status.</span></div>
+  </div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="zh">2. Sanitize 正在背景執行，軟體又送了 Scan Media（也是背景命令）。會得到什麼？</span><span class="en">2. Sanitize is running in the background and software sends Scan Media (also a background command). What comes back?</span></div>
+    <label><input type="radio" value="a">0000h Success</label>
+    <label><input type="radio" value="b">0001h Background Command Started</label>
+    <label><input type="radio" value="c">0006h Busy</label>
+    <label><input type="radio" value="d">0004h Internal Error</label>
+    <div class="explain"><span class="zh">§8.2.9.4.6：同時只能有一個背景命令，其他背景命令要以 Busy 拒絕。一般（非背景）命令則建議繼續接受。</span><span class="en">§8.2.9.4.6: only one background command can run; other background commands are rejected with Busy. Ordinary commands should still be accepted.</span></div>
+  </div>
   <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">1. 哪一層把容量映射到主機位址？</span><span class="en">1. What maps capacity into host address space?</span></div>
-    <label><input type="radio" value="a"><span class="zh">CXL region 與 decoder 配置</span><span class="en">CXL region and decoder configuration</span></label>
-    <label><input type="radio" value="b"><span class="zh">Mailbox 裝置類型欄位</span><span class="en">The mailbox device-type field</span></label>
-    <div class="explain"><span class="zh">答案為「CXL region 與 decoder 配置」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “CXL region and decoder configuration.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+    <div class="stem"><span class="zh">3. Identify：Total = 80h、Volatile Only = 20h、Persistent Only = 20h、Partition Alignment = 2h。可分割容量是多少？</span><span class="en">3. Identify: Total = 80h, Volatile Only = 20h, Persistent Only = 20h, Partition Alignment = 2h. What is the partitionable capacity?</span></div>
+    <label><input type="radio" value="a">40h = 16 GB</label>
+    <label><input type="radio" value="b">80h = 32 GB</label>
+    <label><input type="radio" value="c">60h = 24 GB</label>
+    <label><input type="radio" value="d"><span class="zh">0，因為已經有 Volatile Only</span><span class="en">0, because Volatile Only exists</span></label>
+    <div class="explain"><span class="zh">可分割 = Total − Volatile Only − Persistent Only = 80h − 20h − 20h = 40h；40h × 256 MB = 16 GB。</span><span class="en">Partitionable = Total − Volatile Only − Persistent Only = 80h − 20h − 20h = 40h; 40h × 256 MB = 16 GB.</span></div>
+  </div>
+  <div class="q" data-answer="d">
+    <div class="stem"><span class="zh">4. 裝置的 patrol scrub 發現一個新的壞位置。下列哪一項<b>不是</b>裝置必須做的？</span><span class="en">4. The device's patrol scrub finds a new bad location. Which is <b>not</b> something the device must do?</span></div>
+    <label><input type="radio" value="a"><span class="zh">把 DPA 加入 Poison List，來源標為 Internal</span><span class="en">Add the DPA to the poison list with source Internal</span></label>
+    <label><input type="radio" value="b"><span class="zh">在 Warning、Informational 或 Failure Log 加一筆事件</span><span class="en">Log an event in the Warning, Informational or Failure log</span></label>
+    <label><input type="radio" value="c"><span class="zh">更新 Event Status，若有設定就中斷主機</span><span class="en">Update Event Status and, if configured, interrupt the host</span></label>
+    <label><input type="radio" value="d"><span class="zh">自動送 Release Capacity 事件，把那段容量收回</span><span class="en">Automatically send a Release Capacity event to take that capacity back</span></label>
+    <div class="explain"><span class="zh">§8.2.10.9.4.1 列出前三項。Release Capacity 是 DCD 的容量管理事件，與 Poison 無關。</span><span class="en">§8.2.10.9.4.1 lists the first three. Release Capacity is a DCD capacity-management event, unrelated to poison.</span></div>
   </div>
   <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">2. 哪項資料可用於判斷裝置健康狀態？</span><span class="en">2. What helps assess device health?</span></div>
-    <label><input type="radio" value="a"><span class="zh">BDF 的 Bus Number 本身</span><span class="en">The bus number alone</span></label>
-    <label><input type="radio" value="b"><span class="zh">Event logs 及 Health 資料</span><span class="en">Event logs and health data</span></label>
-    <div class="explain"><span class="zh">答案為「Event logs 及 Health 資料」。依章節中的案例或定義，說明這個答案成立的條件。</span><span class="en">The answer is “Event logs and health data.” Use the worked example or definition above to identify the condition that makes it apply.</span></div>
+    <div class="stem"><span class="zh">5. DCD 送出 Add Capacity 事件，提議 4 GB <b>不可共享</b>的容量（DC Block = 256 MB）。主機只想要 1 GB。應該怎麼做？</span><span class="en">5. A DCD sends Add Capacity events offering 4 GB of <b>non-sharable</b> capacity (DC block = 256 MB). The host wants only 1 GB. What should it do?</span></div>
+    <label><input type="radio" value="a"><span class="zh">先全部接受，再用 Release Dynamic Capacity 還 3 GB</span><span class="en">Accept all of it, then release 3 GB with Release Dynamic Capacity</span></label>
+    <label><input type="radio" value="b"><span class="zh">用 Add Dynamic Capacity Response 只回報接受的 1 GB（對齊 DC Block）Extent</span><span class="en">Answer with an Add Dynamic Capacity Response naming only the block-aligned 1 GB extent it accepts</span></label>
+    <label><input type="radio" value="c"><span class="zh">重新設定 HDM Decoder，只涵蓋 1 GB</span><span class="en">Reprogram the HDM decoder to cover only 1 GB</span></label>
+    <label><input type="radio" value="d"><span class="zh">不能，只能全部接受或拒絕</span><span class="en">It can't; it must take all or nothing</span></label>
+    <div class="explain"><span class="zh">§9.13.3、§8.2.10.9.9.3：不可共享的容量，主機可以只接受對齊 DC Block 的一部分，甚至是 0，用 Add Dynamic Capacity Response 回報確切接受的 Extent。若是帶 Tag 的可共享容量，就只能全收或全不收。HDM Decoder 早已涵蓋整個 DC 範圍。</span><span class="en">§9.13.3, §8.2.10.9.9.3: for non-sharable capacity the host may accept a DC-block-aligned subset, or none, reporting exactly the accepted extents in an Add Dynamic Capacity Response; less capacity than offered is fine. Tagged sharable capacity would be all-or-none. The HDM decoders already cover the whole DC range.</span></div>
   </div>
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="zh">3. 哪個概念可以解釋這段現象？讀取裝置類型、支援的容量與配置，再確認軟體可用的命令及限制。規格版本和實際韌體能力需要一起記錄。</span><span class="en">3. Which concept explains the following? Read device type, capacity, and configuration, then check available commands and limitations. Record both the specification baseline and actual firmware capabilities.</span></div>
-    <label><input type="radio" value="a"><span class="zh">Identify 先釐清資源</span><span class="en">Identify the available resources</span></label>
-    <label><input type="radio" value="b"><span class="zh">事件記錄補足健康資訊</span><span class="en">Event records add health information</span></label>
-    <div class="explain"><span class="zh">讀取裝置類型、支援的容量與配置，再確認軟體可用的命令及限制。規格版本和實際韌體能力需要一起記錄。</span><span class="en">Read device type, capacity, and configuration, then check available commands and limitations. Record both the specification baseline and actual firmware capabilities.</span></div>
-  </div>
-  <div class="q" data-answer="b">
-    <div class="stem"><span class="zh">4. 哪個概念可以解釋這段現象？分析容量及錯誤時，從 event logs、健康狀態及相關記錄找到症狀。命令完成碼可區分資料已傳回、尚待處理或未能完成。</span><span class="en">4. Which concept explains the following? Inspect event logs, health status, and related records when diagnosing capacity or errors. Command return status helps distinguish completed, pending, and failed operations.</span></div>
-    <label><input type="radio" value="a"><span class="zh">分割與 Region 是不同層設定</span><span class="en">Partitions and regions are distinct settings</span></label>
-    <label><input type="radio" value="b"><span class="zh">事件記錄補足健康資訊</span><span class="en">Event records add health information</span></label>
-    <div class="explain"><span class="zh">分析容量及錯誤時，從 event logs、健康狀態及相關記錄找到症狀。命令完成碼可區分資料已傳回、尚待處理或未能完成。</span><span class="en">Inspect event logs, health status, and related records when diagnosing capacity or errors. Command return status helps distinguish completed, pending, and failed operations.</span></div>
-  </div>
-  <div class="q" data-answer="a">
-    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span> <span class="zh">5. CXL 3.2 §9.13 中，哪一節專談 Dynamic Capacity Device？</span><span class="en">5. Which CXL 3.2 §9.13 subsection is dedicated to Dynamic Capacity Devices?</span></div>
-    <label><input type="radio" value="a">§9.13.3</label>
-    <label><input type="radio" value="b">§9.13.4</label>
-    <div class="explain"><span class="zh">答案是 §9.13.3。打開該小節，找出一項它定義的規則或適用條件。</span><span class="en">The answer is §9.13.3. Open that subsection and identify a rule or applicability condition it defines.</span></div>
+  <div class="q" data-answer="c">
+    <div class="stem"><span class="tag">📖 <span class="zh">查規格</span><span class="en">Open the spec</span></span><span class="zh">6. 依 §8.2.9.5.1.1，Memory Device Status 的 Reset Needed = 011b 代表什麼？</span><span class="en">6. Per §8.2.9.5.1.1, what does Reset Needed = 011b in Memory Device Status mean?</span></div>
+    <label><input type="radio" value="a"><span class="zh">需要 Cold Reset</span><span class="en">A cold reset is needed</span></label>
+    <label><input type="radio" value="b"><span class="zh">需要 Warm Reset</span><span class="en">A warm reset is needed</span></label>
+    <label><input type="radio" value="c"><span class="zh">需要 Hot Reset</span><span class="en">A hot reset is needed</span></label>
+    <label><input type="radio" value="d"><span class="zh">需要 CXL Reset</span><span class="en">A CXL Reset is needed</span></label>
+    <div class="explain"><span class="zh">000b 不需要、001b Cold、010b Warm、011b Hot、100b CXL Reset。這個欄位給的是「影響最小」的那一種。</span><span class="en">000b none, 001b cold, 010b warm, 011b hot, 100b CXL Reset. The field gives the least impactful reset that will do.</span></div>
   </div>
 </div>
-<h2 id="media"><span class="zh">9. 投影片與雙語影片</span><span class="en">9. Slides and narrated videos</span></h2>
+
+<h2 id="media"><span class="zh">12. 投影片與教學影片</span><span class="en">12. Slides &amp; video</span></h2>
 <div class="media" data-slug="08-memory-device"></div>
+
 </main>
 <nav class="toc"></nav>
 </div>
 <script src="../assets/course.js"></script>
 <script src="../assets/glossary.js"></script>
 <script src="../assets/site.js"></script>
+<script>
+/* ---------- Mailbox console ---------- */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const T = (o) => Site.t(o);
+  const hex = (v, n) => v.toString(16).toUpperCase().padStart(n, '0') + 'h';
+  const RC = { 0: 'Success', 1: 'Background Command Started', 2: 'Invalid Input', 6: 'Busy', 7: 'Media Disabled', 0xE: 'Invalid Handle' };
+  const CMDS = [
+    { id: 'id', op: 0x4000, name: 'Identify Memory Device', len: 0, out: null },
+    { id: 'gpi', op: 0x4100, name: 'Get Partition Info', len: 0, out: 0x20 },
+    { id: 'spi', op: 0x4101, name: 'Set Partition Info (Volatile=30h, Immediate=0)', len: 9, out: 0 },
+    { id: 'spx', op: 0x4101, name: 'Set Partition Info (Volatile=31h)', len: 9, out: 0 },
+    { id: 'ger', op: 0x0100, name: 'Get Event Records (Warning log)', len: 1 },
+    { id: 'cer', op: 0x0101, name: 'Clear Event Records (handle 0007h)', len: 8, out: 0 },
+    { id: 'gpl', op: 0x4300, name: 'Get Poison List', len: 16 },
+    { id: 'san', op: 0x4400, name: 'Sanitize', len: 0, out: 0 },
+    { id: 'scan', op: 0x4304, name: 'Scan Media', len: 17, out: 0 }
+  ];
+  let st, log, grp;
+  function reset() {
+    st = { db: 0, cmd: 0, rc: 0, bgOp: 0, bgPct: 0, bgRc: 0, bgActive: false, nextVol: 0x40, evt: true, out: null, mediaOff: false };
+    log = []; grp = null; draw();
+  }
+  const L = (zh, en, cls) => grp ? grp.push({ zh, en, cls }) : log.unshift({ zh, en, cls });
+  function exec(c) {
+    if (st.mediaOff && ['gpl', 'spi'].includes(c.id)) return [7, { zh: 'Sanitize 進行中，媒體處於 Disabled（Media Status = 11b）', en: 'Sanitize in progress; media is Disabled (Media Status = 11b)' }];
+    switch (c.id) {
+      case 'id': return [0, { zh: 'Total 100h（64 GB）· Volatile Only 40h · Persistent Only 0 · Partition Alignment 4h · Inject Poison Limit 8', en: 'Total 100h (64 GB) · Volatile Only 40h · Persistent Only 0 · Partition Alignment 4h · Inject Poison Limit 8' }];
+      case 'gpi': return [0, { zh: `Active Volatile 40h（16 GB）· Active Persistent C0h（48 GB）· Next Volatile ${st.nextVol === 0x40 ? '0' : hex(st.nextVol, 2)} · Next Persistent ${st.nextVol === 0x40 ? '0' : hex(0x100 - st.nextVol, 2)}`, en: `Active Volatile 40h (16 GB) · Active Persistent C0h (48 GB) · Next Volatile ${st.nextVol === 0x40 ? '0' : hex(st.nextVol, 2)} · Next Persistent ${st.nextVol === 0x40 ? '0' : hex(0x100 - st.nextVol, 2)}` }];
+      case 'spi': st.nextVol = 0x40 + 0x30; return [0, { zh: 'Next 配置：揮發 70h（28 GB）、非揮發 90h（36 GB），下次 Reset 生效，非揮發資料將失去', en: 'Next config: volatile 70h (28 GB), persistent 90h (36 GB), effective at next reset; persistent data will be lost' }];
+      case 'spx': return [2, { zh: '31h 不是 Partition Alignment 4h 的倍數', en: '31h is not a multiple of the 4h partition alignment' }];
+      case 'ger': return [0, st.evt ? { zh: '1 筆：Handle 0007h · General Media Event · Severity 01b Warning · DPA 0_1234_5000h · More = 0', en: '1 record: handle 0007h · General Media Event · severity 01b Warning · DPA 0_1234_5000h · More = 0' } : { zh: '0 筆紀錄', en: '0 records' }];
+      case 'cer': if (st.evt) { st.evt = false; return [0, { zh: 'Handle 0007h 已清除，空間可重用', en: 'handle 0007h cleared; space reusable' }]; } return [0xE, { zh: 'Handle 0007h 已不存在', en: 'handle 0007h no longer exists' }];
+      case 'gpl': return [0, { zh: '1 筆：DPA 0_1234_5000h · Source = Internal（patrol scrub）', en: '1 entry: DPA 0_1234_5000h · source = Internal (patrol scrub)' }];
+      case 'san': case 'scan':
+        if (st.bgActive) return [6, { zh: `背景命令 ${hex(st.bgOp, 4)} 執行中，只能有一個`, en: `background command ${hex(st.bgOp, 4)} running; only one allowed` }];
+        st.bgActive = true; st.bgOp = c.op; st.bgPct = 0; st.bgRc = 0;
+        if (c.id === 'san') { st.mediaOff = true; st.evt = false; return [1, { zh: '已在背景開始；媒體進入 Disabled，所有 Event Log 被刪除', en: 'started in the background; media now Disabled and all event logs deleted' }]; }
+        return [1, { zh: '已在背景開始，請看 Background Command Status', en: 'started in the background; see Background Command Status' }];
+    }
+  }
+  function send() {
+    const c = CMDS.find(x => x.id === $('mb-cmd').value);
+    const cmdReg = (BigInt(c.len) << 16n) | BigInt(c.op);
+    grp = [];
+    L(`① 讀 MB Control：Doorbell = 0，可以送`, `① read MB Control: Doorbell = 0, ready`);
+    L(`② 寫 Command (+08h) = ${cmdReg.toString(16).toUpperCase().padStart(16, '0')}h（Opcode ${hex(c.op, 4)}，Payload Length ${c.len}）${c.len ? '；寫 Payload (+20h)' : ''}`, `② write Command (+08h) = ${cmdReg.toString(16).toUpperCase().padStart(16, '0')}h (opcode ${hex(c.op, 4)}, payload length ${c.len})${c.len ? '; write payload (+20h)' : ''}`);
+    L('③ 設 Doorbell = 1 → 裝置擁有 Mailbox，處理中', '③ set Doorbell = 1 → device owns the mailbox, working');
+    st.db = 1; $('mb-send').disabled = $('mb-reset').disabled = $('mb-tick').disabled = true; draw();
+    setTimeout(() => {
+      const [rc, out] = exec(c);
+      st.db = 0; st.rc = rc; st.cmd = c.op; st.out = { c, rc, out };
+      grp.push({ zh: `④ Doorbell 回到 0。⑤ 讀 MB Status [47:32] = ${hex(rc, 4)} ${RC[rc]}`, en: `④ Doorbell back to 0. ⑤ read MB Status [47:32] = ${hex(rc, 4)} ${RC[rc]}`, cls: rc <= 1 ? 'ok' : 'bad' });
+      const ol = rc > 1 ? 0 : c.out;
+      grp.push(ol === null || ol === undefined
+        ? { zh: '⑥ 重讀 Command 的 Payload Length（裝置已改寫為輸出長度），再讀 Payload 區', en: '⑥ reread Payload Length in Command (rewritten by the device to the output length), then read the payload area' }
+        : { zh: `⑥ 重讀 Command 的 Payload Length = ${hex(ol, 2)}${ol ? '，從 Payload 區讀出輸出' : '（沒有輸出）'}`, en: `⑥ reread Payload Length in Command = ${hex(ol, 2)}${ol ? '; read the output from the payload area' : ' (no output)'}` });
+      grp.push({ zh: '—', en: '—' }); log = grp.concat(log); grp = null;
+      $('mb-send').disabled = $('mb-reset').disabled = $('mb-tick').disabled = false; draw();
+    }, 500);
+    draw();
+  }
+  function tick() {
+    if (st.bgActive) {
+      st.bgPct = Math.min(100, st.bgPct + 34);
+      if (st.bgPct >= 100) { st.bgActive = false; st.bgRc = 0; st.mediaOff = false; L(`背景命令 ${hex(st.bgOp, 4)} 完成：Background Command Status 的 Return Code = 0000h Success（若已啟用，發中斷）`, `background command ${hex(st.bgOp, 4)} done: Background Command Status return code = 0000h Success (interrupt if enabled)`, 'ok'); }
+      else L(`Background Command Status：${st.bgPct}%`, `Background Command Status: ${st.bgPct}%`);
+    } else L('沒有背景命令在執行', 'no background command running');
+    draw();
+  }
+  function draw() {
+    $('mb-cmd').innerHTML = CMDS.map(c => `<option value="${c.id}">${hex(c.op, 4)} ${c.name}</option>`).join('');
+    if (draw.sel) $('mb-cmd').value = draw.sel;
+    const bgReg = (BigInt(st.bgRc) << 32n) | (BigInt(st.bgPct) << 16n) | BigInt(st.bgOp);
+    const box = (k, v, note) => `<div class="card" style="padding:.35em .6em"><b>${k}</b><br>${v}${note ? `<br><span class="txt-muted">${note}</span>` : ''}</div>`;
+    $('mb-regs').innerHTML =
+      box('+04h MB Control', `Doorbell = ${st.db}`) +
+      box('+10h MB Status', `BgOp = ${st.bgActive ? 1 : 0} · RC = ${hex(st.rc, 4)}`, RC[st.rc] || '') +
+      box('+18h Bg Cmd Status', bgReg.toString(16).toUpperCase().padStart(16, '0') + 'h', st.bgOp ? `${hex(st.bgOp, 4)} · ${st.bgPct}%${st.bgActive ? '' : ' · RC ' + hex(st.bgRc, 4)}` : T({ zh: '尚無背景命令', en: 'no background command yet' }));
+    $('mb-out').innerHTML = st.out ? `<div class="card" style="padding:.5em .8em;margin:.3em 0"><b>${hex(st.out.c.op, 4)} ${st.out.c.name}</b> → <span class="mono">${hex(st.out.rc, 4)} ${RC[st.out.rc]}</span><br>${T(st.out.out)}</div>` : '';
+    const col = { ok: 'var(--ok)', bad: 'var(--warn)' };
+    $('mb-log').innerHTML = (grp || []).concat(log).map(e => `<div style="${e.cls ? 'color:' + col[e.cls] : ''}">${Site.lang === 'zh' ? e.zh : e.en}</div>`).join('') || `<div class="txt-muted">${T({ zh: '選一個命令，按「送出」。', en: 'Pick a command and press Send.' })}</div>`;
+    $('mb-hint').textContent = st.bgActive ? T({ zh: `背景執行中 ${st.bgPct}%`, en: `background ${st.bgPct}%` }) : '';
+  }
+  $('mb-cmd').addEventListener('change', e => { draw.sel = e.target.value; });
+  $('mb-send').onclick = () => { draw.sel = $('mb-cmd').value; send(); };
+  $('mb-tick').onclick = () => { draw.sel = $('mb-cmd').value; tick(); };
+  $('mb-reset').onclick = reset;
+  reset();
+  Site.onLang(draw);
+})();
+</script>
 </body>
 </html>

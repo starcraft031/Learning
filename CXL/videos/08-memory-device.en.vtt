@@ -1,76 +1,461 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:04.049
-This chapter looks at managing Type 3 memory devices.
+1
+00:00:00.000 --> 00:00:01.571
+Welcome to chapter eight.
 
-00:00:04.132 --> 00:00:12.485
-Mailboxes and command sets, CDAT, event records, poison management and Dynamic Capacity Devices
+2
+00:00:01.571 --> 00:00:04.839
+Earlier chapters showed how data moves over CXL.mem;
 
-00:00:12.569 --> 00:00:14.053
-(DCD).
+3
+00:00:04.839 --> 00:00:07.730
+this one shows how a memory device is managed.
 
-00:00:14.600 --> 00:00:19.334
-A Type 3 card advertises both volatile and persistent capacity.
+4
+00:00:07.730 --> 00:00:12.255
+We'll start with the mailbox: how software finds it and sends a command.
 
-00:00:19.417 --> 00:00:23.166
-When is that capacity usable by the OS as a region?
+5
+00:00:12.255 --> 00:00:18.854
+Then we'll see how capacity is queried and partitioned, how a device describes its performance with CDAT,
 
-00:00:23.600 --> 00:00:30.293
-Read device type, capacity, and configuration, then check available commands and limitations.
+6
+00:00:18.854 --> 00:00:22.499
+and how it reports health with events and the poison list.
 
-00:00:30.377 --> 00:00:35.485
-Record both the specification baseline and actual firmware capabilities.
+7
+00:00:22.499 --> 00:00:26.145
+Finally, we'll look at CXL 3.0's Dynamic Capacity Devices,
 
-00:00:36.000 --> 00:00:41.893
-On a device with partitioning support, the partition controls how capacity is offered.
+8
+00:00:26.145 --> 00:00:29.664
+whose capacity grows and shrinks without a device reset.
 
-00:00:41.977 --> 00:00:46.610
-A region maps usable device capacity into host address space.
+9
+00:00:30.400 --> 00:00:32.528
+Let's start with a prediction.
 
-00:00:47.200 --> 00:00:54.073
-Inspect event logs, health status, and related records when diagnosing capacity or errors.
+10
+00:00:32.528 --> 00:00:38.416
+A Type 3 card reports total capacity 100h, volatile-only 40h, persistent-only zero,
 
-00:00:54.157 --> 00:00:59.795
-Command return status helps distinguish completed, pending, and failed operations.
+11
+00:00:38.416 --> 00:00:42.530
+and partition alignment 4h, all in units of 256 megabytes;
 
-00:01:00.400 --> 00:01:03.999
-Volatile memory loses data when power is removed.
+12
+00:00:42.530 --> 00:00:45.438
+active volatile capacity is 16 gigabytes.
 
-00:01:04.082 --> 00:01:10.176
-Persistence also depends on the platform persistence domain, flush rules, and software
+13
+00:00:45.438 --> 00:00:51.822
+Software sends Set Partition Info with volatile capacity 30h and the Immediate flag clear.
 
-00:01:10.259 --> 00:01:12.173
-configuration.
+14
+00:00:51.822 --> 00:00:57.355
+How much volatile capacity can the OS use right now, and after the next reset?
 
-00:01:12.600 --> 00:01:17.774
-Confirm available capacity, current partitioning, and health first.
+15
+00:00:57.355 --> 00:00:58.206
+Work it out;
 
-00:01:17.857 --> 00:01:23.300
-Then program matching decoders and a region and bring it online through the workflow for that
+16
+00:00:58.206 --> 00:01:00.760
+we'll check in the capacity section.
 
-00:01:23.383 --> 00:01:25.073
-memory type.
+17
+00:01:01.500 --> 00:01:03.558
+A memory device has two paths.
 
-00:01:25.156 --> 00:01:28.220
-Availability depends on device support.
+18
+00:01:03.558 --> 00:01:11.104
+Data goes over CXL.mem, where the host programs the HDM decoders along the path and the device's own decoder t
 
-00:01:28.800 --> 00:01:31.334
-What helps assess device health?
+19
+00:01:11.104 --> 00:01:13.985
+urns host addresses into device addresses.
 
-00:01:31.417 --> 00:01:34.686
-A mailbox provides a command interface.
+20
+00:01:13.985 --> 00:01:17.483
+Management goes through MMIO registers over CXL.io.
 
-00:01:34.770 --> 00:01:41.228
-Device capabilities and current state determine whether each command exists, can run, and succeeds.
+21
+00:01:17.483 --> 00:01:21.942
+Updated software first looks for the MCAP array in the PCIe MRBL;
 
-00:01:41.311 --> 00:01:44.320
-The answer is Event logs and health data.
+22
+00:01:21.942 --> 00:01:26.470
+failing that, it finds the Register Locator DVSEC in config space,
 
-00:01:44.800 --> 00:01:52.068
-Find CHMU, the CXL Device Register Interface, and the Component Command Interface.
+23
+00:01:26.470 --> 00:01:31.340
+whose block ID 03h entry says which BAR holds the CXL Device Registers.
 
-00:01:52.152 --> 00:01:57.205
-Use the software view of HDM and component command interface as needed.
+24
+00:01:31.340 --> 00:01:36.142
+Those start with a capabilities array and a row of capability headers.
 
-00:01:57.288 --> 00:01:59.633
-Continue with Chapter 9.
+25
+00:01:36.142 --> 00:01:43.550
+By ID you find Device Status, the primary mailbox, the optional secondary mailbox, and Memory Device Status,
+
+26
+00:01:43.550 --> 00:01:46.020
+which is specific to memory devices.
+
+27
+00:01:46.720 --> 00:01:50.680
+In CXL 3.2 the mailbox builds on the PCIe MMIO mailbox.
+
+28
+00:01:50.680 --> 00:01:55.936
+The key registers: Control at offset 04h, where bit zero is the doorbell;
+
+29
+00:01:55.936 --> 00:02:02.200
+Command at 08h, with the opcode in the low sixteen bits followed by the payload length;
+
+30
+00:02:02.200 --> 00:02:06.016
+Status at 10h, with the return code in bits 47 to 32;
+
+31
+00:02:06.016 --> 00:02:10.408
+Background Command Status at 18h, including percent complete;
+
+32
+00:02:10.408 --> 00:02:14.584
+and the payload area from 20h, shared by input and output.
+
+33
+00:02:14.584 --> 00:02:22.144
+The Type field in Capabilities says whether this mailbox takes memory device commands or FM API commands.
+
+34
+00:02:22.844 --> 00:02:25.063
+Issuing a command takes five steps.
+
+35
+00:02:25.063 --> 00:02:28.932
+One: check that the doorbell is zero, so the mailbox is free.
+
+36
+00:02:28.932 --> 00:02:34.702
+Two: write the Command register, with the opcode and payload length, and the input payload.
+
+37
+00:02:34.702 --> 00:02:38.443
+Three: set the doorbell, handing the mailbox to the device.
+
+38
+00:02:38.443 --> 00:02:44.341
+Four: wait, polling or by interrupt, for the device to clear the doorbell within two seconds.
+
+39
+00:02:44.341 --> 00:02:50.302
+Five: read the return code, reread the payload length the device rewrote, and read the output.
+
+40
+00:02:50.302 --> 00:02:53.282
+Work longer than two seconds, such as Sanitize,
+
+41
+00:02:53.282 --> 00:03:00.257
+runs in the background: the device immediately returns Background Command Started and reports progress separat
+
+42
+00:03:00.257 --> 00:03:00.511
+ely.
+
+43
+00:03:00.511 --> 00:03:02.223
+Only one may run at a time;
+
+44
+00:03:02.223 --> 00:03:03.428
+a second gets Busy.
+
+45
+00:03:04.144 --> 00:03:09.849
+Each command is identified by a two-byte opcode whose high byte is the command set.
+
+46
+00:03:09.849 --> 00:03:15.416
+0000h to 3FFFh are generic commands for every component, such as events and logs.
+
+47
+00:03:15.416 --> 00:03:22.976
+4000h to BFFFh depend on the mailbox type: memory device commands or FM API commands, which share the numbers.
+
+48
+00:03:22.976 --> 00:03:25.244
+From C000h up is vendor specific.
+
+49
+00:03:25.244 --> 00:03:32.735
+To discover a device's capabilities, read the Command Effects Log first: it lists every supported command and
+
+50
+00:03:32.735 --> 00:03:36.653
+its effects, such as whether it changes data immediately.
+
+51
+00:03:36.653 --> 00:03:39.952
+On the right are the commands this chapter uses.
+
+52
+00:03:40.652 --> 00:03:45.514
+Identify Memory Device reports capacity, always in units of 256 megabytes.
+
+53
+00:03:45.514 --> 00:03:51.229
+Total capacity minus volatile-only minus persistent-only is the partitionable capacity,
+
+54
+00:03:51.229 --> 00:03:53.594
+which software decides how to split.
+
+55
+00:03:53.594 --> 00:03:56.551
+Partition alignment is the split granularity;
+
+56
+00:03:56.551 --> 00:03:59.178
+zero means partitioning isn't supported.
+
+57
+00:03:59.178 --> 00:04:03.317
+Get Partition Info reports two sets of values, Active and Next.
+
+58
+00:04:03.317 --> 00:04:10.018
+If Set Partition Info has Immediate clear, it changes only Next, which takes effect at the next reset.
+
+59
+00:04:10.018 --> 00:04:14.420
+Note that resizing persistent capacity loses the data stored in it.
+
+60
+00:04:15.152 --> 00:04:16.978
+Back to the prediction.
+
+61
+00:04:16.978 --> 00:04:21.425
+Total capacity 100h times 256 megabytes is 64 gigabytes;
+
+62
+00:04:21.425 --> 00:04:25.712
+partitionable is 100h minus 40h, C0h, or 48 gigabytes.
+
+63
+00:04:25.712 --> 00:04:30.635
+Volatile 30h is 12 gigabytes, a multiple of 4h, so it's valid.
+
+64
+00:04:30.635 --> 00:04:39.369
+But Immediate is clear, so Active is unchanged and the OS still has only 16 gigabytes of volatile capacity now
+
+65
+00:04:39.369 --> 00:04:39.448
+.
+
+66
+00:04:39.448 --> 00:04:47.150
+Next becomes 16 plus 12, or 28 gigabytes volatile and 36 persistent, effective at the next reset,
+
+67
+00:04:47.150 --> 00:04:49.611
+losing the old persistent data.
+
+68
+00:04:49.611 --> 00:04:55.328
+And HDM decoders and a region are still needed before the OS can use it.
+
+69
+00:04:56.052 --> 00:05:02.367
+To place CXL memory in a NUMA node and an address window, the OS needs its affinity and performance.
+
+70
+00:05:02.367 --> 00:05:08.366
+CDAT is an attribute table the device provides about itself, read through the Table Access DOE.
+
+71
+00:05:08.366 --> 00:05:12.028
+DSMAS describes a device address range and its attributes;
+
+72
+00:05:12.028 --> 00:05:15.059
+DSLBIS gives that range's latency and bandwidth;
+
+73
+00:05:15.059 --> 00:05:16.953
+DSEMTS suggests a memory type.
+
+74
+00:05:16.953 --> 00:05:19.037
+Switches have their own CDAT too.
+
+75
+00:05:19.037 --> 00:05:24.405
+End to end, latencies add up along the path and bandwidth is the smallest bottleneck;
+
+76
+00:05:24.405 --> 00:05:30.972
+the result goes to the platform's _DSM, whose recommended QoS throttling group picks a compatible CFMWS.
+
+77
+00:05:31.672 --> 00:05:38.618
+To judge device health, look first at Memory Device Status, no command needed: device fatal, firmware halt,
+
+78
+00:05:38.618 --> 00:05:43.617
+media status, mailbox ready, and the least impactful reset needed to recover.
+
+79
+00:05:43.617 --> 00:05:45.565
+Details are in the event logs.
+
+80
+00:05:45.565 --> 00:05:51.862
+A device has five: informational, warning, failure, fatal, and the Dynamic Capacity log for DCDs.
+
+81
+00:05:51.862 --> 00:05:57.575
+Get Event Records returns records oldest first and sets the More flag if they don't fit.
+
+82
+00:05:57.575 --> 00:06:04.391
+Each record has a handle, which the host passes to Clear Event Records so the device can reuse the space.
+
+83
+00:06:04.391 --> 00:06:09.520
+If an event cannot be stored because the log is full, the device sets Overflow.
+
+84
+00:06:10.220 --> 00:06:16.777
+Bad locations are marked as poisoned, so a host reading one gets poisoned data instead of silently wrong data.
+
+85
+00:06:16.777 --> 00:06:22.202
+Get Poison List returns the known poisoned locations and their source: written by the host,
+
+86
+00:06:22.202 --> 00:06:25.719
+injected by command, or found by the device's own scanning.
+
+87
+00:06:25.719 --> 00:06:31.323
+When it finds new poison, the device adds it to the list, logs an event and notifies the host.
+
+88
+00:06:31.323 --> 00:06:35.436
+Two device-wide commands erase data: Sanitize runs in the background,
+
+89
+00:06:35.436 --> 00:06:41.755
+makes all user data permanently unavailable and deletes the event logs, with the media disabled meanwhile;
+
+90
+00:06:41.755 --> 00:06:45.332
+Secure Erase is synchronous and changes the encryption keys.
+
+91
+00:06:46.032 --> 00:06:49.782
+A DCD grows and shrinks capacity without a device reset.
+
+92
+00:06:49.782 --> 00:06:56.412
+Its dynamic capacity is split into one to eight DC regions, each divided into fixed-size DC blocks.
+
+93
+00:06:56.412 --> 00:07:03.041
+The host covers everything with HDM decoders up front, and afterwards only the extent list changes.
+
+94
+00:07:03.041 --> 00:07:07.729
+To add capacity, the device logs Add Capacity events, one extent each,
+
+95
+00:07:07.729 --> 00:07:11.479
+and the host answers with Add Dynamic Capacity Response.
+
+96
+00:07:11.479 --> 00:07:16.099
+Non-sharable capacity can be accepted in full, in part or not at all;
+
+97
+00:07:16.099 --> 00:07:18.510
+sharable capacity is all or nothing.
+
+98
+00:07:18.510 --> 00:07:24.403
+To release, the host offlines the memory, then returns it with Release Dynamic Capacity.
+
+99
+00:07:24.403 --> 00:07:26.680
+A device may also force a release.
+
+100
+00:07:26.680 --> 00:07:29.760
+On multi-host DCDs, the FM decides allocation.
+
+101
+00:07:30.460 --> 00:07:33.082
+Let's list the common misconceptions.
+
+102
+00:07:33.082 --> 00:07:37.191
+First, mailbox commands use MMIO over CXL.io, not CXL.mem.
+
+103
+00:07:37.191 --> 00:07:42.151
+Second, a background command first returns Background Command Started;
+
+104
+00:07:42.151 --> 00:07:46.474
+the real result is in the background command status register.
+
+105
+00:07:46.474 --> 00:07:51.150
+Third, with Immediate clear, Set Partition Info only changes Next.
+
+106
+00:07:51.150 --> 00:07:57.882
+Fourth, the capacity Identify reports still needs HDM decoders and a region before it's usable.
+
+107
+00:07:57.882 --> 00:08:03.550
+Fifth, adding DCD capacity doesn't touch the HDM decoders, only the extent list.
+
+108
+00:08:03.550 --> 00:08:07.660
+Sixth, the host may accept only part of an offer, or none.
+
+109
+00:08:08.360 --> 00:08:11.136
+Now you're ready for the spec.
+
+110
+00:08:11.136 --> 00:08:20.943
+Start with sections 8.2.9.1 to 8.2.9.5 for capability IDs, the mailbox registers and Memory Device Status.
+
+111
+00:08:20.943 --> 00:08:30.288
+Then read the opcode ranges at the start of section 8.2.10 and the event records in section 8.2.10.2.
+
+112
+00:08:30.288 --> 00:08:38.615
+Identify, partition, health, poison and sanitize are in sections 8.2.10.9.1 to 8.2.10.9.5;
+
+113
+00:08:38.615 --> 00:08:40.743
+look them up as needed.
+
+114
+00:08:40.743 --> 00:08:47.312
+DCD flows are in section 9.13.3 and its commands in section 8.2.10.9.9.
+
+115
+00:08:47.312 --> 00:08:53.048
+Next chapter covers CXL boot, reset, GPF and power management.
