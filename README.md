@@ -11,7 +11,8 @@ Each chapter has:
 - a web page with learning goals, a "predict first" question, diagrams, interactive models, a **spec reading guide**
   (exact section numbers, what to read first and what to skip), common misconceptions and a self-check quiz;
 - a bilingual **slide deck** (`slides/`, press `L` to switch language, `N` for the narration script);
-- a narrated **video** in Chinese and English with subtitles (`videos/`).
+- a narrated **video** with subtitles (`videos/`) in three versions: Chinese, English, and English slides with Chinese narration
+  (`zh-dub`, which keeps the spec's English terms on screen). Pick the version above the player.
 
 ## Using the sites
 Open `index.html` directly for lessons, slides, and videos. For captions in the browser player, start a local server from the repository root.
@@ -27,8 +28,9 @@ Recommended order: PCIe chapters 00–05 first, then the CXL course.
 ## Regenerating videos
 ```
 pip install edge-tts playwright      # plus ffmpeg on PATH and Google Chrome installed
-python PCIe/tools/build_video.py                  # all PCIe chapters, zh + en
+python PCIe/tools/build_video.py                  # all PCIe chapters: zh, en and zh-dub
 python CXL/tools/build_video.py 05-hdm-decoders   # one chapter
+python CXL/tools/build_video.py --lang zh-dub     # only the English-slides, Chinese-narration version
 ```
 Narration comes from each slide's `<aside class="notes">`. [README_gpt.md](README_gpt.md) describes the Windows offline workflow. See [AUTHORING.md](PCIe/AUTHORING.md) for content conventions.
 

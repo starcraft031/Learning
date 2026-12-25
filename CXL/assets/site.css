@@ -244,6 +244,7 @@ table.specmap td:first-child { font-family: var(--mono); white-space: nowrap; }
 .media { display: grid; grid-template-columns: 1fr; gap: 12px; }
 .media video { width: 100%; border-radius: var(--radius); border: 1px solid var(--line); background: #000; }
 .media .links { display: flex; gap: 8px; flex-wrap: wrap; }
+.media .video-pick { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 0.88rem; }
 
 /* ---- prev / next ---- */
 .pager { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 48px; }

@@ -153,9 +153,21 @@
   }
 
   // ---------- media (video + slides) ----------
+  // Video versions: videos/<slug>.<id>.mp4/.vtt; voice = narration and subtitle language.
+  const VIDEO_VERSIONS = [
+    { id: 'zh', voice: 'zh', label: { zh: '中文', en: 'Chinese' } },
+    { id: 'en', voice: 'en', label: { zh: '英文', en: 'English' } },
+    { id: 'zh-dub', voice: 'zh', label: { zh: '英文畫面・中文配音', en: 'EN slides, ZH voice' } },
+  ];
   function renderMedia() {
     document.querySelectorAll('.media[data-slug]').forEach(m => {
       const slug = m.dataset.slug;
+      const picker = document.createElement('div');
+      picker.className = 'video-pick';
+      const pickId = 'video-pick-' + slug;
+      picker.innerHTML = `<span id="${pickId}">${both({ zh: '影片版本', en: 'Video' })}</span>` +
+        `<div class="seg" role="group" aria-labelledby="${pickId}">` +
+        VIDEO_VERSIONS.map(v => `<button type="button" data-version="${v.id}" aria-pressed="false">${both(v.label)}</button>`).join('') + '</div>';
       const vid = document.createElement('video');
       vid.controls = true; vid.preload = 'metadata';
       const captions = document.createElement('a');
@@ -172,38 +184,80 @@
       const missing = document.createElement('div');
       missing.className = 'box note';
       missing.style.display = 'none';
-      missing.innerHTML = both({ zh: '目前無法載入此語言的影片。你可以開啟投影片繼續學習。', en: 'This video could not be loaded. Open the slides to continue.' });
+      missing.innerHTML = both({ zh: '目前無法載入這個版本的影片。你可以改選其他版本，或開啟投影片繼續學習。', en: 'This video could not be loaded. Choose another version or open the slides to continue.' });
       const links = document.createElement('div');
       links.className = 'links';
       links.innerHTML = `<a class="btn primary" target="_blank" rel="noopener">▶ ${both({ zh: '開啟投影片', en: 'Open slides' })}</a>
                          <a class="btn" target="_blank" rel="noopener">${both({ zh: '投影片＋講稿', en: 'Slides + script' })}</a>`;
       const [slideLink, notesLink] = links.querySelectorAll('a');
-      let loadedLanguage;
+      // The chosen version is remembered per page language; by default it follows the page language.
+      // Keep it in memory too, so the picker still works when localStorage is blocked.
+      const picked = {};
+      const chosen = () => VIDEO_VERSIONS.find(v => v.id === (picked[lang] || store.get('video:' + lang, lang))) || VIDEO_VERSIONS[0];
+      let loaded, pendingResume;   // pendingResume = { at, play, fn } while a same-narration switch waits for metadata
+      const cancelResume = () => {
+        if (pendingResume) vid.removeEventListener('loadedmetadata', pendingResume.fn);
+        pendingResume = null;
+      };
       const setSrc = () => {
-        if (loadedLanguage === lang) return;
-        loadedLanguage = lang;
+        const v = chosen();
+        picker.querySelectorAll('[data-version]').forEach(b => {
+          const on = b.dataset.version === v.id;
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-pressed', String(on));
+        });
+        slideLink.href = `${root}slides/${slug}.html?lang=${lang}`;
+        notesLink.href = slideLink.href + '&notes=1';
+        if (loaded === v) return;
+        // zh and zh-dub are built from the same narration audio, so keep the playback position between them,
+        // including a position still waiting to be restored when the learner switches again quickly.
+        let resume = null;
+        if (loaded && loaded.voice === v.voice) {
+          resume = pendingResume ? { at: pendingResume.at, play: pendingResume.play }
+            : vid.currentTime > 0 ? { at: vid.currentTime, play: !vid.paused } : null;
+        }
+        const captionsOn = [...vid.textTracks].some(tt => tt.mode === 'showing');
+        cancelResume();
+        loaded = v;
         missing.style.display = 'none'; vid.style.display = '';
         captionHelp.hidden = false;
         vid.querySelectorAll('track').forEach(tr => tr.remove());
-        captions.href = `${root}videos/${slug}.${lang}.vtt`;
+        captions.href = `${root}videos/${slug}.${v.id}.vtt`;
         if (location.protocol !== 'file:') {
           const tr = document.createElement('track');
-          tr.kind = 'subtitles'; tr.srclang = lang; tr.label = lang === 'zh' ? '中文' : 'English';
+          tr.kind = 'subtitles'; tr.srclang = v.voice; tr.label = v.voice === 'zh' ? '中文' : 'English';
           tr.src = captions.href;
           vid.appendChild(tr);
+          if (captionsOn) tr.track.mode = 'showing';
         }
-        slideLink.href = `${root}slides/${slug}.html?lang=${lang}`;
-        notesLink.href = slideLink.href + '&notes=1';
-        vid.src = `${root}videos/${slug}.${lang}.mp4`;
+        vid.src = `${root}videos/${slug}.${v.id}.mp4`;
+        if (resume) {
+          const fn = () => {
+            pendingResume = null;
+            vid.currentTime = Math.min(resume.at, vid.duration || resume.at);
+            if (resume.play) vid.play().catch(() => {});
+          };
+          pendingResume = { ...resume, fn };
+          vid.addEventListener('loadedmetadata', fn, { once: true });
+        }
       };
+      picker.addEventListener('click', e => {
+        const b = e.target.closest('[data-version]');
+        if (!b) return;
+        picked[lang] = b.dataset.version;
+        store.set('video:' + lang, b.dataset.version);
+        setSrc();
+      });
       vid.addEventListener('error', () => {
+        cancelResume();
+        loaded = null;          // clicking the same version again retries the load
         vid.style.display = 'none';
         missing.style.display = '';
         captionHelp.hidden = true;
       });
       setSrc();
       document.addEventListener('langchange', setSrc);
-      m.append(vid, missing, captionHelp, links);
+      m.append(picker, vid, missing, captionHelp, links);
     });
   }
 
