@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="從裝置列舉、MMIO、DMA 和中斷到 CXL Type 3 與 HDM Decoder。附中文導讀影片與可在本機執行的練習。">
+<title>PCIe / CXL 開發入門導讀</title>
+<link rel="stylesheet" href="../PCIe/assets/site.css">
+<style>
+  main.content { width: 100%; max-width: 960px; margin: 2rem auto 5rem; }
+  .guide-nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: .6rem 1rem; }
+  .guide-nav a { display: block; }
+  .lesson { border-top: 1px solid var(--line); padding-top: 1.25rem; margin-top: 3rem; }
+  .lesson video { display: block; width: 100%; aspect-ratio: 16/9; background: #182640; border-radius: 12px; }
+  .media-links { margin: .35rem 0 1.3rem; font-size: .9rem; }
+  .spec-jump { display: inline-block; font-weight: 650; }
+  pre { overflow: auto; white-space: pre; }
+  details { border: 1px solid var(--line); border-radius: 10px; padding: .8rem 1rem; margin: 1.2rem 0; }
+  summary { cursor: pointer; font-weight: 650; color: var(--accent); }
+  details p:last-child { margin-bottom: 0; }
+  .table-scroll { overflow-x: auto; }
+  .table-scroll table { min-width: 34rem; }
+</style>
+</head>
+<body>
+<main class="content">
+  <nav aria-label="課程首頁"><a href="../index.html">← PCIe / CXL 學習首頁</a></nav>
+  <header>
+    <h1>PCIe / CXL 開發入門導讀</h1>
+    <p class="lead">從 Linux 驅動與平台整合的視角，完成第一筆 PCIe 資料搬運，追出第一筆 CXL 記憶體位址，並寫出同事能重現的驗收紀錄。</p>
+  </header>
+  <div class="box tldr">
+    <h2 id="start">開始前</h2>
+    <p>準備 Python 3.10 以上和文字編輯器。練習可在 Windows、Linux 或 macOS 執行，所有裝置、暫存器、DMA 和事件都由 Python 模型模擬。每課影片先示範開發流程，再讀規格欄位、帶算例題。可用播放器下方的「跳到規格例題」直接看後半段。</p>
+    <p>從儲存庫根目錄執行以下指令。成功時畫面會出現 <code>PASS</code>。接下來各課都沿用同一路徑。 <a href="lab.py" download>下載練習程式</a></p>
+    <pre><code>python development/lab.py self-check</code></pre>
+    <p>讀數字時，<code>0x</code> 代表十六進位，<code>0x100</code> 等於 256。<code>1 &lt;&lt; n</code> 會產生第 <code>n</code> 個位元的遮罩，最低位從 0 算起。<code>[開始, 結束)</code> 包含開始位址，走到結束位址就超出範圍。</p>
+  </div>
+  <nav class="guide-nav" aria-label="導讀課程">
+    <a href="#pcie">01　列舉與查規格</a><a href="#mmio">02　第一筆 MMIO</a>
+    <a href="#dma">03　DMA 與中斷</a><a href="#pcie-debug">04　PCIe 逾時定位</a>
+    <a href="#cxl">05　CXL Type 3 Bring-up</a><a href="#decoder">06　HDM 位址解碼</a>
+    <a href="#cxl-debug">07　CXL 設定與 RAS</a><a href="#capstone">08　結業驗收</a>
+  </nav>
+  <p>影片右下角標了版本、節號及表圖編號，可同步翻閱原文。 <a href="https://pcisig.com/PCIExpress/Spec/Base/_6.4">PCIe Base 6.4</a> · <a href="https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf">CXL Specification 3.2</a></p>
+  <p id="file-caption-hint" hidden>下載 MP4 可在支援內嵌字幕的播放器選擇繁中字幕。若希望在瀏覽器使用字幕，從儲存庫根目錄執行 <code>python -m http.server 8000 --bind 127.0.0.1</code>，再開啟<a href="http://127.0.0.1:8000/development/">本機導讀頁</a>。</p>
+
+  <section id="pcie" class="lesson">
+    <h2>01　列舉裝置與查規格</h2>
+    <p>練習成果是能從裝置列表定位一個 PCIe Function，並知道下一個觀察點該查哪份文件。</p>
+    <video controls playsinline preload="none" src="videos/01-start.mp4" aria-label="列舉裝置與查規格"><track kind="subtitles" srclang="zh-Hant" label="繁體中文" data-src="videos/01-start.vtt"></video>
+    <p class="media-links"><a href="videos/01-start.mp4" download>下載影片</a> · <a href="videos/01-start.vtt" download>字幕與講稿</a></p>
+    <h3>跟做</h3>
+    <ol>
+      <li>執行 <code>python development/lab.py pcie --scenario ok</code>，抄下第一行的 <code>0000:03:00.0</code>。它是 <code>Domain:Bus:Device.Function</code>，分別為 <code>0000</code>、<code>03</code>、<code>00</code>、<code>0</code>。</li>
+      <li>若手邊已有 Linux 測試機和 <code>lspci</code>，可以用 <code>lspci -Dnn</code> 看裝置位置與廠商、裝置 ID，再以 <code>lspci -s 0000:03:00.0 -vv</code> 觀察該 Function。先將範例 BDF 換成實際值。</li>
+      <li>紀錄身份與狀態。例如 <code>LnkCap</code> 顯示最高能力，<code>LnkSta</code> 是目前速度與寬度。下一次插槽或韌體改動後，用實測狀態和這筆紀錄比較。</li>
+    </ol>
+    <div class="table-scroll" tabindex="0" aria-label="依開發問題查文件">
+      <table>
+        <thead><tr><th>要回答的問題</th><th>去哪裡找</th><th>抄下的證據</th></tr></thead>
+        <tbody>
+          <tr><td>系統找到哪個 Function？</td><td>PCIe Base 6.4 第 7 章配置空間</td><td>BDF、Vendor ID、Device ID</td></tr>
+          <tr><td>裝置何時就緒？</td><td>該裝置的 Register Map</td><td>BAR、位移、存取寬度、位元語意</td></tr>
+          <tr><td>驅動怎麼取得可用的映射？</td><td>目標 Linux 版本的 PCI API</td><td>資源取得、錯誤返回、釋放順序</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>看規格先定位相關欄位，再往上讀它的前提、支援條件及註解。把版本、欄位、前提、預期結果寫成一行紀錄。例題在下一課變成 <code>教學裝置｜STATUS.READY｜BAR0 已映射、32-bit 讀取｜bit 0 為 1</code>。</p>
+    <details><summary>自評：列舉成功後，下一份證據是什麼？</summary><p>先確認 OS 配給裝置的 BAR 資源，再從正確的映射讀裝置手冊定義的 STATUS。裝置清單有 Vendor ID 只證明配置路徑可用。</p></details>
+    <p>對照閱讀：<a href="../PCIe/chapters/00-big-picture.html">PCIe 00 整體資料路徑</a> · <a href="../PCIe/chapters/01-topology-enumeration.html">PCIe 01 拓樸與列舉</a> · <a href="https://docs.kernel.org/PCI/pci.html">Linux PCI 驅動導讀</a></p>
+  </section>
+
+  <section id="mmio" class="lesson">
+    <h2>02　從 BAR 到第一筆 MMIO 讀取</h2>
+    <p>用一張暫存器表讀出 READY，區分 Configuration Offset、MMIO 位址與裝置 DMA 位址。</p>
+    <video controls playsinline preload="none" src="videos/02-mmio.mp4" aria-label="從 BAR 到第一筆 MMIO 讀取"><track kind="subtitles" srclang="zh-Hant" label="繁體中文" data-src="videos/02-mmio.vtt"></video>
+    <p class="media-links"><a href="videos/02-mmio.mp4" download>下載影片</a> · <a href="videos/02-mmio.vtt" download>字幕與講稿</a></p>
+    <h3>讀懂範例暫存器表</h3>
+    <p>範例把 BAR0 設為 <code>0x8000_0000</code>，假設大小為 <code>0x1000</code> B。STATUS 位移 <code>0x104</code>，讀取寬度 4 B，因此要確認 <code>0x104 + 4 ≤ 0x1000</code>。範例的 MMIO 位址是 <code>0x8000_0104</code>。</p>
+    <div class="table-scroll" tabindex="0" aria-label="教學裝置暫存器表">
+      <table>
+        <thead><tr><th>欄位</th><th>讀法</th><th>本模型的語意</th></tr></thead>
+        <tbody>
+          <tr><td>STATUS.READY</td><td><code>status &amp; 0x1</code></td><td>裝置可接收工作</td></tr>
+          <tr><td>STATUS.BUSY</td><td><code>status &amp; 0x2</code></td><td>裝置正在執行工作</td></tr>
+          <tr><td>STATUS.DONE</td><td><code>status &amp; 0x4</code></td><td>這筆搬運已完成</td></tr>
+          <tr><td>IRQ_STATUS.COMPLETION</td><td><code>irq_status &amp; 0x1</code></td><td>完成事件待處理，寫 <code>0x1</code> 清除（W1C）</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Linux 驅動會先啟用 PCI Function，申請相關資源，使用 <code>pci_iomap()</code> 或所選資源管理介面取得映射，再以 <code>readl()</code> 銜接本例的 32-bit MMIO 讀取。若啟用、申請或映射任一步失敗，依取得順序回收已成功的資源。產品手冊還會定義端序、允許的存取寬度及讀寫副作用。</p>
+    <details><summary>對照 Linux 程式的資源取得與釋放順序</summary>
+      <p>這段流程對應一個已確認身份且具本例 STATUS 定義的裝置。每個取得動作各有相應的釋放動作。</p>
+      <pre><code>啟用 Function        pci_enable_device_mem()  →  pci_disable_device()
+申請 BAR0             pci_request_region()     →  pci_release_region()
+確認 BAR 類型及長度   pci_resource_flags()、pci_resource_len()
+建立映射              pci_iomap()              →  pci_iounmap()
+讀 32-bit STATUS      readl(bar0 + STATUS_OFFSET)
+
+退出時依序取消映射、釋放 BAR、停用 Function。</code></pre>
+    </details>
+    <pre><code>python development/lab.py pcie --scenario ok
+# 比較 probe 的 STATUS=0x1 與 device 完成時的 STATUS=0x5</code></pre>
+    <p>在 <code>lab.py</code> 搜尋 <code>READY</code>、<code>DONE</code> 和 <code>ack_irq</code>。用位元遮罩解讀 <code>0x5</code>，並從 <code>ack_irq</code> 找出寫零與寫一的差別。這些狀態值屬於範例裝置，換產品時要換成對應的 Register Map。</p>
+    <details><summary>自評：0xFFC、0x1000 哪個可做 32-bit 讀取？</summary><p><code>0xFFC</code> 的最後一個位元組是 <code>0xFFF</code>，在這個 BAR 範圍內，還須確認手冊定義該暫存器。<code>0x1000</code> 已經到資源結束點。<code>0x5 = 0x1 | 0x4</code>，READY 與 DONE 同時為 1。</p></details>
+    <p>對照閱讀：<a href="../PCIe/chapters/02-tlp.html">PCIe 02 Memory Read 與 Completion</a> · <a href="https://docs.kernel.org/driver-api/device-io.html">Linux MMIO 存取介面</a></p>
+  </section>
+
+  <section id="dma" class="lesson">
+    <h2>03　完成一筆 DMA 並處理中斷</h2>
+    <p>追一筆 8 B 搬運。交付以目的緩衝區的資料為準，並保留通知與完成狀態。</p>
+    <video controls playsinline preload="none" src="videos/03-dma.mp4" aria-label="完成 DMA 並處理中斷"><track kind="subtitles" srclang="zh-Hant" label="繁體中文" data-src="videos/03-dma.vtt"></video>
+    <p class="media-links"><a href="videos/03-dma.mp4" download>下載影片</a> · <a href="videos/03-dma.vtt" download>字幕與講稿</a></p>
+    <h3>逐行走過提交與完成</h3>
+    <ol>
+      <li><code>Descriptor</code> 保存來源 <code>0x1200</code>、目的 <code>0x1400</code> 和長度。模型用兩塊 Python 緩衝區代表已映射的記憶體。Linux 驅動在設定相符的 DMA mask 後，使用 <code>dma_alloc_coherent()</code> 或 <code>dma_map_single()</code> 等適合的介面取得裝置使用的 <code>dma_addr_t</code>，並檢查配置或映射錯誤。CPU 指標用於本機程式讀寫。</li>
+      <li><code>publish()</code> 先驗證長度與兩個位址。<code>ring_doorbell()</code> 讓裝置接收工作。真實驅動要依裝置的 ownership 欄位、DMA ordering 及 MMIO 存取需求，確保描述元在通知前可被裝置正確讀取。</li>
+      <li><code>step()</code> 按描述元複製位元組，再設定 DONE 與完成事件。真實 Linux MSI/MSI-X 可由 <code>pci_alloc_irq_vectors()</code> 配置、<code>pci_irq_vector()</code> 取得 Linux IRQ，再註冊處理函式。處理程式核對裝置事件並依規則確認。</li>
+      <li>完成後比對目的資料。串流 DMA 採用的方向、同步或解除映射時機由緩衝區所有權及 API 決定。配置失敗或逾時時，也要能收回任何已成功取得的資源。</li>
+    </ol>
+    <pre><code>python development/lab.py pcie --scenario ok
+python development/lab.py pcie --length 4</code></pre>
+    <p>第一筆的最後一行應以 <code>destination=50 43 49 65 4c 41 42 21</code> 結束。第二筆先寫預測再執行。讀程式時，在 <code>self_check()</code> 找到短搬運的判斷，說出它能抓到哪種錯誤。</p>
+    <details><summary>自評：只搬 4 B，目的緩衝區的尾端會怎樣？</summary><p>目的應為 <code>50 43 49 65 00 00 00 00</code>。前四位元組是指定的拷貝範圍。尾端維持原值，可抓出裝置或驅動寫超過描述元所指定的長度。</p></details>
+    <p>對照閱讀：<a href="../PCIe/chapters/06-interrupts.html">PCIe 06 MSI/MSI-X</a> · <a href="https://docs.kernel.org/core-api/dma-api-howto.html">Linux Dynamic DMA Mapping Guide</a> · <a href="https://docs.kernel.org/PCI/msi-howto.html">Linux MSI Driver Guide</a></p>
+  </section>
+
+  <section id="pcie-debug" class="lesson">
+    <h2>04　分辨 IRQ 遮罩與 DMA 逾時</h2>
+    <p>同樣是等不到 IRQ，先讀出裝置是否已完成，再決定往通知路徑還是資料路徑查。</p>
+    <video controls playsinline preload="none" src="videos/04-debug.mp4" aria-label="分辨 IRQ 遮罩與 DMA 逾時"><track kind="subtitles" srclang="zh-Hant" label="繁體中文" data-src="videos/04-debug.vtt"></video>
+    <p class="media-links"><a href="videos/04-debug.mp4" download>下載影片</a> · <a href="videos/04-debug.vtt" download>字幕與講稿</a></p>
+    <pre><code>python development/lab.py pcie --scenario irq-masked
+python development/lab.py pcie --scenario timeout</code></pre>
+    <div class="table-scroll" tabindex="0" aria-label="兩類等待失敗的觀察">
+      <table>
+        <thead><tr><th>觀察</th><th>最後成功點</th><th>下一項證據</th></tr></thead>
+        <tbody>
+          <tr><td><code>DONE=1</code>、<code>IRQ_STATUS=1</code>、無通知</td><td>資料搬運成功，可讀到結果</td><td>檢查向量、裝置遮罩、handler 註冊與事件來源</td></tr>
+          <tr><td>超過 Deadline、<code>BUSY=1</code></td><td>門鈴已送且裝置標示忙碌</td><td>對照描述元、裝置進度、Link 變化和 AER／錯誤日誌</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>把時間和層級對齊。先確定 Link 當下是否可用，再看配置空間及暫存器是否可讀，接著追交易與裝置內部完成狀態。一般程式等待逾時屬於驅動的觀察。PCIe Base 的 Completion Timeout 屬於特定需要 Completion 的交易，需另外用相關狀態或紀錄證實。</p>
+    <p>退出時先停止接收新工作，依產品流程停止並確認 DMA 引擎靜止，處理可能還在執行的中斷與完成佇列，再回收資源。模型的 <code>stop()</code> 同步完成；硬體端應以裝置定義的證據判斷動作何時真正停止。復原後再重跑正常案例確認行為。</p>
+    <details><summary>自評：用三行交接兩個案例</summary><p>遮罩案例可寫「<code>--scenario irq-masked</code> → 已觀察到 DONE 與正確資料 → 檢查 IRQ 遮罩和向量」。逾時案例可寫「<code>--scenario timeout</code> → Deadline 時仍為 BUSY → 保存提交紀錄與裝置狀態，查進度和硬體錯誤」。</p></details>
+    <p>對照閱讀：<a href="../PCIe/chapters/05-physical-ltssm.html">PCIe 05 Link 與 LTSSM</a> · <a href="../PCIe/chapters/07-errors-aer-reset.html">PCIe 07 AER 與 Reset</a> · <a href="https://docs.kernel.org/PCI/pci-error-recovery.html">Linux PCI Error Recovery</a></p>
+  </section>
+
+  <section id="cxl" class="lesson">
+    <h2>05　讓 Type 3 裝置的容量變成可用資源</h2>
+    <p>先認出裝置管理資訊，再追 Region、Decoder 和作業系統的資源狀態。</p>
+    <video controls playsinline preload="none" src="videos/05-cxl-bringup.mp4" aria-label="Type 3 裝置 Bring-up"><track kind="subtitles" srclang="zh-Hant" label="繁體中文" data-src="videos/05-cxl-bringup.vtt"></video>
+    <p class="media-links"><a href="videos/05-cxl-bringup.mp4" download>下載影片</a> · <a href="videos/05-cxl-bringup.vtt" download>字幕與講稿</a></p>
+    <h3>把管理路徑和資料路徑各畫一條線</h3>
+    <ol>
+      <li><strong>裝置與管理。</strong>從 CXL.io 的 PCI 配置空間查 CXL DVSEC。用 Register Locator 的區塊類型、BIR 和 Offset 找到目標暫存器，再根據其格式定位 Mailbox。處理命令時核對介面就緒、允許的資料長度、等待期限、回傳碼與輸出長度。</li>
+      <li><strong>區域與路由。</strong>用平台提供的記憶體窗口和拓樸理解 Linux 的 root、switch 和 endpoint Decoder。抄下 Region 起點、大小、目標、交錯參數及提交狀態。路由 Decoder 選路，端點 Decoder 再定位裝置的 DPA。</li>
+      <li><strong>作業系統使用。</strong>區域建好後再看它被支援為何種資源，並核對驅動綁定、DAX 或系統記憶體上線狀態。此教學模型以 <code>online</code> 代表可以開始發生主機存取。</li>
+    </ol>
+    <pre><code>python development/lab.py cxl --state discovered
+python development/lab.py cxl --state offline
+python development/lab.py cxl --state online</code></pre>
+    <p>這三次的裝置容量相同。比較何時出現 Region 和 HPA 到 DPA 的輸出，再說明哪個階段限定了能否使用該區域。在已有 CXL 支援的 Linux 測試機上，可用 <code>cxl list</code> 及 <code>/sys/bus/cxl/devices</code> 對照 memdev、decoder、region。能取得的欄位依工具版本及平台配置而定。</p>
+    <details><summary>自評：Identify 成功，但沒有 Region，從哪裡查？</summary><p>先查此 memdev 所屬的平台窗口、拓樸和 Decoder 配置。Region 出現並能解碼後，再查其用途與 OS 層的使用狀態。</p></details>
+    <p>對照閱讀：<a href="../CXL/chapters/02-enumeration-registers.html">CXL 02 Register Locator</a> · <a href="../CXL/chapters/08-memory-device.html">CXL 08 Type 3 管理</a> · <a href="https://docs.kernel.org/driver-api/cxl/theory-of-operation.html">Linux CXL Driver Theory of Operation</a></p>
+  </section>
+
+  <section id="decoder" class="lesson">
+    <h2>06　實作並驗證 HDM 位址換算</h2>
+    <p>範例使用兩個端點、單層交錯，每條帶 256 B，兩端的 DPA 基底都為 0。主機窗口為 <code>[0x4000_0000, 0x4000_2000)</code>。</p>
+    <video controls playsinline preload="none" src="videos/06-decoder.mp4" aria-label="實作並驗證 HDM 位址換算"><track kind="subtitles" srclang="zh-Hant" label="繁體中文" data-src="videos/06-decoder.vtt"></video>
+    <p class="media-links"><a href="videos/06-decoder.mp4" download>下載影片</a> · <a href="videos/06-decoder.vtt" download>字幕與講稿</a></p>
+    <h3>先手算，再對照程式</h3>
+    <ol>
+      <li>從 <code>HPA 0x4000_0380</code> 減去區域基底，得偏移 <code>0x380</code>。先確認偏移在 <code>[0, 0x2000)</code>。</li>
+      <li>以 <code>divmod(0x380, 0x100)</code> 算全域條帶編號 <code>3</code> 與條帶內偏移 <code>0x80</code>。</li>
+      <li>以 <code>divmod(3, 2)</code> 算本地條帶 <code>1</code> 與目標索引 <code>1</code>。索引 1 是 <code>memB</code>。DPA 為 <code>1 × 0x100 + 0x80 = 0x180</code>。</li>
+      <li>用 <code>Region.host_address()</code> 反推。全域條帶等於 <code>本地條帶 × 路數 + 目標索引</code>，加回主機基底與條帶內偏移。</li>
+    </ol>
+    <pre><code>python development/lab.py cxl --offset 0xFF
+python development/lab.py cxl --offset 0x100
+python development/lab.py cxl --offset 0x480
+python development/lab.py cxl --offset 0x2000</code></pre>
+    <p>讀 <code>Region.decode()</code>，把每一行對到上面的步驟。自行加入偏移 <code>0x1FFE</code> 的預期結果到 <code>self_check()</code> 裡的案例表，再執行自檢。上實際平台前，先確認 IW、IG、DPA Skip 和多層解碼。此算法的假設對應單層範例。</p>
+    <details><summary>自評：跨條帶、區域末端與超界</summary><p><code>0xFF → memA:0xFF</code>，<code>0x100 → memB:0</code>，<code>0x480 → memA:0x280</code>，<code>0x1FFE → memB:0xFFE</code>。<code>0x2000</code> 到了區域結束點，應回報超界。</p></details>
+    <p>對照閱讀：<a href="../CXL/chapters/04-cxl-mem.html">CXL 04 記憶體交易</a> · <a href="../CXL/chapters/05-hdm-decoders.html">CXL 05 IW、IG、DPA Skip 與交錯</a></p>
+  </section>
+
+  <section id="cxl-debug" class="lesson">
+    <h2>07　診斷 CXL 區域與 RAS 事件</h2>
+    <p>用位址、狀態和事件來源判斷目前要查配置、作業系統使用狀態，還是受影響的資料範圍。</p>
+    <video controls playsinline preload="none" src="videos/07-cxl-debug.mp4" aria-label="診斷 CXL 區域與 RAS 事件"><track kind="subtitles" srclang="zh-Hant" label="繁體中文" data-src="videos/07-cxl-debug.vtt"></video>
+    <p class="media-links"><a href="videos/07-cxl-debug.mp4" download>下載影片</a> · <a href="videos/07-cxl-debug.vtt" download>字幕與講稿</a></p>
+    <pre><code>python development/lab.py cxl --state offline
+python development/lab.py cxl --offset 0x380 --poison
+python development/lab.py cxl --offset 0x280 --poison</code></pre>
+    <p>第二和第三個指令均印出假資料事件。把 <code>memB DPA=0x180</code> 與 <code>memA DPA=0x180</code> 放在同一張表，再由映射反推 HPA。換到真實裝置後，在紀錄附上事件時間與長度、端點、當時的 Region/Decoder 配置及 OS 判讀的資料範圍。</p>
+    <ul>
+      <li><strong>只有 Identify 容量：</strong>查平台窗口與 Decoder，找對應 Region。</li>
+      <li><strong>Region 已存在但離線：</strong>依資源用途查作業系統和驅動紀錄。</li>
+      <li><strong>Region 在線且發生資料事件：</strong>把端點和 DPA 聯合定位，確認範圍與當時映射，再依系統的錯誤復原流程處理。</li>
+      <li><strong>可以使用但效能偏低：</strong>記錄協商速率、寬度、請求大小、往返延遲和在途量。若每筆 64 B、平均 250 ns、16 筆在途，簡化估算為 <code>(16 × 64) ÷ 250 ns ≈ 4.10 GB/s</code>，用固定條件的量測驗證。</li>
+    </ul>
+    <details><summary>自評：兩個端點都回報 DPA 0x180</summary><p>兩端都在本地條帶 1，但各有自己的目標索引。<code>memA:0x180 → HPA 0x4000_0280</code>，<code>memB:0x180 → HPA 0x4000_0380</code>。只給 DPA 無法由本例唯一確定 HPA。</p></details>
+    <p>對照閱讀：<a href="../CXL/chapters/09-reset-init-pm.html">CXL 09 初始化與重置</a> · <a href="../CXL/chapters/10-ras.html">CXL 10 RAS 與 Poison</a> · <a href="../CXL/chapters/12-versions-perf-compliance.html">CXL 12 效能驗證</a></p>
+  </section>
+
+  <section id="capstone" class="lesson">
+    <h2>08　結業任務與自評</h2>
+    <p>交一份 Markdown 或文字紀錄。先用下表寫出預期值，再貼上自己的實測。請另一位同事依你的步驟重跑一次。</p>
+    <video controls playsinline preload="none" src="videos/08-capstone.mp4" aria-label="結業任務與自評"><track kind="subtitles" srclang="zh-Hant" label="繁體中文" data-src="videos/08-capstone.vtt"></video>
+    <p class="media-links"><a href="videos/08-capstone.mp4" download>下載影片</a> · <a href="videos/08-capstone.vtt" download>字幕與講稿</a></p>
+    <div class="table-scroll" tabindex="0" aria-label="課程驗收標準">
+      <table>
+        <thead><tr><th>要交的材料</th><th>通過標準</th></tr></thead>
+        <tbody>
+          <tr><td>PCIe 從配置、MMIO 到 DMA 的一頁筆記</td><td>分別說出 BDF、暫存器位址、DMA 位址的用途，說明 STATUS 0x1、0x2、0x5。</td></tr>
+          <tr><td>正常、遮罩、逾時與短拷貝的紀錄</td><td>逐 Byte 驗證正常與短拷貝；區分沒通知與未完成，寫出何時可釋放緩衝區。</td></tr>
+          <tr><td>CXL 三層狀態與邊界表</td><td>解釋裝置容量、Region 與 OS 使用狀態。獨立預測跨條帶、末端和超界，至少反推一個 DPA。</td></tr>
+          <tr><td>兩份小工單及各一個出處</td><td>每份記重現條件、最後成功點、下一項證據和通過標準。附規格版本及節號，或 Linux 文件標題。</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <pre><code>python development/lab.py self-check</code></pre>
+    <details><summary>自評：看這兩份工單，如何開始？</summary><p><strong>PCIe DMA 呼叫逾時。</strong>先確認 Function／Link 是否在線，再比對描述元和狀態，最後看 IRQ 與資料結果。驗收用已知資料跑正常和逾時兩條路，確認可以復原。</p><p><strong>CXL Identify 有容量，應用看不到記憶體。</strong>確認 memdev、Region 的解碼配置和資源用途，再觀察 OS 使用狀態。驗收用已知窗口和端點對照 HPA、DPA，並證明所需容量已供目標用途使用。</p></details>
+    <h3>按工作挑下一份規格導讀</h3>
+    <ul>
+      <li>驅動開發先完成本頁，再進 <a href="../PCIe/chapters/08-power-management.html">PCIe 電源管理</a>、<a href="../PCIe/chapters/09-virtualization.html">虛擬化</a>和 <a href="../PCIe/chapters/10-security.html">裝置信任</a>，補齊生命週期。</li>
+      <li>韌體與平台整合先從 <a href="../CXL/chapters/05-hdm-decoders.html">HDM Decoder</a>、<a href="../CXL/chapters/07-switching-pooling-fabric.html">Switch／Pooling</a>、<a href="../CXL/chapters/09-reset-init-pm.html">初始化與 Reset</a>跟出一個可用區域。</li>
+      <li>RTL 與協定驗證從 <a href="../PCIe/chapters/03-flow-control-ordering.html">Credit 與 Ordering</a>、<a href="../PCIe/chapters/04-data-link-layer.html">Data Link Retry</a>、<a href="../PCIe/chapters/05-physical-ltssm.html">LTSSM</a>進到 <a href="../CXL/chapters/03-cxl-cache.html">CXL.cache</a> 和 <a href="../CXL/chapters/06-link-layer-flits.html">CXL Flit</a>，每段選一個可檢查的不變條件。</li>
+    </ul>
+    <p><a href="../PCIe/videos/full/detailed.html">PCIe 詳細規格教學影片</a> · <a href="../CXL/videos/full/detailed.html">CXL 詳細規格教學影片</a></p>
+  </section>
+</main>
+<script src="videos/chapter-times.js"></script>
+<script>
+  if (location.protocol === 'file:') {
+    document.getElementById('file-caption-hint').hidden = false;
+  } else {
+    for (const captions of document.querySelectorAll('track[data-src]')) {
+      captions.src = captions.dataset.src;
+    }
+  }
+  for (const video of document.querySelectorAll('.lesson video')) {
+    const source = video.getAttribute('src');
+    const slug = source.slice('videos/'.length, -'.mp4'.length);
+    const start = window.SPEC_CHAPTER_TIMES?.[slug];
+    if (!Number.isFinite(start)) continue;
+    const minutes = Math.floor(start / 60);
+    const seconds = String(Math.floor(start % 60)).padStart(2, '0');
+    const seek = document.createElement('a');
+    seek.className = 'spec-jump';
+    seek.href = `${source}#t=${start}`;
+    seek.textContent = `跳到規格例題 ${minutes}:${seconds}`;
+    seek.addEventListener('click', event => {
+      if (video.error || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      video.currentTime = start;
+      video.focus({ preventScroll: true });
+      video.scrollIntoView({ block: 'center' });
+      video.play().catch(() => { /* Start remains selected if autoplay is blocked. */ });
+    });
+    video.nextElementSibling.append(' · ', seek);
+  }
+</script>
+</body>
+</html>

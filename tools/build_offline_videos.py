@@ -56,6 +56,8 @@ def caption_chunks(text, language):
             separators = ("，", "、", " ") if language == "zh" else (" ",)
             cut = max(sentence.rfind(separator, 0, limit) for separator in separators)
             cut = cut + 1 if cut > limit // 2 else limit
+            if sentence[cut:].strip() and not any(character.isalnum() for character in sentence[cut:]):
+                break
             yield sentence[:cut].strip()
             sentence = sentence[cut:].strip()
         if sentence:
@@ -176,7 +178,7 @@ Write-Output "Synthesized $count voice cues"
     )
 
 
-def build_audio(slides, language, cache, path):
+def build_audio(slides, language, cache, path, extra_silence=None):
     rate = 22050
     elapsed = 0
     frames_per_video_frame = rate // FPS
@@ -184,7 +186,7 @@ def build_audio(slides, language, cache, path):
     cues = ["WEBVTT", ""]
     with wave.open(str(path), "wb") as audio:
         audio.setparams((1, 2, rate, 0, "NONE", "not compressed"))
-        for slide in slides:
+        for index, slide in enumerate(slides):
             start = elapsed
             for caption in slide:
                 voice = speech_path(cache, language, caption)
@@ -199,6 +201,8 @@ def build_audio(slides, language, cache, path):
                 elapsed += length + rate // 12
                 audio.writeframes(bytes(2 * (rate // 12)))
             silence = rate // 3
+            if extra_silence:
+                silence += round(extra_silence.get(index, 0) * rate)
             silence += (-(elapsed + silence)) % frames_per_video_frame
             audio.writeframes(bytes(2 * silence))
             elapsed += silence

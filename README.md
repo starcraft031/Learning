@@ -25,6 +25,19 @@ Open `http://127.0.0.1:8000/`. The static files also work on GitHub Pages. Progr
 
 Recommended order: PCIe chapters 00–05 first, then the CXL course.
 
+The [development guide](development/index.html) is a Mandarin hands-on path for newcomers. Each of its eight videos includes a specification walkthrough with section or figure references and a worked exercise. The Python 3.10+ lab simulates the devices and uses only the standard library.
+
+```powershell
+python development/lab.py pcie --scenario ok
+python development/lab.py cxl --offset 0x380
+python development/lab.py self-check
+```
+
+The detailed editions have Mandarin narration and Traditional Chinese captions. Their chapter menus can jump directly to each worked example and its practice question.
+
+- [PCIe detailed video](PCIe/videos/full/detailed.html)
+- [CXL detailed video](CXL/videos/full/detailed.html)
+
 ## Regenerating videos
 ```
 pip install edge-tts playwright      # plus ffmpeg on PATH and Google Chrome installed
@@ -33,6 +46,18 @@ python CXL/tools/build_video.py 05-hdm-decoders   # one chapter
 python CXL/tools/build_video.py --lang zh-dub     # only the English-slides, Chinese-narration version
 ```
 Narration comes from each slide's `<aside class="notes">`. [README_gpt.md](README_gpt.md) describes the Windows offline workflow. See [AUTHORING.md](PCIe/AUTHORING.md) for content conventions.
+
+On Windows, generate an updated detailed edition from `slides/detailed.json` and each chapter's `zh-dub` MP4 and captions. This uses the offline build's Traditional Chinese SAPI voice, Playwright, Chrome, and FFmpeg.
+
+```powershell
+python tools/build_detailed_videos.py PCIe CXL
+```
+
+The same offline workflow builds the development videos from `development/lessons.json`, `development/spec_examples.json`, and the lab's terminal output. It also writes chapter timestamps for the guide page.
+
+```powershell
+python tools/build_development_videos.py
+```
 
 ## Note
 Keep local specification files in `spec/`, which Git ignores. The courses cite the [PCI-SIG baseline](https://pcisig.com/PCIExpress/Spec/Base/_6.4) and the [CXL Consortium specifications](https://computeexpresslink.org/wp-content/uploads/2024/11/CXL-Specification_rev3p2_ver1p0_2024October2_evalcopy.pdf).

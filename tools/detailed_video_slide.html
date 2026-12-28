@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<title>PCIe / CXL 逐步案例</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 36px/1.42 "Segoe UI", "Microsoft JhengHei", sans-serif; }
+  main { --accent: #2755c7; --tint: #edf2ff; min-height: 1080px; padding: 78px 118px 100px;
+    border-top: 15px solid var(--accent); background: #f7f9fc; color: #182640; }
+  main[data-course="CXL"] { --accent: #087565; --tint: #e6f5ef; }
+  header { display: flex; justify-content: space-between; gap: 32px; align-items: baseline;
+    font-size: 30px; color: #425371; }
+  #course { color: var(--accent); font-weight: 750; }
+  h1 { font-size: 78px; line-height: 1.18; margin: 42px 0 61px; }
+  #flow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 66px; }
+  article { position: relative; min-height: 240px; padding: 31px 34px 36px; background: #fff;
+    border: 2px solid #cdd7e8; border-radius: 18px; }
+  article.focus { background: var(--tint); border-color: var(--accent); }
+  article + article::before { content: '→'; color: #536c94; font-size: 47px; position: absolute;
+    left: -58px; top: 50%; transform: translateY(-50%); }
+  h2 { color: var(--accent); margin: 0 0 17px; font-size: 33px; }
+  article p { font-size: 49px; line-height: 1.24; margin: 0; overflow-wrap: anywhere; }
+  #detail { margin: 60px 0 0; padding: 20px 0 20px 30px; border-left: 7px solid var(--accent); font-weight: 650; }
+  #evidence { padding: 23px 30px; border-radius: 12px; background: #17253c; color: #f2f6ff;
+    margin: 30px 0 0; font: 27px/1.4 Consolas, "Microsoft JhengHei", monospace; white-space: pre-wrap; }
+  main.has-evidence h1 { margin: 26px 0 36px; font-size: 68px; }
+  main.has-evidence article { min-height: 170px; padding: 21px 26px; }
+  main.has-evidence article p { font-size: 38px; }
+  main.has-evidence #detail { margin-top: 23px; font-size: 32px; padding-block: 12px; }
+  footer { position: absolute; bottom: 65px; left: 118px; right: 118px;
+    border-top: 2px solid #dae2ef; padding-top: 18px; font-size: 29px; color: #425371;
+    display: flex; justify-content: space-between; gap: 40px; }
+  #source { text-align: right; color: var(--accent); font-weight: 650; }
+</style>
+<main>
+  <header><span id="course"></span><span id="phase"></span></header>
+  <h1 id="title"></h1>
+  <div id="flow"></div>
+  <p id="detail"></p>
+  <pre id="evidence" hidden></pre>
+  <footer><span id="chapter"></span><span id="source"></span></footer>
+</main>
+<script>
+  window.showScene = ({ course, chapter, scene, index, series, evidence, source }) => {
+    const [title, cards, detail] = scene;
+    const setText = (id, value) => { document.getElementById(id).textContent = value; };
+    const main = document.querySelector('main');
+    main.dataset.course = course;
+    main.classList.toggle('has-evidence', Boolean(evidence));
+    setText('course', `${course} ${series || '規格導讀 · 詳細教學'}`);
+    setText('chapter', chapter);
+    setText('source', source || '');
+    const step = index % 5;
+    const phases = source ? ['欄位定義', '規格例題', '逐步計算', '暫停練習', '答案與規格查閱']
+                          : ['案例設定', '步驟一', '步驟二', '暫停練習', '答案與規格查閱'];
+    setText('phase', phases[step]);
+    setText('title', title);
+    setText('detail', detail);
+    const terminal = document.getElementById('evidence');
+    terminal.hidden = !evidence;
+    terminal.textContent = evidence || '';
+    document.getElementById('flow').replaceChildren(...cards.map(([label, value], cardIndex) => {
+      const card = document.createElement('article');
+      card.classList.toggle('focus', cardIndex === [0, 1, 2, 2, 2][step]);
+      const heading = document.createElement('h2');
+      heading.textContent = label;
+      const content = document.createElement('p');
+      content.textContent = value;
+      card.append(heading, content);
+      return card;
+    }));
+    const lastBlock = evidence ? terminal : document.getElementById('detail');
+    if (lastBlock.getBoundingClientRect().bottom >
+        document.querySelector('footer').getBoundingClientRect().top - 16) {
+      throw new Error(`Slide content overlaps the footer: ${title}`);
+    }
+  };
+</script>
+</html>

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PCIe 規格導讀｜詳細教學影片</title>
+<link rel="stylesheet" href="../../assets/site.css">
+<style>
+  main.content { margin: 2rem auto; max-width: 960px; width: 100%; }
+  video { width: 100%; aspect-ratio: 16 / 9; background: #182640; border-radius: 12px; }
+  ul { list-style: none; padding: 0; }
+  li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+        gap: .35rem 1rem; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+  li .links { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0; }
+  .stamp { font-variant-numeric: tabular-nums; opacity: .82; }
+</style>
+</head>
+<body>
+<main class="content">
+  <nav><a href="../../index.html">← 課程首頁</a></nav>
+  <h1>PCIe 規格導讀 詳細教學影片</h1>
+  <p>繁體中文旁白與字幕。每章的「逐步案例」包含解題步驟、暫停練習與答案。</p>
+  <video id="course-video" controls playsinline preload="metadata" src="pcie-full.detailed.zh.mp4">
+    <track kind="subtitles" srclang="zh-Hant" label="繁體中文" data-src="pcie-full.detailed.zh.vtt">
+    <a href="pcie-full.detailed.zh.mp4">開啟 MP4</a>
+  </video>
+  <p class="links"><a href="pcie-full.detailed.zh.mp4" download>下載 MP4</a> · <a href="pcie-full.detailed.zh.vtt" download>下載字幕</a></p>
+  <p id="caption-hint" hidden>直接從資料夾開啟時，可用支援內嵌字幕的播放器觀看下載的 MP4。以本機 HTTP 開啟本頁即可使用瀏覽器字幕。</p>
+  <h2>章節跳轉</h2>
+  <ul>
+<li><div>00 全貌：一次 MMIO 讀取的旅程</div><div class="links"><a class="btn" data-time="0.00" href="pcie-full.detailed.zh.mp4#t=0.00">章節開始 <span class="stamp">00:00</span></a> <a class="btn" data-time="328.58" href="pcie-full.detailed.zh.mp4#t=328.58">逐步案例 <span class="stamp">05:28</span></a></div></li>
+<li><div>01 拓樸、BDF 與列舉</div><div class="links"><a class="btn" data-time="488.18" href="pcie-full.detailed.zh.mp4#t=488.18">章節開始 <span class="stamp">08:08</span></a> <a class="btn" data-time="948.41" href="pcie-full.detailed.zh.mp4#t=948.41">逐步案例 <span class="stamp">15:48</span></a></div></li>
+<li><div>02 TLP：交易層封包</div><div class="links"><a class="btn" data-time="1107.21" href="pcie-full.detailed.zh.mp4#t=1107.21">章節開始 <span class="stamp">18:27</span></a> <a class="btn" data-time="1593.16" href="pcie-full.detailed.zh.mp4#t=1593.16">逐步案例 <span class="stamp">26:33</span></a></div></li>
+<li><div>03 Flow Control 與 Ordering</div><div class="links"><a class="btn" data-time="1751.76" href="pcie-full.detailed.zh.mp4#t=1751.76">章節開始 <span class="stamp">29:11</span></a> <a class="btn" data-time="2242.28" href="pcie-full.detailed.zh.mp4#t=2242.28">逐步案例 <span class="stamp">37:22</span></a></div></li>
+<li><div>04 Data Link Layer：可靠傳輸</div><div class="links"><a class="btn" data-time="2391.08" href="pcie-full.detailed.zh.mp4#t=2391.08">章節開始 <span class="stamp">39:51</span></a> <a class="btn" data-time="2876.04" href="pcie-full.detailed.zh.mp4#t=2876.04">逐步案例 <span class="stamp">47:56</span></a></div></li>
+<li><div>05 Physical Layer 與 LTSSM</div><div class="links"><a class="btn" data-time="3030.64" href="pcie-full.detailed.zh.mp4#t=3030.64">章節開始 <span class="stamp">50:30</span></a> <a class="btn" data-time="3619.47" href="pcie-full.detailed.zh.mp4#t=3619.47">逐步案例 <span class="stamp">60:19</span></a></div></li>
+<li><div>06 中斷：INTx、MSI、MSI-X</div><div class="links"><a class="btn" data-time="3775.07" href="pcie-full.detailed.zh.mp4#t=3775.07">章節開始 <span class="stamp">62:55</span></a> <a class="btn" data-time="4326.11" href="pcie-full.detailed.zh.mp4#t=4326.11">逐步案例 <span class="stamp">72:06</span></a></div></li>
+<li><div>07 錯誤處理、AER 與 Reset</div><div class="links"><a class="btn" data-time="4477.11" href="pcie-full.detailed.zh.mp4#t=4477.11">章節開始 <span class="stamp">74:37</span></a> <a class="btn" data-time="4999.84" href="pcie-full.detailed.zh.mp4#t=4999.84">逐步案例 <span class="stamp">83:19</span></a></div></li>
+<li><div>08 電源管理</div><div class="links"><a class="btn" data-time="5151.64" href="pcie-full.detailed.zh.mp4#t=5151.64">章節開始 <span class="stamp">85:51</span></a> <a class="btn" data-time="5696.40" href="pcie-full.detailed.zh.mp4#t=5696.40">逐步案例 <span class="stamp">94:56</span></a></div></li>
+<li><div>09 虛擬化：SR-IOV、ATS、PASID、ACS</div><div class="links"><a class="btn" data-time="5848.20" href="pcie-full.detailed.zh.mp4#t=5848.20">章節開始 <span class="stamp">97:28</span></a> <a class="btn" data-time="6343.41" href="pcie-full.detailed.zh.mp4#t=6343.41">逐步案例 <span class="stamp">105:43</span></a></div></li>
+<li><div>10 安全性：DOE、SPDM、IDE、TDISP</div><div class="links"><a class="btn" data-time="6495.61" href="pcie-full.detailed.zh.mp4#t=6495.61">章節開始 <span class="stamp">108:15</span></a> <a class="btn" data-time="6987.84" href="pcie-full.detailed.zh.mp4#t=6987.84">逐步案例 <span class="stamp">116:27</span></a></div></li>
+<li><div>11 世代演進與如何閱讀規格</div><div class="links"><a class="btn" data-time="7132.44" href="pcie-full.detailed.zh.mp4#t=7132.44">章節開始 <span class="stamp">118:52</span></a> <a class="btn" data-time="7651.34" href="pcie-full.detailed.zh.mp4#t=7651.34">逐步案例 <span class="stamp">127:31</span></a></div></li>
+  </ul>
+</main>
+<script>
+  const video = document.getElementById('course-video');
+  if (location.protocol === 'file:') {
+    document.getElementById('caption-hint').hidden = false;
+  } else {
+    const captions = video.querySelector('track');
+    captions.src = captions.dataset.src;
+  }
+  for (const link of document.querySelectorAll('[data-time]')) {
+    link.addEventListener('click', event => {
+      if (video.error || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      video.currentTime = Number(link.dataset.time);
+      video.focus({ preventScroll: true });
+      video.scrollIntoView({ block: 'center' });
+      video.play().catch(() => { /* The video remains seeked and can be played manually. */ });
+    });
+  }
+</script>
+</body>
+</html>
